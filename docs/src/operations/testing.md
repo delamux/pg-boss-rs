@@ -33,12 +33,12 @@ The client reads the time through a `Clock` (`SystemClock` by default) for the c
 
 ```rust
 use std::sync::Arc;
-use pg_boss::Clock;
+use pg_boss::{Clock, Timestamp};
 
 #[derive(Debug)]
-struct Fixed(chrono::DateTime<chrono::Utc>);
+struct Fixed(Timestamp);
 impl Clock for Fixed {
-    fn now(&self) -> chrono::DateTime<chrono::Utc> { self.0 }
+    fn now(&self) -> Timestamp { self.0 }
 }
 
 let boss = PgBoss::builder().connection_string(url).clock(Arc::new(Fixed(at))).build()?;

@@ -10,12 +10,13 @@ queue. The dead letter queue is an ordinary queue: inspect it, work it, or redri
 `redrive` moves failed jobs back into circulation.
 
 ```rust
-use pg_boss::RedriveOptions;
+use std::time::Duration;
+use pg_boss::{RedriveOptions, Timestamp};
 
 let options = RedriveOptions::builder()
     .source("emails_dlq")        // read from here...
     .destination("emails")       // ...and send back there
-    .created_before(Utc::now() - chrono::Duration::hours(1))
+    .created_before(Timestamp::now().saturating_sub(Duration::from_secs(3600)))
     .data(json!({ "tenant": 7 })) // only jobs whose payload contains this
     .limit(500)
     .build()?;

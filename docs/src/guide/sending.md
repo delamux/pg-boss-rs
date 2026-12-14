@@ -3,15 +3,15 @@
 ## `send`
 
 ```rust
-use pg_boss::SendOptions;
+use pg_boss::{JobId, SendOptions};
 use serde_json::json;
 
-let id: Option<Uuid> = boss
+let id: Option<JobId> = boss
     .send("emails", json!({ "to": "ana@example.com" }), SendOptions::default())
     .await?;
 ```
 
-The payload is any `serde_json::Value`, or `None` for no data. The result is `None` when the
+The payload is any `Payload` (an alias of `serde_json::Value`), or `None` for no data. The result is `None` when the
 job was refused: a singleton key already taken, a throttle slot already used, or a queue policy
 that allows no more jobs for that key.
 
@@ -41,16 +41,17 @@ let options = SendOptions::builder()
     .build()?;
 ```
 
-`id(Uuid)` sets the job id yourself, which makes sends idempotent: a second send with the same
+`id(JobId)` sets the job id yourself, which makes sends idempotent: a second send with the same
 id is refused.
 
 ## Delayed jobs
 
 ```rust
-use chrono::{Duration as Days, Utc};
+use std::time::Duration;
+use pg_boss::Timestamp;
 
-boss.send_after("reports", None, SendOptions::default(),
-    StartAfter::At(Utc::now() + Days::hours(1))).await?;
+let in_an_hour = Timestamp::now().saturating_add(Duration::from_secs(3600));
+boss.send_after("reports", None, SendOptions::default(), StartAfter::At(in_an_hour)).await?;
 ```
 
 `StartAfter::Delay` is measured by the database clock, so hosts with a skewed clock still agree.

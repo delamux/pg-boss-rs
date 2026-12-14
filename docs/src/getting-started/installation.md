@@ -12,7 +12,7 @@ Add the crate from crates.io:
 
 ```toml
 [dependencies]
-pg-boss-rs = "0.1"
+pg-boss-rs = "0.2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 serde_json = "1"
 ```
@@ -25,6 +25,7 @@ The package is `pg-boss-rs`; the library is imported as `pg_boss`.
 |---|---|
 | `opentelemetry` | Spans for send, fetch, process and settle, and the messaging metrics, through OpenTelemetry. |
 | `metrics` | The same metrics through the [`metrics`](https://docs.rs/metrics) facade, without OpenTelemetry. |
+| `chrono` | Conversions between `Timestamp` and `chrono::DateTime<Utc>`, for code that already uses chrono. |
 
 ## A database to try it
 

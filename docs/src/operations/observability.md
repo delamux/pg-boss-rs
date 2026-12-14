@@ -2,22 +2,27 @@
 
 ## Events
 
-`events()` returns a `tokio::sync::broadcast::Receiver<Event>`:
+`events()` returns an `EventStream`. Each subscriber buffers 256 events; one that falls behind
+gets `EventStreamError::Lagged(missed)` once and carries on, and `EventStreamError::Closed` ends
+the stream:
 
 ```rust
-use pg_boss::Event;
+use pg_boss::{Event, EventStreamError};
 
 let mut events = boss.events();
 tokio::spawn(async move {
-    while let Ok(event) = events.recv().await {
-        match event {
-            Event::Error { .. } => tracing::error!(?event, "pg-boss background error"),
-            Event::Warning { kind, message, .. } => tracing::warn!(%kind, %message),
-            _ => {}
+    loop {
+        match events.recv().await {
+            Ok(Event::Error { source, message }) => tracing::error!(source, %message),
+            Ok(Event::Warning { kind, message, .. }) => tracing::warn!(%kind, %message),
+            Ok(_) | Err(EventStreamError::Lagged(_)) => {}
+            Err(EventStreamError::Closed) => break,
         }
     }
 });
 ```
+
+`try_recv()` returns the next buffered event without waiting, `Ok(None)` when there is none.
 
 | Event | When |
 |---|---|

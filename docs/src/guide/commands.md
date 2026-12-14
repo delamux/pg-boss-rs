@@ -22,7 +22,7 @@ fill `settled` with the ids that actually changed.
 ## Ids, jobs or attempts
 
 `complete`, `fail`, `cancel`, `delete_job` and `touch` accept anything that converts into
-`JobRefs`: a `Uuid`, a `Vec<Uuid>` or slice of ids, a `&Job` or slice of jobs, or `JobAttempt`s.
+`JobRefs`: a `JobId`, a `Vec<JobId>` or slice of ids, a `&Job` or slice of jobs, or `JobAttempt`s.
 
 ```rust
 boss.complete("emails", id, None).await?;          // by id

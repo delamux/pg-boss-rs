@@ -39,6 +39,8 @@
 //! - Schedules: [`PgBoss::schedule`] with cron or RRULE recurrences.
 //! - Operations: [`PgBoss::events`], [`PgBoss::stop_with`], [`PgBoss::get_queue_stats`].
 //! - Schema administration and the CLI: [`admin`].
+//! - Value types: ids such as [`JobId`] and [`WorkerId`], [`Timestamp`], [`TimeZone`] and
+//!   [`Payload`]. With the `chrono` feature, [`Timestamp`] converts to and from chrono.
 //!
 //! The `examples/` folder has runnable programs for each of these.
 

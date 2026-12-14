@@ -72,9 +72,15 @@ Telemetry and tests:
 - [x] Per-worker rate limit (`WorkOptions::rate_limit`, a token bucket shared by the worker's loops)
 - [x] CHANGELOG and semver policy
 - [x] 0.1.0 on crates.io as `pg-boss-rs`
+- [x] 0.2.0: own value types (`JobId` and the other ids, `Timestamp`, `TimeZone`, `Payload`,
+  `EventStream`) in the public API; chrono, chrono-tz, croner, rrule and OpenTelemetry confined
+  to `src/adapters/`, checked by `tests/architecture.rs`
 
 ## Phase 4: optional
 
+- [ ] Internal sqlx port: queries behind a repository trait, sqlx confined to `src/adapters/` (no public API change)
+- [ ] Internal tokio port: timers, tasks and channels behind the crate's own runtime traits
+- [ ] Time adapter on jiff instead of chrono and chrono-tz (a new `src/adapters/time_*.rs`)
 - [ ] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
 - [ ] Spy records for `insert` taken from the sent rows, like `send`, instead of a read-back
 
@@ -85,6 +91,6 @@ Telemetry and tests:
 
 ## Open questions
 
-- chrono and chrono-tz are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0555, ignored in `deny.toml` for now). Moving to jiff changes the public timestamp types and needs croner and rrule alternatives.
+- chrono and chrono-tz are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0555, ignored in `deny.toml` for now). Since 0.2.0 they sit behind `src/adapters/time_chrono.rs` and no longer appear in the public API (except the opt-in `chrono` feature), so moving to jiff is an internal change; croner and rrule still take chrono values inside their adapters.
 - Whether the typed API replaces or sits beside the `Value` API (proposal: beside it).
 - The xmin horizon test assumes its transaction is the oldest on the server, so CI needs a dedicated database.

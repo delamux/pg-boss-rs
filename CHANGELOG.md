@@ -10,6 +10,94 @@ it is compatible with.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
+Compatible with pg-boss 12.42.0, schema version 49. No database change: 0.1 and 0.2 clients can
+share a schema.
+
+This release replaces the third-party types of the public API with the crate's own value types,
+so the libraries behind them (chrono, chrono-tz, croner, rrule) can change without breaking
+callers. It is a breaking release; the migration guide below lists every change.
+
+### Changed
+
+- Ids are value objects: `JobId`, `WorkerId`, `InstanceId`, `WarningId` and `BamId` replace
+  `uuid::Uuid` everywhere in the API.
+- Instants are `Timestamp` (UTC, microsecond precision) instead of `chrono::DateTime<Utc>`.
+  `Job::singleton_on` returns `Option<Timestamp>` instead of `Option<NaiveDateTime>`, reading
+  the column's wall time as UTC.
+- `Clock::now` returns a `Timestamp`.
+- `PgBoss::events` returns an `EventStream` instead of a `tokio::sync::broadcast::Receiver`.
+- Cron and RRULE evaluation, calendar work, the sqlx encoding of the new types and the
+  OpenTelemetry integration live in `src/adapters/`; `tests/architecture.rs` keeps chrono,
+  chrono-tz, croner, rrule and opentelemetry out of the rest of the crate.
+
+### Added
+
+- `TimeZone`, a validated IANA zone, and `ParseTimestampError`.
+- `Payload`, an alias of `serde_json::Value`, used in the send and job signatures.
+- `EventStream::recv`, `try_recv` and `resubscribe`, and `EventStreamError` (`Lagged`, `Closed`).
+- `chrono` feature (off by default): `From<Timestamp> for chrono::DateTime<Utc>` and
+  `TryFrom<chrono::DateTime<Utc>> for Timestamp` (with `TimestampOutOfRange`).
+
+### Deprecated
+
+- `JobSignal::token`: use `JobSignal::cancelled` and `JobSignal::is_cancelled`.
+
+### Migration guide from 0.1
+
+**Ids.** Every `Uuid` in the API is now a typed id:
+
+| 0.1 | 0.2 |
+|---|---|
+| `send`, `insert`, `send_after`, `flow`, `fetch`, `Job::id`, `JobRefs`, `JobResult`, `CommandResponse`, `SendOptions::id`, `FindJobs`, `RedriveOptions::ids`, `Schedule::last_job_id`, `SpyJob::id` | `JobId` |
+| `work`, `work_typed`, `work_per_job`, `work_transactional`, `off_work_by_id`, `notify_worker_by_id`, `OffWorkOptions::id`, `WipData::id` and `work_id` | `WorkerId` |
+| `PgBoss::instance_id`, `Instance::id`, `InstancesQuery::new(after, ..)` | `InstanceId` |
+| `PersistedWarning::id`, `WarningsQueryBuilder::after` | `WarningId` |
+| `BamEntry::id`, `BamEvent::id`, `BamEntriesQuery::new(after, ..)` | `BamId` |
+
+They print and parse like a UUID, serialize as the same string, and convert both ways:
+
+```rust
+let id: JobId = uuid.into();          // or JobId::from_uuid(uuid), or "…".parse()?
+let uuid: Uuid = id.into();           // or *id.as_uuid()
+let fresh = JobId::random();          // was Uuid::new_v4()
+```
+
+**Instants.** `chrono::DateTime<Utc>` becomes `Timestamp`, in every accessor and field
+(`created_on`, `started_on`, `start_after`, `keep_until`, `captured_on`, ...) and argument
+(`StartAfter::At`, `RedriveOptionsBuilder::created_before`, `QueueStatsOptionsBuilder::from`
+and `to`, `preview_schedule`'s `from` and its result).
+
+| chrono | `Timestamp` |
+|---|---|
+| `Utc::now()` | `Timestamp::now()` |
+| `at + Duration::hours(1)` | `at.checked_add(Duration::from_secs(3600))` or `saturating_add` |
+| `later - earlier` | `later.duration_since(earlier)` (`None` when negative) |
+| `at.timestamp_millis()` | `at.as_unix_millis()` (`as_unix_micros`, `as_unix_seconds`) |
+| `DateTime::from_timestamp_millis(ms)` | `Timestamp::from_unix_millis(ms)` |
+| `DateTime::parse_from_rfc3339(s)` | `s.parse::<Timestamp>()` |
+| `at.to_rfc3339()` | `at.to_rfc3339()` or `at.to_string()` |
+
+`Display` now prints RFC 3339 (`2026-12-14T09:00:00.250Z`) where chrono printed
+`2026-12-14 09:00:00.250 UTC`; serde output is unchanged. Instants carry microseconds, the
+precision PostgreSQL stores. Code that keeps chrono can enable the `chrono` feature and convert
+at the edge with `DateTime::<Utc>::from(at)` and `Timestamp::try_from(datetime)?`.
+
+**Clocks.** Implement `fn now(&self) -> Timestamp` for a custom `Clock`.
+
+**Events.** `boss.events()` is an `EventStream`. `recv().await` works as before; match
+`EventStreamError::Lagged(n)` and `EventStreamError::Closed` instead of
+`broadcast::error::RecvError`. `try_recv()` returns `Ok(None)` when nothing is buffered.
+
+**Cancellation.** Replace `signal.token()` with `signal.cancelled().await` or
+`signal.is_cancelled()`. If a library needs a `CancellationToken`, create one and cancel it when
+`cancelled()` resolves.
+
+**Unchanged.** Payloads stay `serde_json::Value` (now also named `Payload`), schedules still
+take the timezone as a name, and the `opentelemetry` and `metrics` features and their builder
+methods keep their paths.
+
 ## [0.1.0] - 2026-12-14
 
 Compatible with pg-boss 12.42.0, schema version 49.

@@ -70,7 +70,7 @@ See [Handlers](handlers.md) for the details of each.
 |---|---|
 | `off_work(name)` | Every worker of the queue, waiting for their current batches. |
 | `off_work_with(name, OffWorkOptions { id, wait })` | One `work` call or one loop; `wait: false` returns at once. |
-| `off_work_by_id(id)` | The `work` call with this id. |
+| `off_work_by_id(id)` | The `work` call with this `WorkerId` (what `work` returned). |
 | `stop()` | Everything; see [Start, stop and drain](lifecycle.md). |
 
 `notify_worker(name)` and `notify_worker_by_id(id)` wake sleeping workers to fetch right away.

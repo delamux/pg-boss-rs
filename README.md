@@ -6,7 +6,7 @@ This is an independent project, not affiliated with or endorsed by pg-boss. It f
 
 ```toml
 [dependencies]
-pg-boss-rs = "0.1"
+pg-boss-rs = "0.2"
 ```
 
 The package is `pg-boss-rs`; the library is imported as `pg_boss`. See [ROADMAP.md](ROADMAP.md) for what is planned.

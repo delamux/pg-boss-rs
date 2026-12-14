@@ -26,8 +26,9 @@ boss.work("render", WorkOptions::default(), |jobs| async move {
 .await?;
 ```
 
-`is_cancelled()` checks without waiting, and `token()` gives the underlying
-`tokio_util::sync::CancellationToken` to pass to libraries that accept one.
+`is_cancelled()` checks without waiting. `token()`, which hands out the underlying
+`tokio_util::sync::CancellationToken`, is deprecated since 0.2.0: `cancelled()` and
+`is_cancelled()` cover the same ground without tying handlers to tokio-util.
 
 ## Heartbeats
 

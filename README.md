@@ -10,7 +10,7 @@ This is an independent project, not affiliated with or endorsed by pg-boss. It f
 
 - **Jobs**: send (delayed, throttled, debounced, singleton, grouped), insert, fetch, complete, fail, cancel, retry, resume, delete, update, upsert, restore, find.
 - **Queues**: every policy (standard, short, singleton, stately, exclusive, key strict FIFO), partitions, dead letters, pause/resume, retry backoff, redrive and redrive preview.
-- **Workers**: polling with LISTEN/NOTIFY wake-ups, batches, local concurrency, priority filters, group concurrency (database tiers and local limits), heartbeats, per-job results, transactional handlers, `drain`, and `stop_with` with a grace deadline.
+- **Workers**: polling with LISTEN/NOTIFY wake-ups, batches, local concurrency, priority filters, group concurrency (database tiers and local limits), a per-worker rate limit, heartbeats, per-job results, transactional handlers, `drain`, and `stop_with` with a grace deadline.
 - **Flows**: jobs with dependencies, resolved in the background or on demand.
 - **Schedules**: cron and RRULE recurrences, time zones, minute or second precision, previews.
 - **Pub/sub**: subscribe and publish across queues.
@@ -66,7 +66,7 @@ cargo test --all-features
 
 Set `PGBOSS_TEST_URL` to use another database.
 
-Benchmarks run against the same database with `cargo bench --bench queue`: `send`, `insert_100`, `fetch_and_complete` and a worker draining 1,000 jobs.
+Benchmarks run against the same database with `cargo bench --bench queue`: `send`, `insert_100`, `fetch_and_complete` and a worker draining 1,000 jobs. `benches/node` runs the same operations against pg-boss on Node.js (`npm install && npm run bench`).
 
 ## Versioning
 
@@ -75,7 +75,7 @@ See [CHANGELOG.md](CHANGELOG.md). Before 1.0 a minor version may break the API; 
 ## Differences from upstream
 
 - Only PostgreSQL is supported. The adapters (Drizzle, Knex, Prisma, PGlite, Bun), the CockroachDB, YugabyteDB and Citus backends, the dashboard and the proxy packages are not ported.
-- There is no injectable test clock. Time comes from the database's `job_now()`.
+- An injectable `Clock` (`PgBossBuilder::clock`) drives the client-side checks; job times still come from the database's `job_now()`.
 - Schema names must be lower-case bare identifiers.
 
 ## License

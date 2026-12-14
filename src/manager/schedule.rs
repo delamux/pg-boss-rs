@@ -1,14 +1,11 @@
-use chrono::{DateTime, Utc};
-use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
-use uuid::Uuid;
 
 use crate::{
-    Error, PgBoss,
+    Error, Payload, PgBoss,
     db::{Db, safe},
     domain::{
-        QueueName, Recurrence, SINGLETON_NEXT_SLOT, Schedule, ScheduleKind, ScheduleOptions,
-        SchedulePrecision,
+        JobId, QueueName, Recurrence, SINGLETON_NEXT_SLOT, Schedule, ScheduleExpression,
+        ScheduleKind, ScheduleOptions, SchedulePrecision, TimeZone, Timestamp,
     },
     plans::{jobs::job_payload, schedule as plan},
 };
@@ -26,10 +23,10 @@ type ScheduleRow = (
     Option<String>,
     Option<Value>,
     Option<Value>,
-    DateTime<Utc>,
-    DateTime<Utc>,
-    Option<DateTime<Utc>>,
-    Option<Uuid>,
+    Timestamp,
+    Timestamp,
+    Option<Timestamp>,
+    Option<JobId>,
     String,
 );
 
@@ -41,7 +38,7 @@ impl PgBoss {
         &self,
         name: &str,
         cron: &str,
-        data: impl Into<Option<Value>>,
+        data: impl Into<Option<Payload>>,
         options: ScheduleOptions,
     ) -> Result<(), Error> {
         self.schedule_on(
@@ -63,8 +60,8 @@ impl PgBoss {
         options: ScheduleOptions,
     ) -> Result<(), Error> {
         let name = QueueName::try_from(name)?;
-        let timezone = options.timezone.unwrap_or(Tz::UTC);
-        let recurrence = Recurrence::parse(cron, timezone)?;
+        let timezone = options.timezone.unwrap_or_default();
+        let recurrence = ScheduleExpression::parse(cron, timezone)?;
         if recurrence.kind() == ScheduleKind::Rrule
             && recurrence
                 .upcoming(timezone, self.clock().now(), 1)
@@ -172,17 +169,14 @@ impl PgBoss {
         &self,
         cron: &str,
         timezone: Option<&str>,
-        from: Option<DateTime<Utc>>,
+        from: Option<Timestamp>,
         count: Option<usize>,
-    ) -> Result<Vec<DateTime<Utc>>, Error> {
+    ) -> Result<Vec<Timestamp>, Error> {
         let timezone = timezone
-            .map(|name| {
-                name.parse::<Tz>()
-                    .map_err(|_| Error::InvalidTimezone(name.to_string()))
-            })
+            .map(str::parse::<TimeZone>)
             .transpose()?
-            .unwrap_or(Tz::UTC);
-        let recurrence = Recurrence::parse(cron, timezone)?;
+            .unwrap_or_default();
+        let recurrence = ScheduleExpression::parse(cron, timezone)?;
         let count = Some(count.unwrap_or(PREVIEW_DEFAULT_COUNT))
             .filter(|count| (1..=PREVIEW_MAX_COUNT).contains(count))
             .ok_or(Error::InvalidOption {

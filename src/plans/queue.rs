@@ -183,7 +183,7 @@ pub(crate) fn delete_jobs_batch(
     table: &str,
     name: &QueueName,
     selection: JobSelection,
-    after: Option<uuid::Uuid>,
+    after: Option<crate::domain::JobId>,
 ) -> String {
     let queue = literal(name.as_str());
     let cursor = after
@@ -390,7 +390,7 @@ mod tests {
 
     #[test]
     fn delete_batch_walks_after_the_cursor() {
-        let id = uuid::Uuid::nil();
+        let id = crate::domain::JobId::nil();
         let sql = delete_jobs_batch(
             &SchemaName::default(),
             "job_common",

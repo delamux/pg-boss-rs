@@ -50,7 +50,7 @@ async fn a_backlog_warning_is_persisted() {
         .unwrap();
     assert!(boss.get_warnings(page).await.unwrap().is_empty());
     let gone = WarningsQuery::builder()
-        .after(uuid::Uuid::new_v4())
+        .after(pg_boss::WarningId::random())
         .build()
         .unwrap();
     assert!(boss.get_warnings(gone).await.is_err());

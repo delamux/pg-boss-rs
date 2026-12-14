@@ -1,11 +1,9 @@
-use chrono::{DateTime, Utc};
-use uuid::Uuid;
-
 use crate::{
     Error, PgBoss,
     db::{Db, safe},
     domain::{
-        FindJobs, JobDetails, JobTarget, JobUpdate, Queue, QueueName, QueuePolicy, UpsertResult,
+        FindJobs, JobDetails, JobId, JobTarget, JobUpdate, Queue, QueueName, QueuePolicy,
+        Timestamp, UpsertResult,
     },
     plans::{
         jobs::{DETAIL_COLUMNS, JOB_COLUMNS, insert_jobs_marked},
@@ -28,7 +26,7 @@ impl PgBoss {
         name: &str,
         target: JobTarget,
         changes: JobUpdate,
-    ) -> Result<Vec<Uuid>, Error> {
+    ) -> Result<Vec<JobId>, Error> {
         self.update_on(
             &mut self.pool(),
             name,
@@ -44,7 +42,7 @@ impl PgBoss {
         name: &str,
         target: &JobTarget,
         changes: &JobUpdate,
-    ) -> Result<Vec<Uuid>, Error> {
+    ) -> Result<Vec<JobId>, Error> {
         let queue = self.queue_named(name).await?;
         let ids = run_update(
             db.exec(),
@@ -191,7 +189,7 @@ impl PgBoss {
                 );
                 let mut payload = serde_json::Value::Array(vec![changes.payload(target)]);
                 attach_carrier(&mut payload, carrier);
-                let inserted: Vec<Uuid> = sqlx::query_scalar(safe(sql))
+                let inserted: Vec<JobId> = sqlx::query_scalar(safe(sql))
                     .bind(payload.to_string())
                     .fetch_all(&mut *connection)
                     .await?;
@@ -215,7 +213,7 @@ impl PgBoss {
     }
 
     /// Puts jobs back to created, as if no worker had fetched them.
-    pub async fn restore(&self, name: &str, ids: &[Uuid]) -> Result<(), Error> {
+    pub async fn restore(&self, name: &str, ids: &[JobId]) -> Result<(), Error> {
         self.restore_on(&mut self.pool(), name, ids).await
     }
 
@@ -223,7 +221,7 @@ impl PgBoss {
         &self,
         db: &mut impl Db,
         name: &str,
-        ids: &[Uuid],
+        ids: &[JobId],
     ) -> Result<(), Error> {
         let queue = self.queue_named(name).await?;
         sqlx::query(safe(plan::restore_jobs(
@@ -283,7 +281,7 @@ impl PgBoss {
         self.queue_cache(&name).await
     }
 
-    async fn find_anchor(&self, queue: &Queue, after: Uuid) -> Result<DateTime<Utc>, Error> {
+    async fn find_anchor(&self, queue: &Queue, after: JobId) -> Result<Timestamp, Error> {
         sqlx::query_scalar(safe(plan::find_anchor(
             self.schema(),
             queue.table(),
@@ -306,7 +304,7 @@ async fn run_update<'c>(
     queue: &Queue,
     target: &JobTarget,
     changes: &JobUpdate,
-) -> Result<Vec<Uuid>, Error> {
+) -> Result<Vec<JobId>, Error> {
     let sql = plan::update_jobs(
         schema,
         queue.table(),
@@ -331,7 +329,7 @@ fn is_serialization_failure(error: &Error) -> bool {
     }
 }
 
-fn upserted(jobs: Vec<Uuid>, inserted: usize) -> UpsertResult {
+fn upserted(jobs: Vec<JobId>, inserted: usize) -> UpsertResult {
     let count = jobs.len();
     UpsertResult {
         jobs,

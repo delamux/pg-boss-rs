@@ -1,5 +1,4 @@
-use chrono::{DateTime, Utc};
-
+use super::Timestamp;
 use crate::Error;
 
 /// Times under this land in the first histogram slot; each later slot is √2 wider than the last.
@@ -38,7 +37,7 @@ pub struct QueueStats {
     /// Length of that interval in seconds.
     pub delta_seconds: Option<i32>,
     /// End of that interval.
-    pub delta_on: Option<DateTime<Utc>>,
+    pub delta_on: Option<Timestamp>,
     /// Histogram of how long the finished jobs waited before starting.
     pub wait_bins: Option<Vec<i64>>,
     /// Histogram of how long the finished jobs ran.
@@ -46,7 +45,7 @@ pub struct QueueStats {
     /// Age of the oldest ready job, in seconds.
     pub ready_oldest_seconds: Option<i32>,
     /// When the reading was taken.
-    pub captured_on: DateTime<Utc>,
+    pub captured_on: Timestamp,
     /// The percentiles asked for, read from this reading's histograms.
     pub percentiles: Option<Vec<LatencyPercentile>>,
 }
@@ -104,8 +103,8 @@ impl StatsBucket {
 /// What [`crate::PgBoss::get_queue_stats`] reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueueStatsOptions {
-    pub(crate) from: Option<DateTime<Utc>>,
-    pub(crate) to: Option<DateTime<Utc>>,
+    pub(crate) from: Option<Timestamp>,
+    pub(crate) to: Option<Timestamp>,
     pub(crate) limit: u32,
     pub(crate) bucket: Option<StatsBucket>,
     pub(crate) aggregate: StatsAggregate,
@@ -142,13 +141,13 @@ pub struct QueueStatsOptionsBuilder {
 
 impl QueueStatsOptionsBuilder {
     /// Recorded history from this time on.
-    pub fn from(mut self, instant: DateTime<Utc>) -> Self {
+    pub fn from(mut self, instant: Timestamp) -> Self {
         self.options.from = Some(instant);
         self
     }
 
     /// Recorded history up to this time.
-    pub fn to(mut self, instant: DateTime<Utc>) -> Self {
+    pub fn to(mut self, instant: Timestamp) -> Self {
         self.options.to = Some(instant);
         self
     }

@@ -5,20 +5,19 @@ use std::{
     time::Duration,
 };
 
-use chrono::Utc;
 use serde_json::{Value, json};
 use tokio::{
     sync::{Notify, watch},
     task::JoinHandle,
     time::Instant,
 };
-use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
     domain::{
-        FetchOptions, Job, JobAttempt, JobDetails, JobRefs, JobResult, LocalGroups, QueueName,
-        Settlement, TokenBucket, WarningType, WorkOptions, group_fetch::Claimed,
+        FetchOptions, Job, JobAttempt, JobDetails, JobId, JobRefs, JobResult, LocalGroups,
+        QueueName, Settlement, Timestamp, TokenBucket, WarningType, WorkOptions, WorkerId,
+        group_fetch::Claimed,
     },
     events::WorkerState,
     rows::{JobDetailsRow, JobRow},
@@ -80,7 +79,7 @@ pub(crate) enum Reply {
 /// The loops started by one `work` call.
 #[derive(Debug)]
 pub(crate) struct WorkerHandle {
-    pub(crate) id: Uuid,
+    pub(crate) id: WorkerId,
     pub(crate) name: QueueName,
     pub(crate) options: WorkOptions,
     loops: Vec<WorkerLoop>,
@@ -90,7 +89,7 @@ pub(crate) struct WorkerHandle {
 /// One fetch loop of a `work` call, with its own stop signal and waker.
 #[derive(Debug)]
 struct WorkerLoop {
-    id: Uuid,
+    id: WorkerId,
     stop: watch::Sender<bool>,
     task: JoinHandle<()>,
     waker: Arc<Notify>,
@@ -111,7 +110,7 @@ impl WorkerHandle {
     ) -> Self {
         let groups = Arc::new(Mutex::new(LocalGroups::default()));
         let in_flight = InFlight::default();
-        let id = Uuid::new_v4();
+        let id = WorkerId::random();
         let rate = options.rate_limit.map(|limit| {
             Arc::new(Mutex::new(TokenBucket::new(
                 limit,
@@ -153,13 +152,13 @@ impl WorkerHandle {
     }
 
     /// Whether `id` names this `work` call or one of its loops.
-    pub(crate) fn answers_to(&self, id: Uuid) -> bool {
+    pub(crate) fn answers_to(&self, id: WorkerId) -> bool {
         self.id == id || self.loops.iter().any(|worker| worker.id == id)
     }
 
     /// Takes out the loops `id` names: every loop when it names the `work` call. Returns them as a
     /// handle of their own, sharing this one's jobs in hand.
-    pub(crate) fn split_off(&mut self, id: Uuid) -> Option<Self> {
+    pub(crate) fn split_off(&mut self, id: WorkerId) -> Option<Self> {
         let taken: Vec<WorkerLoop> = match self.id == id {
             true => std::mem::take(&mut self.loops),
             false => {
@@ -202,7 +201,7 @@ impl WorkerHandle {
     }
 
     /// Wakes the loops `id` names, so they fetch now; every loop when it names the `work` call.
-    pub(crate) fn wake(&self, id: Uuid) {
+    pub(crate) fn wake(&self, id: WorkerId) {
         self.loops
             .iter()
             .filter(|worker| self.id == id || worker.id == id)
@@ -265,7 +264,7 @@ struct Worker<T: Fetched> {
     options: WorkOptions,
     handler: Handler<T>,
     groups: Arc<Mutex<LocalGroups>>,
-    drain_key: Uuid,
+    drain_key: WorkerId,
     in_flight: InFlight,
     own_waker: Arc<Notify>,
     rate: Option<Rate>,
@@ -334,7 +333,7 @@ impl<T: Fetched> Worker<T> {
             Err(_) => (jobs, Vec::new()),
         };
         if !excess.is_empty() {
-            let ids: Vec<Uuid> = excess.iter().map(|claim| claim.job().id()).collect();
+            let ids: Vec<JobId> = excess.iter().map(|claim| claim.job().id()).collect();
             if let Err(error) = self.boss.restore(self.name.as_str(), &ids).await {
                 tracing::error!(%error, queue = %self.name, "handing back jobs over the group limit failed");
             }
@@ -395,7 +394,7 @@ impl<T: Fetched> Worker<T> {
                 )
                 .await;
             events.progress(key, |wip| {
-                wip.last_fetched_on = Some(Utc::now())
+                wip.last_fetched_on = Some(Timestamp::now())
             });
             self.return_unused(
                 allowance,
@@ -470,7 +469,7 @@ impl<T: Fetched> Worker<T> {
             .iter_mut()
             .for_each(|claim| claim.job_mut().signal = signal.job());
         let jobs: Vec<Job> = claims.iter().map(|claim| claim.job().clone()).collect();
-        let ids: Vec<Uuid> = jobs.iter().map(Job::id).collect();
+        let ids: Vec<JobId> = jobs.iter().map(Job::id).collect();
         let limit = jobs.iter().map(Job::expire_in).max().unwrap_or_default();
         let heartbeat = jobs
             .iter()
@@ -496,7 +495,7 @@ impl<T: Fetched> Worker<T> {
         let began = Instant::now();
         self.boss.event_bus().progress(self.drain_key, |wip| {
             wip.count = ids.len();
-            wip.last_job_started_on = Some(Utc::now());
+            wip.last_job_started_on = Some(Timestamp::now());
         });
         let span = self.boss.telemetry().process(self.name.as_str(), &batch);
         let mut running = tokio::spawn(span.wrap((self.handler)(claims)));
@@ -583,7 +582,7 @@ impl<T: Fetched> Worker<T> {
         let failure = outcome_error;
         self.boss.event_bus().progress(self.drain_key, |wip| {
             wip.count = 0;
-            wip.last_job_ended_on = Some(Utc::now());
+            wip.last_job_ended_on = Some(Timestamp::now());
             wip.last_job_duration = Some(began.elapsed());
             if let Some(message) = failure {
                 wip.last_error = Some(message);
@@ -599,7 +598,7 @@ impl<T: Fetched> Worker<T> {
 
     /// Reports a handler cancelled for outliving its jobs' expiry; written at most once a minute
     /// per queue, emitted every time.
-    async fn warn_overrun(&self, ids: &[Uuid], limit: Duration) {
+    async fn warn_overrun(&self, ids: &[JobId], limit: Duration) {
         let message = format!(
             "A handler on queue {} exceeded its timeout of {}s and was cancelled. Its jobs were failed",
             self.name,

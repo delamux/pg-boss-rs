@@ -1,14 +1,13 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use uuid::Uuid;
 
 use crate::{
-    Error, PgBoss,
+    Error, Payload, PgBoss,
     db::{Db, safe},
     domain::{
-        CommandResponse, CompleteOptions, JobDetails, JobRefs, Queue, QueueName, QueuePolicy,
-        SendOptions, StartAfter, debounce_delay_seconds, output_value,
+        CommandResponse, CompleteOptions, JobDetails, JobId, JobRefs, Queue, QueueName,
+        QueuePolicy, SendOptions, StartAfter, debounce_delay_seconds, output_value,
     },
     plans::jobs as plan,
     rows::JobDetailsRow,
@@ -24,9 +23,9 @@ impl PgBoss {
     pub async fn send(
         &self,
         name: &str,
-        data: impl Into<Option<Value>>,
+        data: impl Into<Option<Payload>>,
         options: SendOptions,
-    ) -> Result<Option<Uuid>, Error> {
+    ) -> Result<Option<JobId>, Error> {
         self.send_on(
             &mut self.pool(),
             name,
@@ -42,7 +41,7 @@ impl PgBoss {
         name: &str,
         data: Option<Value>,
         options: SendOptions,
-    ) -> Result<Option<Uuid>, Error> {
+    ) -> Result<Option<JobId>, Error> {
         let name = QueueName::try_from(name)?;
         let data = data.filter(|value| !value.is_null());
         let queue = self.queue_cache(&name).await?;
@@ -53,7 +52,7 @@ impl PgBoss {
                 Operation::Send,
                 Some(name.as_str()),
                 Attempted::Jobs(1),
-                |id: &Option<Uuid>| id.iter().copied().collect(),
+                |id: &Option<JobId>| id.iter().copied().collect(),
                 |carrier| {
                     self.send_once(
                         db,
@@ -79,7 +78,7 @@ impl PgBoss {
         data: Option<&Value>,
         options: &SendOptions,
         carrier: Option<Value>,
-    ) -> Result<Option<Uuid>, Error> {
+    ) -> Result<Option<JobId>, Error> {
         let first = self
             .insert_one(
                 db,
@@ -124,10 +123,10 @@ impl PgBoss {
     pub async fn send_after(
         &self,
         name: &str,
-        data: impl Into<Option<Value>>,
+        data: impl Into<Option<Payload>>,
         options: SendOptions,
         start_after: StartAfter,
-    ) -> Result<Option<Uuid>, Error> {
+    ) -> Result<Option<JobId>, Error> {
         let options = SendOptions {
             start_after: Some(start_after),
             ..options
@@ -139,11 +138,11 @@ impl PgBoss {
     pub async fn send_throttled(
         &self,
         name: &str,
-        data: impl Into<Option<Value>>,
+        data: impl Into<Option<Payload>>,
         options: SendOptions,
         slot: Duration,
         key: Option<&str>,
-    ) -> Result<Option<Uuid>, Error> {
+    ) -> Result<Option<JobId>, Error> {
         let options = options.throttled(slot, key.map(str::to_string), false)?;
         self.send(name, data, options).await
     }
@@ -152,11 +151,11 @@ impl PgBoss {
     pub async fn send_debounced(
         &self,
         name: &str,
-        data: impl Into<Option<Value>>,
+        data: impl Into<Option<Payload>>,
         options: SendOptions,
         slot: Duration,
         key: Option<&str>,
-    ) -> Result<Option<Uuid>, Error> {
+    ) -> Result<Option<JobId>, Error> {
         let options = options.throttled(slot, key.map(str::to_string), true)?;
         self.send(name, data, options).await
     }
@@ -165,8 +164,8 @@ impl PgBoss {
     pub async fn insert(
         &self,
         name: &str,
-        jobs: impl IntoIterator<Item = (Option<Value>, SendOptions)>,
-    ) -> Result<Vec<Uuid>, Error> {
+        jobs: impl IntoIterator<Item = (Option<Payload>, SendOptions)>,
+    ) -> Result<Vec<JobId>, Error> {
         self.insert_on(
             &mut self.pool(),
             name,
@@ -180,7 +179,7 @@ impl PgBoss {
         db: &mut impl Db,
         name: &str,
         jobs: Vec<(Option<Value>, SendOptions)>,
-    ) -> Result<Vec<Uuid>, Error> {
+    ) -> Result<Vec<JobId>, Error> {
         let name = QueueName::try_from(name)?;
         let queue = self.queue_cache(&name).await?;
         jobs.iter()
@@ -198,7 +197,7 @@ impl PgBoss {
                 Operation::Insert,
                 Some(name.as_str()),
                 Attempted::Jobs(jobs.len()),
-                |ids: &Vec<Uuid>| ids.clone(),
+                |ids: &Vec<JobId>| ids.clone(),
                 |carrier| async move {
                     let mut payload = Value::Array(payload);
                     attach_carrier(&mut payload, carrier.as_ref());
@@ -218,7 +217,7 @@ impl PgBoss {
         &self,
         name: &str,
         jobs: impl Into<JobRefs>,
-        output: impl Into<Option<Value>>,
+        output: impl Into<Option<Payload>>,
     ) -> Result<CommandResponse, Error> {
         self.complete_with(
             name,
@@ -235,7 +234,7 @@ impl PgBoss {
         &self,
         name: &str,
         jobs: impl Into<JobRefs>,
-        output: impl Into<Option<Value>>,
+        output: impl Into<Option<Payload>>,
         options: CompleteOptions,
     ) -> Result<CommandResponse, Error> {
         self.complete_on(
@@ -284,7 +283,7 @@ impl PgBoss {
         &self,
         name: &str,
         jobs: impl Into<JobRefs>,
-        output: impl Into<Option<Value>>,
+        output: impl Into<Option<Payload>>,
     ) -> Result<CommandResponse, Error> {
         self.fail_on(
             &mut self.pool(),
@@ -368,7 +367,7 @@ impl PgBoss {
         output: Option<Option<Value>>,
     ) -> Result<CommandResponse, Error> {
         let ids = jobs.ids();
-        let mut query = sqlx::query_as::<_, (i64, Vec<Uuid>)>(safe(sql))
+        let mut query = sqlx::query_as::<_, (i64, Vec<JobId>)>(safe(sql))
             .bind(queue.name().as_str())
             .bind(&ids);
         if let Some(output) = output {
@@ -384,7 +383,7 @@ impl PgBoss {
     }
 
     /// Moves failed jobs back to retry, granting each one more retry.
-    pub async fn retry(&self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+    pub async fn retry(&self, name: &str, ids: &[JobId]) -> Result<CommandResponse, Error> {
         self.count_command(
             &mut self.pool(),
             name,
@@ -398,13 +397,13 @@ impl PgBoss {
         &self,
         db: &mut impl Db,
         name: &str,
-        ids: &[Uuid],
+        ids: &[JobId],
     ) -> Result<CommandResponse, Error> {
         self.count_command(db, name, ids, plan::retry_jobs).await
     }
 
     /// Puts cancelled jobs back in the queue.
-    pub async fn resume(&self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+    pub async fn resume(&self, name: &str, ids: &[JobId]) -> Result<CommandResponse, Error> {
         self.resume_on(&mut self.pool(), name, ids).await
     }
 
@@ -414,7 +413,7 @@ impl PgBoss {
         &self,
         db: &mut impl Db,
         name: &str,
-        ids: &[Uuid],
+        ids: &[JobId],
     ) -> Result<CommandResponse, Error> {
         let queue = self.queue_for(name).await?;
         let (affected, retained) = self
@@ -463,7 +462,7 @@ impl PgBoss {
                         queue.table(),
                         jobs.fence().is_some(),
                     );
-                    let mut query = sqlx::query_as::<_, (i64, Vec<Uuid>, i64)>(safe(sql))
+                    let mut query = sqlx::query_as::<_, (i64, Vec<JobId>, i64)>(safe(sql))
                         .bind(queue.name().as_str())
                         .bind(&ids);
                     if let Some(fence) = jobs.fence() {
@@ -482,7 +481,7 @@ impl PgBoss {
     }
 
     /// Returns a job with every stored field, if it exists.
-    pub async fn get_job_by_id(&self, name: &str, id: Uuid) -> Result<Option<JobDetails>, Error> {
+    pub async fn get_job_by_id(&self, name: &str, id: JobId) -> Result<Option<JobDetails>, Error> {
         self.get_job_by_id_on(&mut self.pool(), name, id).await
     }
 
@@ -490,7 +489,7 @@ impl PgBoss {
         &self,
         db: &mut impl Db,
         name: &str,
-        id: Uuid,
+        id: JobId,
     ) -> Result<Option<JobDetails>, Error> {
         let queue = self.queue_for(name).await?;
         sqlx::query_as::<_, JobDetailsRow>(safe(plan::get_job(
@@ -518,7 +517,7 @@ impl PgBoss {
         options: &SendOptions,
         offset: Option<u64>,
         carrier: Option<&Value>,
-    ) -> Result<Option<Uuid>, Error> {
+    ) -> Result<Option<JobId>, Error> {
         let mut payload = Value::Array(vec![plan::job_payload(
             data, options, offset,
         )]);
@@ -535,14 +534,14 @@ impl PgBoss {
         queue: &Queue,
         payload: Value,
         dead_letter: Option<QueueName>,
-    ) -> Result<Vec<Uuid>, Error> {
+    ) -> Result<Vec<JobId>, Error> {
         let sql = plan::insert_jobs(
             self.schema(),
             queue.table(),
             queue.name(),
             queue.notify(),
         );
-        let ids: Vec<Uuid> = sqlx::query_scalar(safe(sql))
+        let ids: Vec<JobId> = sqlx::query_scalar(safe(sql))
             .bind(payload.to_string())
             .fetch_all(db.exec())
             .await
@@ -585,7 +584,7 @@ impl PgBoss {
         &self,
         db: &mut impl Db,
         name: &str,
-        ids: &[Uuid],
+        ids: &[JobId],
         plan: fn(&crate::SchemaName, &str) -> String,
     ) -> Result<CommandResponse, Error> {
         let queue = self.queue_for(name).await?;
@@ -601,7 +600,7 @@ impl PgBoss {
         &self,
         db: &mut impl Db,
         queue: &Queue,
-        ids: &[Uuid],
+        ids: &[JobId],
         sql: String,
     ) -> Result<(i64, i64), Error> {
         sqlx::query_as(safe(sql))

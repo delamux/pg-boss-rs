@@ -3,9 +3,7 @@
 
 use std::{fmt, str::FromStr, time::Duration};
 
-use chrono::{DateTime, Utc};
-use uuid::Uuid;
-
+use super::{BamId, Timestamp};
 use crate::Error;
 
 /// How often an instance may claim the right to run BAM commands by default. One instance per
@@ -82,7 +80,7 @@ impl FromStr for BamStatus {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BamEntry {
     /// Row id.
-    pub id: Uuid,
+    pub id: BamId,
     /// Name of the migration command, such as `group_fetch_index_build`.
     pub name: String,
     /// Schema version of the migration that enqueued it.
@@ -98,11 +96,11 @@ pub struct BamEntry {
     /// Why the last attempt failed, or why it was rejected.
     pub error: Option<String>,
     /// When it was enqueued.
-    pub created_on: DateTime<Utc>,
+    pub created_on: Timestamp,
     /// When the last attempt started.
-    pub started_on: Option<DateTime<Utc>>,
+    pub started_on: Option<Timestamp>,
     /// When it finished.
-    pub completed_on: Option<DateTime<Utc>>,
+    pub completed_on: Option<Timestamp>,
 }
 
 /// How many BAM commands are in one status.
@@ -113,14 +111,14 @@ pub struct BamStatusSummary {
     /// Commands in it.
     pub count: i32,
     /// When the newest of them was enqueued.
-    pub last_created_on: DateTime<Utc>,
+    pub last_created_on: Timestamp,
 }
 
 /// Which BAM commands [`crate::PgBoss::get_bam_entries`] lists: at most `limit`, after the one
 /// with id `after`, the last one of the previous page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BamEntriesQuery {
-    pub(crate) after: Option<Uuid>,
+    pub(crate) after: Option<BamId>,
     pub(crate) limit: u32,
 }
 
@@ -135,7 +133,7 @@ impl Default for BamEntriesQuery {
 
 impl BamEntriesQuery {
     /// Lists after this command, at most `limit`, from 1 to 100000. The limit defaults to 1000.
-    pub fn new(after: Option<Uuid>, limit: Option<u32>) -> Result<Self, Error> {
+    pub fn new(after: Option<BamId>, limit: Option<u32>) -> Result<Self, Error> {
         let limit = limit.unwrap_or(LIST_LIMIT_DEFAULT);
         Some(Self { after, limit })
             .filter(|query| (1..=LIST_LIMIT_MAX).contains(&query.limit))

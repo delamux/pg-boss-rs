@@ -6,9 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use uuid::Uuid;
-
 use super::{GroupConcurrency, Job, JobDetails, QueueName};
+use crate::domain::JobId;
 
 /// A group window reads at least this many waiting jobs, or 4 batches.
 pub(crate) const MIN_WINDOW: u32 = 500;
@@ -173,7 +172,7 @@ pub(crate) fn excess_claims<T: Claimed>(
     claims: &[T],
     mut running: HashMap<String, u32>,
     limits: &GroupConcurrency,
-) -> Vec<Uuid> {
+) -> Vec<JobId> {
     claims
         .iter()
         .rev()
@@ -197,7 +196,7 @@ mod tests {
 
     fn job(group: Option<&str>, tier: Option<&str>) -> Job {
         Job {
-            id: Uuid::new_v4(),
+            id: JobId::random(),
             name: QueueName::try_from("q").unwrap(),
             data: serde_json::Value::Null,
             retry_count: 0,

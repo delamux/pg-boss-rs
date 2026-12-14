@@ -1,9 +1,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value;
-use uuid::Uuid;
 
-use super::{QueueName, SendOptions};
+use super::{JobId, QueueName, SendOptions};
 use crate::Error;
 
 /// One job of a flow: a reference other jobs of the flow can depend on, and the jobs it waits for.
@@ -61,11 +60,11 @@ pub(crate) struct Flow {
 #[derive(Debug, Clone)]
 pub(crate) struct PlannedJob {
     pub(crate) reference: String,
-    pub(crate) id: Uuid,
+    pub(crate) id: JobId,
     pub(crate) name: QueueName,
     pub(crate) data: Option<Value>,
     pub(crate) options: SendOptions,
-    pub(crate) parents: Vec<(QueueName, Uuid)>,
+    pub(crate) parents: Vec<(QueueName, JobId)>,
     pub(crate) blocking: bool,
 }
 
@@ -119,12 +118,12 @@ impl TryFrom<Vec<FlowJob>> for Flow {
             ));
         }
 
-        let ids: HashMap<&str, Uuid> = jobs
+        let ids: HashMap<&str, JobId> = jobs
             .iter()
             .map(|job| {
                 (
                     job.reference.as_str(),
-                    job.options.id.unwrap_or_else(Uuid::new_v4),
+                    job.options.id.unwrap_or_else(JobId::random),
                 )
             })
             .collect();
@@ -207,7 +206,7 @@ pub struct DependencyRef {
     /// Queue of the job.
     pub name: QueueName,
     /// Id of the job.
-    pub id: Uuid,
+    pub id: JobId,
 }
 
 #[cfg(test)]

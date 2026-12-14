@@ -3,14 +3,11 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-use uuid::Uuid;
-
 use crate::{
     Error, PgBoss,
     claim_timer::{self, Anchor},
     db::{Database, safe},
-    domain::{BAM_CLAIM_LOCK, BamStatus, SchemaName},
+    domain::{BAM_CLAIM_LOCK, BamId, BamStatus, SchemaName, Timestamp},
     events::{BamEvent, Event},
     plans::migrations::{self, bam as plan},
 };
@@ -33,18 +30,18 @@ impl Claim {
 /// A command this instance claimed, with what it needs to run it or give it back.
 #[derive(Debug, sqlx::FromRow)]
 struct Claim {
-    id: Uuid,
+    id: BamId,
     name: String,
     version: i32,
     table_name: String,
     queue: Option<String>,
     command: String,
     /// When this claim started it.
-    started_on: DateTime<Utc>,
+    started_on: Timestamp,
     /// Whether an earlier attempt failed or was abandoned, so the index may be half built.
     reattempt: bool,
     prior_status: String,
-    prior_started_on: Option<DateTime<Utc>>,
+    prior_started_on: Option<Timestamp>,
 }
 
 /// Why a build did not leave the index it was meant to.
@@ -80,7 +77,7 @@ pub(crate) async fn run_pending(boss: &PgBoss) -> Result<Option<Anchor>, Error> 
         return Ok(None);
     }
     let _running = boss.activity().enter(crate::activity::Pass::Bam);
-    let turn: Option<DateTime<Utc>> = sqlx::query_scalar(safe(plan::try_set_bam_time(
+    let turn: Option<Timestamp> = sqlx::query_scalar(safe(plan::try_set_bam_time(
         boss.schema(),
         boss.settings().bam_interval.as_secs(),
     )))
@@ -107,7 +104,7 @@ async fn run_commands(
     db: &Database,
     schema: &SchemaName,
     stopped: impl Fn() -> bool,
-    track: impl Fn(Option<Uuid>),
+    track: impl Fn(Option<BamId>),
     report: impl Fn(BamEvent),
 ) -> Result<(), Error> {
     let mut pending_only = false;
@@ -285,7 +282,7 @@ async fn index_state(
 }
 
 /// Runs one command on its own, outside any transaction, tagged with the row it runs for.
-async fn execute(db: &Database, id: Uuid, command: &str) -> Result<(), Error> {
+async fn execute(db: &Database, id: BamId, command: &str) -> Result<(), Error> {
     sqlx::raw_sql(safe(plan::tagged(&id, command)))
         .execute(db.pool())
         .await
@@ -349,7 +346,7 @@ mod tests {
         name: &str,
         version: i32,
         command: &str,
-    ) -> Uuid {
+    ) -> BamId {
         sqlx::query_scalar(safe(format!(
             "INSERT INTO {schema}.bam (name, version, status, table_name, command) VALUES ($1, $2, $3, 'job_common', $4) RETURNING id"
         )))
@@ -365,11 +362,11 @@ mod tests {
     async fn status_of(
         db: &Database,
         schema: &SchemaName,
-        id: Uuid,
+        id: BamId,
     ) -> (
         String,
         Option<String>,
-        Option<DateTime<Utc>>,
+        Option<Timestamp>,
     ) {
         sqlx::query_as(safe(format!(
             "SELECT status, error, started_on FROM {schema}.bam WHERE id = $1"
@@ -417,7 +414,7 @@ mod tests {
             status_of(&db, &schema, id).await.0,
             BamStatus::Completed.as_str()
         );
-        let reported: Vec<(Uuid, BamStatus, String)> = events
+        let reported: Vec<(BamId, BamStatus, String)> = events
             .into_inner()
             .into_iter()
             .map(|event| (event.id, event.status, event.table))
@@ -688,7 +685,7 @@ mod tests {
     #[tokio::test]
     async fn the_cancel_ends_only_the_statement_tagged_for_its_row() {
         let (db, _) = installed("bam_cancel").await;
-        let id = Uuid::new_v4();
+        let id = BamId::random();
         let sleeping = {
             let pool = db.pool().clone();
             tokio::spawn(async move {
@@ -716,7 +713,7 @@ mod tests {
         assert!(cancelled);
         assert!(sleeping.await.unwrap().is_err());
         let other: bool = sqlx::query_scalar(safe(cancel))
-            .bind(Uuid::new_v4().to_string())
+            .bind(BamId::random().to_string())
             .fetch_one(db.pool())
             .await
             .unwrap();

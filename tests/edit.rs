@@ -100,7 +100,7 @@ async fn moving_the_start_moves_the_retention_window() {
         .unwrap()
         .unwrap();
     let before = boss.get_job_by_id("q", id).await.unwrap().unwrap();
-    let window = before.keep_until() - before.start_after();
+    let window = before.keep_until().duration_since(before.start_after());
     let changes = JobUpdate::builder()
         .start_after(StartAfter::Delay(Duration::from_secs(
             3600,
@@ -111,7 +111,7 @@ async fn moving_the_start_moves_the_retention_window() {
     let after = boss.get_job_by_id("q", id).await.unwrap().unwrap();
     assert!(after.start_after() > before.start_after());
     assert_eq!(
-        after.keep_until() - after.start_after(),
+        after.keep_until().duration_since(after.start_after()),
         window
     );
 }

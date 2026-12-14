@@ -1,12 +1,11 @@
 use std::time::Duration;
 
 use sqlx::Row;
-use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
     db::safe,
-    domain::{Patch, Queue, QueueName, QueueOptions, UpdateQueueOptions},
+    domain::{JobId, Patch, Queue, QueueName, QueueOptions, UpdateQueueOptions},
     plans::{
         job_table::BASE_JOB_TABLE,
         queue::{self as plan, JobSelection, ZeroedQueues},
@@ -283,7 +282,7 @@ impl PgBoss {
         queue: &Queue,
         selection: JobSelection,
     ) -> Result<u64, Error> {
-        let mut after: Option<Uuid> = None;
+        let mut after: Option<JobId> = None;
         let mut deleted: i64 = 0;
         let mut retained: i64 = 0;
         loop {
@@ -294,7 +293,7 @@ impl PgBoss {
                 selection,
                 after,
             );
-            let (cursor, batch_deleted, batch_retained): (Option<Uuid>, i32, i32) =
+            let (cursor, batch_deleted, batch_retained): (Option<JobId>, i32, i32) =
                 sqlx::query_as(safe(sql))
                     .fetch_one(self.db().pool())
                     .await?;
@@ -344,6 +343,6 @@ fn is_lock_not_available(error: &Error) -> bool {
 
 fn retry_delay(attempt: u32) -> Duration {
     let base = (25_u64 << (attempt - 1).min(10)).min(DELETE_QUEUE_MAX_DELAY_MS);
-    let jitter_percent = 50 + (Uuid::new_v4().as_u128() % 51) as u64;
+    let jitter_percent = 50 + (uuid::Uuid::new_v4().as_u128() % 51) as u64;
     Duration::from_millis(base * jitter_percent / 100)
 }

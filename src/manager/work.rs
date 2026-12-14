@@ -1,13 +1,13 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
 use serde_json::Value;
-use uuid::Uuid;
 
 use crate::{
     CommandResponse, Error, PgBoss,
     db::safe,
     domain::{
-        Job, JobDetails, JobRefs, JobResult, OffWorkOptions, QueueName, Settlement, WorkOptions,
+        Job, JobDetails, JobId, JobRefs, JobResult, OffWorkOptions, QueueName, Settlement,
+        WorkOptions, WorkerId,
     },
     plans::jobs::{self as plan, FailMode},
     telemetry::Operation,
@@ -25,7 +25,7 @@ impl PgBoss {
         name: &str,
         options: WorkOptions,
         handler: H,
-    ) -> Result<Uuid, Error>
+    ) -> Result<WorkerId, Error>
     where
         H: Fn(Vec<Job>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<Value, HandlerError>> + Send + 'static,
@@ -48,7 +48,7 @@ impl PgBoss {
         name: &str,
         options: WorkOptions,
         handler: H,
-    ) -> Result<Uuid, Error>
+    ) -> Result<WorkerId, Error>
     where
         H: Fn(Vec<JobDetails>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<Value, HandlerError>> + Send + 'static,
@@ -71,7 +71,7 @@ impl PgBoss {
         name: &str,
         options: WorkOptions,
         handler: H,
-    ) -> Result<Uuid, Error>
+    ) -> Result<WorkerId, Error>
     where
         H: Fn(Vec<Job>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<Vec<JobResult>, HandlerError>> + Send + 'static,
@@ -92,7 +92,7 @@ impl PgBoss {
         name: &str,
         options: WorkOptions,
         handler: Handler<T>,
-    ) -> Result<Uuid, Error> {
+    ) -> Result<WorkerId, Error> {
         let name = QueueName::try_from(name)?;
         if self.is_stopped() {
             return Err(Error::Stopped);
@@ -139,7 +139,7 @@ impl PgBoss {
             .into_iter()
             .filter(|(_, _, entries)| !entries.is_empty())
         {
-            let ids: Vec<Uuid> = entries
+            let ids: Vec<JobId> = entries
                 .iter()
                 .filter_map(|entry| entry.get("id").and_then(Value::as_str))
                 .filter_map(|id| id.parse().ok())
@@ -185,7 +185,7 @@ impl PgBoss {
     }
 
     /// Stops the workers one `work` call started, whatever their queue.
-    pub async fn off_work_by_id(&self, id: Uuid) {
+    pub async fn off_work_by_id(&self, id: WorkerId) {
         for worker in self.take_workers(|worker| worker.id == id) {
             worker.stop(self).await;
         }
@@ -200,7 +200,7 @@ impl PgBoss {
 
     /// Wakes one worker loop (an id from [`crate::WipData`]), or every loop of one `work` call,
     /// so it fetches now.
-    pub fn notify_worker_by_id(&self, id: Uuid) {
+    pub fn notify_worker_by_id(&self, id: WorkerId) {
         self.wake_worker(id);
     }
 

@@ -8,9 +8,10 @@ use std::{
     time::Duration,
 };
 
-use pg_boss::{Error, HandlerError, JobState, PgBoss, QueueOptions, SendOptions, WorkOptions};
+use pg_boss::{
+    Error, HandlerError, JobId, JobState, PgBoss, QueueOptions, SendOptions, WorkOptions,
+};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -28,14 +29,14 @@ fn slow_polling() -> WorkOptions {
         .unwrap()
 }
 
-async fn state_of(boss: &PgBoss, id: Uuid) -> Option<JobState> {
+async fn state_of(boss: &PgBoss, id: JobId) -> Option<JobState> {
     boss.get_job_by_id("q", id)
         .await
         .unwrap()
         .map(|job| job.state())
 }
 
-async fn reaches(boss: &PgBoss, id: Uuid, state: JobState) -> bool {
+async fn reaches(boss: &PgBoss, id: JobId, state: JobState) -> bool {
     common::eventually(PATIENCE, || async {
         state_of(boss, id).await == Some(state)
     })
@@ -177,7 +178,7 @@ async fn hands_batches_to_the_handler() {
         assert!(reaches(&boss, id, JobState::Completed).await);
     }
     assert_eq!(largest.load(Ordering::SeqCst), 3);
-    let job = boss.get_job_by_id("q", Uuid::nil()).await.unwrap();
+    let job = boss.get_job_by_id("q", JobId::nil()).await.unwrap();
     assert!(job.is_none());
     boss.stop().await.unwrap();
 }

@@ -1,10 +1,9 @@
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
-use uuid::Uuid;
 
 use super::{
-    Backoff, JobGroup, Patch, QueueName, QueueSettings, StartAfter, queue_options::validate,
+    Backoff, JobGroup, JobId, Patch, QueueName, QueueSettings, StartAfter, queue_options::validate,
 };
 use crate::Error;
 
@@ -24,7 +23,7 @@ pub enum KeyMatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobTarget {
     /// The job with this id.
-    Id(Uuid),
+    Id(JobId),
     /// The jobs with this singleton key.
     Key(String, KeyMatch),
 }
@@ -64,7 +63,7 @@ impl JobUpdate {
         let seconds = |duration: Option<Duration>| duration.map(|value| json!(value.as_secs()));
         let start_after = self.start_after.map(|start| match start {
             StartAfter::At(instant) => {
-                json!(instant.to_rfc3339_opts(chrono::SecondsFormat::Micros, true))
+                json!(instant.to_rfc3339_micros())
             }
             StartAfter::Delay(delay) => json!(format!(
                 "{} milliseconds",
@@ -274,7 +273,7 @@ impl JobUpdateBuilder {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpsertResult {
     /// Ids of the jobs it edited or created.
-    pub jobs: Vec<Uuid>,
+    pub jobs: Vec<JobId>,
     /// How many existing jobs it edited.
     pub updated: usize,
     /// How many jobs it created.
@@ -301,7 +300,7 @@ mod tests {
     #[test]
     fn clearing_a_group_clears_its_tier_too() {
         let update = JobUpdate::builder().clear_group().build().unwrap();
-        let payload = update.payload(&JobTarget::Id(Uuid::nil()));
+        let payload = update.payload(&JobTarget::Id(JobId::nil()));
         assert_eq!(payload["groupId"], Value::Null);
         assert_eq!(payload["groupTier"], Value::Null);
     }

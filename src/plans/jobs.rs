@@ -1,4 +1,3 @@
-use chrono::SecondsFormat;
 use serde_json::{Map, Value, json};
 
 use super::{RETAINED_STATES, notify::channel, sql::literal};
@@ -62,7 +61,7 @@ pub(crate) fn job_payload(
     let seconds =
         |duration: Option<std::time::Duration>| duration.map(|value| json!(value.as_secs()));
     let start_after = options.start_after.map(|start| match start {
-        StartAfter::At(instant) => json!(instant.to_rfc3339_opts(SecondsFormat::Micros, true)),
+        StartAfter::At(instant) => json!(instant.to_rfc3339_micros()),
         StartAfter::Delay(delay) => json!(format!(
             "{} milliseconds",
             delay.as_millis()

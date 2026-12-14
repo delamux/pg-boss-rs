@@ -4,11 +4,10 @@ use std::{future::Future, sync::Arc};
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
-    domain::{Job, JobResult, SendOptions, WorkOptions},
+    domain::{Job, JobId, JobResult, SendOptions, WorkOptions, WorkerId},
     worker::HandlerError,
 };
 
@@ -61,7 +60,7 @@ impl PgBoss {
         name: &str,
         data: &T,
         options: SendOptions,
-    ) -> Result<Option<Uuid>, Error> {
+    ) -> Result<Option<JobId>, Error> {
         let data = serde_json::to_value(data).map_err(Error::Payload)?;
         self.send(name, data, options).await
     }
@@ -78,7 +77,7 @@ impl PgBoss {
         name: &str,
         options: WorkOptions,
         handler: H,
-    ) -> Result<Uuid, Error>
+    ) -> Result<WorkerId, Error>
     where
         T: DeserializeOwned + Send + 'static,
         R: Serialize + Send + 'static,
@@ -90,7 +89,7 @@ impl PgBoss {
             let handler = handler.clone();
             async move {
                 let (typed, rejected) = partition(jobs);
-                let ids: Vec<Uuid> = typed.iter().map(|job| job.id()).collect();
+                let ids: Vec<JobId> = typed.iter().map(|job| job.id()).collect();
                 let single = ids.len() == 1;
                 let accepted = match typed.is_empty() {
                     true => Vec::new(),
@@ -153,7 +152,7 @@ mod tests {
 
     fn job(data: Value) -> Job {
         Job {
-            id: Uuid::new_v4(),
+            id: JobId::random(),
             name: crate::QueueName::try_from("q").unwrap(),
             data,
             retry_count: 0,

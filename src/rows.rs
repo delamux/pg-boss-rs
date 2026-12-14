@@ -1,10 +1,10 @@
-use chrono::{DateTime, NaiveDateTime, Utc};
 use sqlx::FromRow;
 
 use crate::{
     Error,
     domain::{
-        Backoff, Job, JobDetails, JobSource, Queue, QueueCounts, QueueDeltas, QueueName, seconds,
+        Backoff, Job, JobDetails, JobSource, Queue, QueueCounts, QueueDeltas, QueueName, Timestamp,
+        seconds,
     },
 };
 
@@ -22,7 +22,7 @@ pub(crate) struct QueueRow {
     partition: bool,
     heartbeat_seconds: Option<i32>,
     notify: bool,
-    paused_on: Option<DateTime<Utc>>,
+    paused_on: Option<Timestamp>,
     dead_letter: Option<String>,
     deferred_count: i32,
     blocked_count: i32,
@@ -36,14 +36,14 @@ pub(crate) struct QueueRow {
     completed_delta: i32,
     failed_delta: i32,
     delta_seconds: Option<i32>,
-    delta_on: Option<DateTime<Utc>>,
+    delta_on: Option<Timestamp>,
     wait_bins: Option<Vec<i32>>,
     run_bins: Option<Vec<i32>>,
     ready_oldest_seconds: Option<i32>,
     singletons_active: Option<Vec<String>>,
     table_name: String,
-    created_on: DateTime<Utc>,
-    updated_on: DateTime<Utc>,
+    created_on: Timestamp,
+    updated_on: Timestamp,
 }
 
 impl TryFrom<QueueRow> for Queue {
@@ -102,7 +102,7 @@ pub(crate) fn count(value: i32) -> u32 {
 
 #[derive(Debug, FromRow)]
 pub(crate) struct JobRow {
-    id: uuid::Uuid,
+    id: crate::domain::JobId,
     name: String,
     data: Option<serde_json::Value>,
     retry_count: i32,
@@ -144,19 +144,19 @@ pub(crate) struct JobDetailsRow {
     retry_delay: i32,
     retry_backoff: bool,
     retry_delay_max: Option<i32>,
-    start_after: DateTime<Utc>,
-    started_on: Option<DateTime<Utc>>,
+    start_after: Timestamp,
+    started_on: Option<Timestamp>,
     singleton_key: Option<String>,
-    singleton_on: Option<NaiveDateTime>,
+    singleton_on: Option<Timestamp>,
     deletion_seconds: i32,
-    heartbeat_on: Option<DateTime<Utc>>,
-    created_on: DateTime<Utc>,
-    completed_on: Option<DateTime<Utc>>,
-    keep_until: DateTime<Utc>,
+    heartbeat_on: Option<Timestamp>,
+    created_on: Timestamp,
+    completed_on: Option<Timestamp>,
+    keep_until: Timestamp,
     dead_letter: Option<String>,
     output: Option<serde_json::Value>,
     source_name: Option<String>,
-    source_id: Option<uuid::Uuid>,
+    source_id: Option<crate::domain::JobId>,
     source_retry_count: Option<i32>,
     source_output: Option<serde_json::Value>,
     blocked: bool,

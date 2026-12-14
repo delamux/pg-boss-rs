@@ -1,6 +1,4 @@
-use uuid::Uuid;
-
-use super::Job;
+use super::{Job, JobId};
 
 /// A job as one fetch claimed it: its id and the retry count it was fetched at.
 ///
@@ -10,7 +8,7 @@ use super::Job;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct JobAttempt {
     /// Job id.
-    pub id: Uuid,
+    pub id: JobId,
     /// The retry count the job was fetched at.
     pub retry_count: u32,
 }
@@ -20,7 +18,7 @@ impl JobAttempt {
     pub(crate) fn fence_key(&self) -> String {
         format!(
             "{}:{}",
-            self.id.hyphenated(),
+            self.id.as_uuid().hyphenated(),
             self.retry_count
         )
     }
@@ -39,14 +37,14 @@ impl From<&Job> for JobAttempt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobRefs {
     /// Any job with these ids.
-    Ids(Vec<Uuid>),
+    Ids(Vec<JobId>),
     /// Only jobs still active under these attempts.
     Attempts(Vec<JobAttempt>),
 }
 
 impl JobRefs {
     /// The ids targeted, in the order given.
-    pub fn ids(&self) -> Vec<Uuid> {
+    pub fn ids(&self) -> Vec<JobId> {
         match self {
             Self::Ids(ids) => ids.clone(),
             Self::Attempts(attempts) => attempts.iter().map(|attempt| attempt.id).collect(),
@@ -75,32 +73,32 @@ impl JobRefs {
     }
 }
 
-impl From<Uuid> for JobRefs {
-    fn from(id: Uuid) -> Self {
+impl From<JobId> for JobRefs {
+    fn from(id: JobId) -> Self {
         Self::Ids(vec![id])
     }
 }
 
-impl From<Vec<Uuid>> for JobRefs {
-    fn from(ids: Vec<Uuid>) -> Self {
+impl From<Vec<JobId>> for JobRefs {
+    fn from(ids: Vec<JobId>) -> Self {
         Self::Ids(ids)
     }
 }
 
-impl From<&Vec<Uuid>> for JobRefs {
-    fn from(ids: &Vec<Uuid>) -> Self {
+impl From<&Vec<JobId>> for JobRefs {
+    fn from(ids: &Vec<JobId>) -> Self {
         Self::Ids(ids.clone())
     }
 }
 
-impl From<&[Uuid]> for JobRefs {
-    fn from(ids: &[Uuid]) -> Self {
+impl From<&[JobId]> for JobRefs {
+    fn from(ids: &[JobId]) -> Self {
         Self::Ids(ids.to_vec())
     }
 }
 
-impl<const N: usize> From<&[Uuid; N]> for JobRefs {
-    fn from(ids: &[Uuid; N]) -> Self {
+impl<const N: usize> From<&[JobId; N]> for JobRefs {
+    fn from(ids: &[JobId; N]) -> Self {
         Self::Ids(ids.to_vec())
     }
 }
@@ -153,7 +151,7 @@ mod tests {
 
     #[test]
     fn ids_are_not_fenced() {
-        let id = Uuid::new_v4();
+        let id = JobId::random();
         let refs = JobRefs::from(&[id]);
         assert_eq!(refs.ids(), vec![id]);
         assert_eq!(refs.fence(), None);
@@ -161,7 +159,9 @@ mod tests {
 
     #[test]
     fn attempts_fence_on_id_and_retry_count() {
-        let id = Uuid::parse_str("A1B2C3D4-0000-4000-8000-000000000001").unwrap();
+        let id = "A1B2C3D4-0000-4000-8000-000000000001"
+            .parse::<JobId>()
+            .unwrap();
         let refs = JobRefs::from(JobAttempt { id, retry_count: 2 });
         assert_eq!(refs.ids(), vec![id]);
         assert_eq!(
@@ -174,10 +174,10 @@ mod tests {
 
     #[test]
     fn empty_targets() {
-        assert!(JobRefs::from(Vec::<Uuid>::new()).is_empty());
+        assert!(JobRefs::from(Vec::<JobId>::new()).is_empty());
         assert_eq!(
             JobRefs::from(vec![JobAttempt {
-                id: Uuid::nil(),
+                id: JobId::nil(),
                 retry_count: 0
             }])
             .len(),

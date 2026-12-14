@@ -5,10 +5,9 @@ use std::{
     time::Duration,
 };
 
-use chrono::{DateTime, TimeZone, Utc};
 use pg_boss::{
     Clock, Error, FetchOptions, PgBoss, QueueOptions, ScheduleOptions, SchedulePrecision,
-    SendOptions,
+    SendOptions, Timestamp,
 };
 use serde_json::{Value, json};
 use sqlx::AssertSqlSafe;
@@ -275,17 +274,17 @@ async fn only_the_claim_holder_sends_every_second() {
 
 /// A clock frozen at one instant.
 #[derive(Debug)]
-struct FrozenClock(Mutex<DateTime<Utc>>);
+struct FrozenClock(Mutex<Timestamp>);
 
 impl Clock for FrozenClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         *self.0.lock().unwrap()
     }
 }
 
 #[tokio::test]
 async fn previews_start_from_the_configured_clock() {
-    let instant = Utc.with_ymd_and_hms(2030, 6, 1, 12, 0, 30).unwrap();
+    let instant = "2030-06-01T12:00:30Z".parse::<Timestamp>().unwrap();
     let clock = Arc::new(FrozenClock(Mutex::new(instant)));
     let boss = common::fresh_boss_with("sch_clock", |builder| {
         builder.clock(clock)
@@ -296,6 +295,6 @@ async fn previews_start_from_the_configured_clock() {
         .unwrap();
     assert_eq!(
         next,
-        vec![Utc.with_ymd_and_hms(2030, 6, 1, 12, 1, 0).unwrap()]
+        vec!["2030-06-01T12:01:00Z".parse::<Timestamp>().unwrap()]
     );
 }

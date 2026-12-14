@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgRow};
 
@@ -10,7 +9,7 @@ use crate::{
     Error, PgBoss,
     db::safe,
     domain::{
-        WarningType, XminSource,
+        Timestamp, WarningType, XminSource,
         vacuum::{
             Garbage, TableStats, XMIN_UNREADABLE_MESSAGE, XminHorizon, autovacuum_disabled_message,
             monitor_backoff_message, worst, xmin_horizon_message,
@@ -37,9 +36,9 @@ pub(crate) async fn apply_monitor_backoff(boss: &PgBoss, elapsed: Duration) -> R
         return Ok(());
     }
     let seconds = elapsed.as_secs_f64();
-    let engaged: Option<(f64, f64, DateTime<Utc>)> = sqlx::query_as(safe(
-        plan::set_monitor_backoff(boss.schema()),
-    ))
+    let engaged: Option<(f64, f64, Timestamp)> = sqlx::query_as(safe(plan::set_monitor_backoff(
+        boss.schema(),
+    )))
     .bind(seconds)
     .fetch_optional(boss.pool())
     .await?;
@@ -140,7 +139,7 @@ async fn warn_xmin_horizon(boss: &PgBoss, stuck: &[Garbage]) -> Result<(), Error
         .iter()
         .map(|table| table.last_vacuum)
         .fold(f64::MIN, f64::max);
-    let last_vacuum = DateTime::<Utc>::from_timestamp_millis(newest as i64).unwrap_or_default();
+    let last_vacuum = Timestamp::from_unix_millis(newest as i64).unwrap_or(Timestamp::UNIX_EPOCH);
     let Some((horizon, unreadable)) = read_horizon(boss, last_vacuum).await? else {
         return Ok(());
     };
@@ -188,7 +187,7 @@ async fn warn_xmin_horizon(boss: &PgBoss, stuck: &[Garbage]) -> Result<(), Error
 /// fails. Returns the reading with the sources it could not check.
 async fn read_horizon(
     boss: &PgBoss,
-    last_vacuum: DateTime<Utc>,
+    last_vacuum: Timestamp,
 ) -> Result<Option<(XminHorizon, Vec<XminSource>)>, Error> {
     let attempted = boss
         .nurse()
@@ -239,7 +238,7 @@ async fn read_horizon(
 async fn query_horizon(
     boss: &PgBoss,
     sources: &[XminSource],
-    last_vacuum: DateTime<Utc>,
+    last_vacuum: Timestamp,
 ) -> Result<XminHorizon, sqlx::Error> {
     let sql = plan::xmin_horizon(sources);
     let query = sqlx::query(safe(sql));

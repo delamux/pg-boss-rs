@@ -1,6 +1,6 @@
 [package]
 name = "pg-boss-rs"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
@@ -40,6 +40,8 @@ metrics-util = { version = "0.20", features = ["debugging"] }
 metrics = "0.24"
 
 [features]
+# Conversions between Timestamp and chrono::DateTime<Utc>.
+chrono = []
 opentelemetry = ["dep:opentelemetry"]
 metrics = ["dep:metrics"]
 

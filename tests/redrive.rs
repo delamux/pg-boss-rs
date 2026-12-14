@@ -1,11 +1,10 @@
 mod common;
 
 use pg_boss::{
-    FetchOptions, FindJobs, JobState, PgBoss, QueueOptions, QueuePolicy, RedriveOptions,
+    FetchOptions, FindJobs, JobId, JobState, PgBoss, QueueOptions, QueuePolicy, RedriveOptions,
     SendOptions,
 };
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 async fn boss_with_dead_letters(schema: &str, policy: QueuePolicy) -> PgBoss {
     let boss = common::fresh_boss(schema).await;
@@ -25,7 +24,7 @@ async fn boss_with_dead_letters(schema: &str, policy: QueuePolicy) -> PgBoss {
     boss
 }
 
-async fn dead_letter(boss: &PgBoss, data: Value, options: SendOptions) -> Uuid {
+async fn dead_letter(boss: &PgBoss, data: Value, options: SendOptions) -> JobId {
     let id = boss.send("q", data, options).await.unwrap().unwrap();
     let fetched = boss
         .fetch(

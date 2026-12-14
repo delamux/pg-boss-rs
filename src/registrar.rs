@@ -3,17 +3,16 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::Row;
 use tokio::task::JoinHandle;
-use uuid::Uuid;
 
 use crate::{
     Error, PgBoss, WorkOptions,
     client::every_until_shutdown,
     db::safe,
     domain::{GroupConcurrency, Instance, InstancesQuery, QueueName},
+    domain::{InstanceId, Timestamp, WorkerId},
     events::WipData,
     host_metrics::Sampler,
     plans::instances as plan,
@@ -37,14 +36,14 @@ const HOSTNAME_VARIABLES: [&str; 2] = ["HOSTNAME", "COMPUTERNAME"];
 
 /// When the first client of this process registered: the start of the process as far as the
 /// instance table can tell, so rows with this pid from before it are earlier processes.
-static PROCESS_START: OnceLock<DateTime<Utc>> = OnceLock::new();
+static PROCESS_START: OnceLock<Timestamp> = OnceLock::new();
 
 /// This client's identity in the instance table.
 #[derive(Debug)]
 pub(crate) struct Registration {
-    pub(crate) id: Uuid,
+    pub(crate) id: InstanceId,
     name: Option<String>,
-    started_on: Mutex<Option<DateTime<Utc>>>,
+    started_on: Mutex<Option<Timestamp>>,
     sampler: Sampler,
     /// The `start` attempt this registration comes from, counted from 1.
     start_attempt: std::sync::atomic::AtomicU32,
@@ -53,7 +52,7 @@ pub(crate) struct Registration {
 impl Registration {
     pub(crate) fn new(name: Option<String>) -> Self {
         Self {
-            id: Uuid::new_v4(),
+            id: InstanceId::random(),
             name,
             started_on: Mutex::new(None),
             sampler: Sampler::default(),
@@ -78,11 +77,11 @@ impl Registration {
         .filter(|attempt| *attempt > 1)
     }
 
-    fn started_on(&self) -> Option<DateTime<Utc>> {
+    fn started_on(&self) -> Option<Timestamp> {
         self.started_on.lock().ok().and_then(|started| *started)
     }
 
-    fn set_started_on(&self, value: Option<DateTime<Utc>>) {
+    fn set_started_on(&self, value: Option<Timestamp>) {
         if let Ok(mut started) = self.started_on.lock() {
             *started = value;
         }
@@ -121,7 +120,7 @@ pub(crate) async fn stop(boss: &PgBoss) {
 async fn try_register(boss: &PgBoss) -> Result<(), Error> {
     let schema = boss.schema();
     let registration = boss.registration();
-    let started_on: DateTime<Utc> = bind_columns(
+    let started_on: Timestamp = bind_columns(
         sqlx::query(safe(plan::register_instance(schema))),
         boss,
     )
@@ -152,12 +151,12 @@ fn bind_crash_slot<'q>(query: CrashQuery<'q>, boss: &PgBoss) -> CrashQuery<'q> {
         .bind(registration.name.clone())
         .bind(hostname())
         .bind(pid())
-        .bind(*PROCESS_START.get_or_init(Utc::now))
+        .bind(*PROCESS_START.get_or_init(Timestamp::now))
 }
 
 /// Counts this instance's crash restarts. Returns when to count again: when a row of the streak
 /// that still reads live, without having beaten since this instance started, would go quiet.
-async fn count_crash_restarts(boss: &PgBoss) -> Result<Option<DateTime<Utc>>, Error> {
+async fn count_crash_restarts(boss: &PgBoss) -> Result<Option<Timestamp>, Error> {
     let schema = boss.schema();
     bind_crash_slot(
         sqlx::query(safe(plan::count_crash_restarts(schema))),
@@ -165,7 +164,7 @@ async fn count_crash_restarts(boss: &PgBoss) -> Result<Option<DateTime<Utc>>, Er
     )
     .execute(boss.pool())
     .await?;
-    let recount_at: Option<DateTime<Utc>> = bind_crash_slot(
+    let recount_at: Option<Timestamp> = bind_crash_slot(
         sqlx::query(safe(plan::crash_recount_at(schema))),
         boss,
     )
@@ -177,12 +176,12 @@ async fn count_crash_restarts(boss: &PgBoss) -> Result<Option<DateTime<Utc>>, Er
 
 /// Counts again a second after `at`, and again after that while rows are still to go quiet, until
 /// the client stops.
-fn recount_crash_restarts(boss: PgBoss, at: DateTime<Utc>) {
+fn recount_crash_restarts(boss: PgBoss, at: Timestamp) {
     let mut shutdown = boss.shutdown_signal();
     tokio::spawn(async move {
         let mut next = Some(at);
         while let Some(at) = next {
-            let wait = recount_delay(at, Utc::now());
+            let wait = recount_delay(at, Timestamp::now());
             tokio::select! {
                 () = tokio::time::sleep(wait) => {}
                 _ = shutdown.changed() => return,
@@ -199,9 +198,9 @@ fn recount_crash_restarts(boss: PgBoss, at: DateTime<Utc>) {
 }
 
 /// A second past `at`, and never sooner than a second from now.
-fn recount_delay(at: DateTime<Utc>, now: DateTime<Utc>) -> std::time::Duration {
-    (at - now + chrono::TimeDelta::seconds(1))
-        .to_std()
+fn recount_delay(at: Timestamp, now: Timestamp) -> std::time::Duration {
+    at.saturating_add(std::time::Duration::from_secs(1))
+        .duration_since(now)
         .unwrap_or_default()
         .max(RECOUNT_MIN_DELAY)
 }
@@ -262,14 +261,13 @@ fn workers(boss: &PgBoss) -> Value {
 
 /// One entry per `work` call, folding its loops: how many there are, the jobs they hold, and
 /// their latest fetch, settled batch and failure.
-fn fold_workers(works: &[(Uuid, QueueName, WorkOptions)], loops: &[WipData]) -> Value {
+fn fold_workers(works: &[(WorkerId, QueueName, WorkOptions)], loops: &[WipData]) -> Value {
     works
         .iter()
         .map(|(id, queue, options)| {
             let own: Vec<&WipData> = loops.iter().filter(|wip| wip.work_id == *id).collect();
-            let latest = |at: fn(&WipData) -> Option<DateTime<Utc>>| {
-                own.iter().filter_map(|wip| at(wip)).max()
-            };
+            let latest =
+                |at: fn(&WipData) -> Option<Timestamp>| own.iter().filter_map(|wip| at(wip)).max();
             json!({
                 "id": id,
                 "queue": queue.as_str(),
@@ -415,7 +413,7 @@ fn hostname() -> String {
 
 #[derive(sqlx::FromRow)]
 struct InstanceRow {
-    id: Uuid,
+    id: InstanceId,
     name: Option<String>,
     host: String,
     pid: i32,
@@ -436,10 +434,10 @@ struct InstanceRow {
     metrics: Option<Value>,
     config: Value,
     crash_restarts: i32,
-    crash_restarts_since: Option<DateTime<Utc>>,
-    started_on: DateTime<Utc>,
-    heartbeat_on: DateTime<Utc>,
-    stopped_on: Option<DateTime<Utc>>,
+    crash_restarts_since: Option<Timestamp>,
+    started_on: Timestamp,
+    heartbeat_on: Timestamp,
+    stopped_on: Option<Timestamp>,
     live: bool,
 }
 
@@ -503,7 +501,7 @@ impl PgBoss {
     }
 
     /// The id this client registers under in the instance table.
-    pub fn instance_id(&self) -> Uuid {
+    pub fn instance_id(&self) -> InstanceId {
         self.registration().id
     }
 }
@@ -531,15 +529,15 @@ mod tests {
         assert!(!hostname().is_empty());
     }
 
-    fn wip(work_id: Uuid, count: usize, fetched_seconds: Option<i64>) -> WipData {
+    fn wip(work_id: WorkerId, count: usize, fetched_seconds: Option<i64>) -> WipData {
         WipData {
-            id: Uuid::new_v4(),
+            id: WorkerId::random(),
             work_id,
             name: QueueName::try_from("orders").unwrap(),
             state: crate::events::WorkerState::Active,
             count,
-            created_on: Utc::now(),
-            last_fetched_on: fetched_seconds.and_then(|at| DateTime::from_timestamp(at, 0)),
+            created_on: Timestamp::now(),
+            last_fetched_on: fetched_seconds.and_then(Timestamp::from_unix_seconds),
             last_job_started_on: None,
             last_job_ended_on: None,
             last_job_duration: None,
@@ -550,7 +548,7 @@ mod tests {
 
     #[test]
     fn folds_the_loops_of_each_work_call() {
-        let (work, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let (work, other) = (WorkerId::random(), WorkerId::random());
         let options = WorkOptions::builder()
             .batch_size(5)
             .local_concurrency(2)
@@ -577,7 +575,7 @@ mod tests {
         assert_eq!(entry["active"], json!(3));
         assert_eq!(
             entry["lastFetchedOn"],
-            json!(DateTime::from_timestamp(20, 0))
+            json!(Timestamp::from_unix_seconds(20))
         );
         assert_eq!(entry["lastErrorOn"], Value::Null);
         assert_eq!(
@@ -609,14 +607,17 @@ mod tests {
 
     #[test]
     fn recounts_a_second_after_a_row_goes_quiet() {
-        let now = Utc::now();
-        let soon = now + chrono::TimeDelta::seconds(30);
+        let now = Timestamp::now();
+        let soon = now.saturating_add(std::time::Duration::from_secs(30));
         assert_eq!(
             recount_delay(soon, now),
             std::time::Duration::from_secs(31)
         );
         assert_eq!(
-            recount_delay(now - chrono::TimeDelta::seconds(5), now),
+            recount_delay(
+                now.saturating_sub(std::time::Duration::from_secs(5)),
+                now
+            ),
             RECOUNT_MIN_DELAY
         );
     }

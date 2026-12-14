@@ -7,6 +7,7 @@ mod find_jobs;
 mod flow;
 mod group_concurrency;
 pub(crate) mod group_fetch;
+pub(crate) mod ids;
 mod instance;
 mod job;
 mod job_refs;
@@ -30,6 +31,7 @@ mod send_options;
 mod stop_options;
 mod subscription;
 mod supervise_options;
+pub(crate) mod time;
 pub(crate) mod vacuum;
 mod warning;
 mod work_options;
@@ -51,6 +53,7 @@ pub(crate) use flow::Flow;
 pub use flow::{DependencyRef, FlowJob};
 pub use group_concurrency::GroupConcurrency;
 pub(crate) use group_concurrency::LocalGroups;
+pub use ids::{BamId, InstanceId, JobId, WarningId, WorkerId};
 pub use instance::{Instance, InstancesQuery};
 pub(crate) use job::output_value;
 pub use job::{CommandResponse, CompleteOptions, Job, JobDetails, JobSource};
@@ -76,6 +79,7 @@ pub use queue_stats::{
 };
 pub use rate_limit::RateLimit;
 pub(crate) use rate_limit::TokenBucket;
+pub(crate) use recurrence::Recurrence;
 pub use recurrence::RecurrenceRule;
 pub use redrive::{RedriveOptions, RedriveOptionsBuilder, RedrivePreview};
 pub use reindex::{IndexBloat, ReindexOptions, ReindexOptionsBuilder, ReindexReport};
@@ -86,8 +90,8 @@ pub use schedule::{
     SchedulePrecision,
 };
 pub(crate) use schedule::{
-    Recurrence, SEND_IT_QUEUE, SINGLETON_NEXT_SLOT, Sending, due_occurrences, next_slot_payload,
-    occurrence_key, schedule_default_timezone, throttle_slot,
+    SEND_IT_QUEUE, SINGLETON_NEXT_SLOT, ScheduleExpression, Sending, due_occurrences,
+    next_slot_payload, occurrence_key, schedule_default_timezone, throttle_slot,
 };
 pub use schema_name::SchemaName;
 pub(crate) use send_options::Throttle;
@@ -95,6 +99,7 @@ pub use send_options::{JobGroup, SendOptions, SendOptionsBuilder, StartAfter};
 pub use stop_options::StopOptions;
 pub use subscription::{EventName, Subscription};
 pub use supervise_options::{SuperviseOptions, SuperviseOptionsBuilder};
+pub use time::{ParseTimestampError, TimeZone, Timestamp};
 pub(crate) use vacuum::XminSource;
 pub use warning::{PersistedWarning, WarningType, WarningsQuery, WarningsQueryBuilder};
 pub use work_options::{OffWorkOptions, WorkOptions, WorkOptionsBuilder};

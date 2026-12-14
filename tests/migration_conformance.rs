@@ -237,7 +237,7 @@ async fn the_migrated_schema_is_listed_by_the_bam_reads() {
 #[tokio::test]
 async fn paging_after_a_removed_entry_is_an_error() {
     let boss = common::fresh_boss("mig_bam_gone").await;
-    let missing = uuid::Uuid::nil();
+    let missing = pg_boss::BamId::nil();
     let error = boss
         .get_bam_entries(BamEntriesQuery::new(Some(missing), None).unwrap())
         .await

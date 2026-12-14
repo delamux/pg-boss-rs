@@ -1,16 +1,13 @@
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-use uuid::Uuid;
-
-use super::{Backoff, QueueName, QueueSettings, queue_options::validate};
+use super::{Backoff, JobId, QueueName, QueueSettings, Timestamp, queue_options::validate};
 use crate::Error;
 
 /// When a job becomes available to workers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartAfter {
     /// At this instant.
-    At(DateTime<Utc>),
+    At(Timestamp),
     /// After this delay from now, measured by the database clock.
     Delay(Duration),
 }
@@ -50,7 +47,7 @@ pub(crate) struct Throttle {
 /// Settings for one job. Every unset value falls back to its queue's setting.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SendOptions {
-    pub(crate) id: Option<Uuid>,
+    pub(crate) id: Option<JobId>,
     pub(crate) priority: Option<i32>,
     pub(crate) start_after: Option<StartAfter>,
     pub(crate) singleton_key: Option<String>,
@@ -75,7 +72,7 @@ pub struct SendOptionsBuilder {
 
 impl SendOptionsBuilder {
     /// Id for the job. Generated when unset.
-    pub fn id(mut self, id: Uuid) -> Self {
+    pub fn id(mut self, id: JobId) -> Self {
         self.options.id = Some(id);
         self
     }

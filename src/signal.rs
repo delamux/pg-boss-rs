@@ -48,6 +48,10 @@ impl JobSignal {
     }
 
     /// A token that trips with the signal, for APIs built on `tokio_util`.
+    #[deprecated(
+        since = "0.2.0",
+        note = "use `JobSignal::cancelled` or `JobSignal::is_cancelled`; the token ties callers to tokio-util"
+    )]
     pub fn token(&self) -> CancellationToken {
         self.token.clone()
     }

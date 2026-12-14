@@ -1,7 +1,6 @@
-use chrono::{DateTime, Utc};
 use serde_json::Value;
-use uuid::Uuid;
 
+use super::{Timestamp, WarningId};
 use crate::Error;
 
 const DEFAULT_LIMIT: u32 = 1000;
@@ -99,7 +98,7 @@ impl From<String> for WarningType {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PersistedWarning {
     /// Row id, for paging.
-    pub id: Uuid,
+    pub id: WarningId,
     /// Kind of warning.
     pub kind: WarningType,
     /// What happened, for people.
@@ -107,14 +106,14 @@ pub struct PersistedWarning {
     /// What happened, for programs.
     pub data: Option<Value>,
     /// When it was raised.
-    pub created_on: DateTime<Utc>,
+    pub created_on: Timestamp,
 }
 
 /// Which persisted warnings to list, newest first.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WarningsQuery {
     pub(crate) kind: Option<WarningType>,
-    pub(crate) after: Option<Uuid>,
+    pub(crate) after: Option<WarningId>,
     pub(crate) limit: u32,
 }
 
@@ -149,7 +148,7 @@ impl WarningsQueryBuilder {
     }
 
     /// Continues a listing after this warning.
-    pub fn after(mut self, id: Uuid) -> Self {
+    pub fn after(mut self, id: WarningId) -> Self {
         self.query.after = Some(id);
         self
     }

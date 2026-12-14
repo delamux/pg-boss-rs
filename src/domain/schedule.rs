@@ -1,18 +1,17 @@
 use std::{str::FromStr, time::Duration};
 
-use chrono::{DateTime, DurationRound, Utc};
-use chrono_tz::Tz;
-use croner::{Cron, parser::CronParser};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use super::{
-    QueueName, RecurrenceRule, SendOptions, queue_name::is_object_name, recurrence::is_rule,
+    JobId, QueueName, Recurrence, RecurrenceRule, SendOptions, TimeZone, Timestamp,
+    queue_name::is_object_name, recurrence::is_rule,
 };
-use crate::Error;
+use crate::{Error, adapters::CronEngine};
 
 /// Timezone schedules use when none is given.
 pub(crate) const DEFAULT_TIMEZONE: &str = "UTC";
+const MINUTE: Duration = Duration::from_secs(60);
+const MILLISECOND: Duration = Duration::from_millis(1);
 /// How far back a cron pass looks for occurrences it has not sent.
 pub(crate) const OCCURRENCE_WINDOW: Duration = Duration::from_secs(60);
 
@@ -22,16 +21,9 @@ pub(crate) const SEND_IT_QUEUE: &str = "__pgboss__send-it";
 
 /// The throttle slot an instant falls in, as the UTC wall time `singleton_on` holds: the start
 /// of its [`OCCURRENCE_WINDOW`].
-pub(crate) fn throttle_slot(instant: DateTime<Utc>) -> String {
-    let width = i64::try_from(OCCURRENCE_WINDOW.as_secs()).unwrap_or(i64::MAX);
-    let floored = instant.timestamp().div_euclid(width) * width;
-    DateTime::from_timestamp(floored, 0)
-        .unwrap_or(instant)
-        .format(SLOT_FORMAT)
-        .to_string()
+pub(crate) fn throttle_slot(instant: Timestamp) -> String {
+    instant.truncated(OCCURRENCE_WINDOW).to_utc_wall_seconds()
 }
-
-const SLOT_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
 /// The singleton key an occurrence is filed under on [`SEND_IT_QUEUE`]. The name's underscores
 /// are escaped, so the first unescaped `__` is the separator and no two (name, key) pairs share
@@ -65,7 +57,7 @@ pub(crate) const SINGLETON_NEXT_SLOT: &str = "singletonNextSlot";
 #[derive(Debug, Clone)]
 pub struct CronExpression {
     text: String,
-    cron: Cron,
+    cron: CronEngine,
 }
 
 impl CronExpression {
@@ -73,27 +65,29 @@ impl CronExpression {
     pub fn as_str(&self) -> &str {
         &self.text
     }
+}
 
-    /// Occurrences after `after` and up to `until`, in order, read in `timezone`.
-    pub(crate) fn occurrences(
+impl Recurrence for CronExpression {
+    fn occurrences(
         &self,
-        timezone: Tz,
-        after: DateTime<Utc>,
-        until: DateTime<Utc>,
-    ) -> Vec<DateTime<Utc>> {
-        self.cron
-            .iter_after(after.with_timezone(&timezone))
-            .map(|occurrence| occurrence.with_timezone(&Utc))
-            .take_while(|occurrence| *occurrence <= until)
-            .collect()
+        timezone: TimeZone,
+        after: Timestamp,
+        until: Timestamp,
+    ) -> Vec<Timestamp> {
+        self.cron.occurrences(timezone, after, until)
     }
 
-    /// The last occurrence at or before `before`, read in `timezone`.
-    pub(crate) fn previous(&self, timezone: Tz, before: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        self.cron
-            .find_previous_occurrence(&before.with_timezone(&timezone), true)
-            .ok()
-            .map(|occurrence| occurrence.with_timezone(&Utc))
+    fn previous(
+        &self,
+        timezone: TimeZone,
+        since: Timestamp,
+        before: Timestamp,
+    ) -> Option<Timestamp> {
+        self.cron.previous(timezone, since, before)
+    }
+
+    fn upcoming(&self, timezone: TimeZone, from: Timestamp, count: usize) -> Vec<Timestamp> {
+        self.cron.upcoming(timezone, from, count)
     }
 }
 
@@ -127,96 +121,79 @@ impl ScheduleKind {
 
 /// A schedule's expression, parsed: cron or a recurrence rule.
 #[derive(Debug, Clone)]
-pub(crate) enum Recurrence {
+pub(crate) enum ScheduleExpression {
     Cron(Box<CronExpression>),
     Rule(RecurrenceRule),
 }
 
-impl Recurrence {
+impl ScheduleExpression {
     /// Reads `expression` as a recurrence rule when it looks like one, otherwise as cron.
-    pub(crate) fn parse(expression: &str, timezone: Tz) -> Result<Self, Error> {
-        match is_rule(expression) {
-            true => RecurrenceRule::parse(expression, timezone).map(Recurrence::Rule),
-            false => {
-                CronExpression::try_from(expression).map(|cron| Recurrence::Cron(Box::new(cron)))
-            }
-        }
+    pub(crate) fn parse(expression: &str, timezone: TimeZone) -> Result<Self, Error> {
+        let kind = match is_rule(expression) {
+            true => ScheduleKind::Rrule,
+            false => ScheduleKind::Cron,
+        };
+        Self::stored(kind, expression, timezone)
     }
 
     /// Reads a stored expression by its stored kind.
     pub(crate) fn stored(
         kind: ScheduleKind,
         expression: &str,
-        timezone: Tz,
+        timezone: TimeZone,
     ) -> Result<Self, Error> {
         match kind {
             ScheduleKind::Rrule => {
-                RecurrenceRule::parse(expression, timezone).map(Recurrence::Rule)
+                RecurrenceRule::parse(expression, timezone).map(ScheduleExpression::Rule)
             }
-            ScheduleKind::Cron => {
-                CronExpression::try_from(expression).map(|cron| Recurrence::Cron(Box::new(cron)))
-            }
+            ScheduleKind::Cron => CronExpression::try_from(expression)
+                .map(|cron| ScheduleExpression::Cron(Box::new(cron))),
         }
     }
 
     pub(crate) fn as_str(&self) -> &str {
         match self {
-            Recurrence::Cron(cron) => cron.as_str(),
-            Recurrence::Rule(rule) => rule.as_str(),
+            ScheduleExpression::Cron(cron) => cron.as_str(),
+            ScheduleExpression::Rule(rule) => rule.as_str(),
         }
     }
 
     pub(crate) fn kind(&self) -> ScheduleKind {
         match self {
-            Recurrence::Cron(_) => ScheduleKind::Cron,
-            Recurrence::Rule(_) => ScheduleKind::Rrule,
+            ScheduleExpression::Cron(_) => ScheduleKind::Cron,
+            ScheduleExpression::Rule(_) => ScheduleKind::Rrule,
         }
     }
 
-    /// Occurrences after `after` and up to `until`, in order.
-    pub(crate) fn occurrences(
-        &self,
-        timezone: Tz,
-        after: DateTime<Utc>,
-        until: DateTime<Utc>,
-    ) -> Vec<DateTime<Utc>> {
+    fn recurrence(&self) -> &dyn Recurrence {
         match self {
-            Recurrence::Cron(cron) => cron.occurrences(timezone, after, until),
-            Recurrence::Rule(rule) => rule.occurrences(timezone, after, until),
+            ScheduleExpression::Cron(cron) => cron.as_ref(),
+            ScheduleExpression::Rule(rule) => rule,
         }
     }
+}
 
-    /// The last occurrence after `since` and at or before `before`.
-    pub(crate) fn previous(
+impl Recurrence for ScheduleExpression {
+    fn occurrences(
         &self,
-        timezone: Tz,
-        since: DateTime<Utc>,
-        before: DateTime<Utc>,
-    ) -> Option<DateTime<Utc>> {
-        match self {
-            Recurrence::Cron(cron) => cron
-                .previous(timezone, before)
-                .filter(|occurrence| *occurrence > since),
-            Recurrence::Rule(rule) => rule.previous(timezone, since, before),
-        }
+        timezone: TimeZone,
+        after: Timestamp,
+        until: Timestamp,
+    ) -> Vec<Timestamp> {
+        self.recurrence().occurrences(timezone, after, until)
     }
 
-    /// The next `count` occurrences after `from`.
-    pub(crate) fn upcoming(
+    fn previous(
         &self,
-        timezone: Tz,
-        from: DateTime<Utc>,
-        count: usize,
-    ) -> Vec<DateTime<Utc>> {
-        match self {
-            Recurrence::Cron(cron) => cron
-                .cron
-                .iter_after(from.with_timezone(&timezone))
-                .take(count)
-                .map(|occurrence| occurrence.with_timezone(&Utc))
-                .collect(),
-            Recurrence::Rule(rule) => rule.upcoming(timezone, from, count),
-        }
+        timezone: TimeZone,
+        since: Timestamp,
+        before: Timestamp,
+    ) -> Option<Timestamp> {
+        self.recurrence().previous(timezone, since, before)
+    }
+
+    fn upcoming(&self, timezone: TimeZone, from: Timestamp, count: usize) -> Vec<Timestamp> {
+        self.recurrence().upcoming(timezone, from, count)
     }
 }
 
@@ -235,7 +212,7 @@ impl TryFrom<&str> for CronExpression {
         let text = value.trim();
         Some(text)
             .filter(|text| !text.is_empty())
-            .and_then(|text| CronParser::new().parse(text).ok())
+            .and_then(CronEngine::parse)
             .map(|cron| Self {
                 text: text.to_string(),
                 cron,
@@ -322,7 +299,7 @@ impl FromStr for SchedulePrecision {
 /// jobs.
 #[derive(Debug, Clone, Default)]
 pub struct ScheduleOptions {
-    pub(crate) timezone: Option<Tz>,
+    pub(crate) timezone: Option<TimeZone>,
     pub(crate) key: String,
     pub(crate) missed: MissedPolicy,
     pub(crate) precision: SchedulePrecision,
@@ -406,7 +383,7 @@ impl ScheduleOptionsBuilder {
         }
         let timezone = self
             .timezone
-            .map(|name| name.parse::<Tz>().map_err(|_| Error::InvalidTimezone(name)))
+            .map(|name| name.parse::<TimeZone>())
             .transpose()?;
         Ok(ScheduleOptions {
             timezone,
@@ -427,10 +404,10 @@ pub struct Schedule {
     pub(crate) timezone: String,
     pub(crate) data: Option<Value>,
     pub(crate) options: Option<Value>,
-    pub(crate) created_on: DateTime<Utc>,
-    pub(crate) updated_on: DateTime<Utc>,
-    pub(crate) sent_on: Option<DateTime<Utc>>,
-    pub(crate) last_job_id: Option<Uuid>,
+    pub(crate) created_on: Timestamp,
+    pub(crate) updated_on: Timestamp,
+    pub(crate) sent_on: Option<Timestamp>,
+    pub(crate) last_job_id: Option<JobId>,
     pub(crate) kind: ScheduleKind,
 }
 
@@ -471,22 +448,22 @@ impl Schedule {
     }
 
     /// When the schedule was created.
-    pub fn created_on(&self) -> DateTime<Utc> {
+    pub fn created_on(&self) -> Timestamp {
         self.created_on
     }
 
     /// When the schedule was last changed.
-    pub fn updated_on(&self) -> DateTime<Utc> {
+    pub fn updated_on(&self) -> Timestamp {
         self.updated_on
     }
 
     /// Up to when its occurrences have been sent.
-    pub fn sent_on(&self) -> Option<DateTime<Utc>> {
+    pub fn sent_on(&self) -> Option<Timestamp> {
         self.sent_on
     }
 
     /// Id of the last job it sent.
-    pub fn last_job_id(&self) -> Option<Uuid> {
+    pub fn last_job_id(&self) -> Option<JobId> {
         self.last_job_id
     }
 
@@ -508,7 +485,7 @@ impl Schedule {
             .unwrap_or_default()
     }
 
-    pub(crate) fn parsed_timezone(&self) -> Option<Tz> {
+    pub(crate) fn parsed_timezone(&self) -> Option<TimeZone> {
         self.timezone.parse().ok()
     }
 }
@@ -516,7 +493,7 @@ impl Schedule {
 /// How a schedule reads its expression and what it does about what it has not sent.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sending {
-    pub(crate) timezone: Tz,
+    pub(crate) timezone: TimeZone,
     pub(crate) missed: MissedPolicy,
     pub(crate) precision: SchedulePrecision,
 }
@@ -525,18 +502,17 @@ pub(crate) struct Sending {
 /// time. After a gap, `once` keeps only the latest occurrence; minute precision keeps one job per
 /// minute, for the minute's first occurrence, unless the schedule already sent past it.
 pub(crate) fn due_occurrences(
-    cron: &Recurrence,
+    cron: &impl Recurrence,
     sending: Sending,
-    sent_on: Option<DateTime<Utc>>,
-    now: DateTime<Utc>,
-) -> Vec<DateTime<Utc>> {
+    sent_on: Option<Timestamp>,
+    now: Timestamp,
+) -> Vec<Timestamp> {
     let Sending {
         timezone,
         missed,
         precision,
     } = sending;
-    let window = chrono::Duration::from_std(OCCURRENCE_WINDOW).unwrap_or_default();
-    let window_start = now - window;
+    let window_start = now.saturating_sub(OCCURRENCE_WINDOW);
     let after = sent_on.map_or(window_start, |sent| {
         sent.max(window_start)
     });
@@ -544,11 +520,11 @@ pub(crate) fn due_occurrences(
     let missed_one = gap_since
         .filter(|_| missed == MissedPolicy::Once)
         .and_then(|sent| cron.previous(timezone, sent, window_start));
-    let all: Vec<DateTime<Utc>> = missed_one
+    let all: Vec<Timestamp> = missed_one
         .into_iter()
         .chain(cron.occurrences(timezone, after, now))
         .collect();
-    let sent: Vec<DateTime<Utc>> = match (gap_since, missed) {
+    let sent: Vec<Timestamp> = match (gap_since, missed) {
         (Some(_), MissedPolicy::Once) => all.last().copied().into_iter().collect(),
         _ => all,
     };
@@ -561,15 +537,14 @@ pub(crate) fn due_occurrences(
 /// One occurrence per UTC minute: the first the expression has in it, dropped when the schedule
 /// already sent through it.
 fn first_of_each_minute(
-    cron: &Recurrence,
-    timezone: Tz,
-    occurrences: Vec<DateTime<Utc>>,
-    sent_on: Option<DateTime<Utc>>,
-) -> Vec<DateTime<Utc>> {
-    let minute = chrono::Duration::minutes(1);
-    let mut minutes: Vec<DateTime<Utc>> = occurrences
+    cron: &impl Recurrence,
+    timezone: TimeZone,
+    occurrences: Vec<Timestamp>,
+    sent_on: Option<Timestamp>,
+) -> Vec<Timestamp> {
+    let mut minutes: Vec<Timestamp> = occurrences
         .iter()
-        .filter_map(|occurrence| occurrence.duration_trunc(minute).ok())
+        .map(|occurrence| occurrence.truncated(MINUTE))
         .collect();
     minutes.dedup();
     minutes
@@ -577,8 +552,8 @@ fn first_of_each_minute(
         .filter_map(|start| {
             cron.occurrences(
                 timezone,
-                start - chrono::Duration::milliseconds(1),
-                start + minute - chrono::Duration::milliseconds(1),
+                start.saturating_sub(MILLISECOND),
+                start.saturating_add(MINUTE).saturating_sub(MILLISECOND),
             )
             .into_iter()
             .next()
@@ -593,15 +568,11 @@ pub(crate) fn schedule_default_timezone() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
-
     use super::*;
 
     #[test]
     fn a_throttle_slot_is_the_start_of_its_minute() {
-        let instant = DateTime::parse_from_rfc3339("2026-03-04T05:06:59.900Z")
-            .unwrap()
-            .to_utc();
+        let instant: Timestamp = "2026-03-04T05:06:59.900Z".parse().unwrap();
         assert_eq!(
             throttle_slot(instant),
             "2026-03-04 05:06:00"
@@ -665,14 +636,15 @@ mod tests {
 
     fn utc(missed: MissedPolicy) -> Sending {
         Sending {
-            timezone: Tz::UTC,
+            timezone: TimeZone::UTC,
             missed,
             precision: SchedulePrecision::Minute,
         }
     }
 
-    fn at(hour: u32, minute: u32, second: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 3, 2, hour, minute, second)
+    fn at(hour: u32, minute: u32, second: u32) -> Timestamp {
+        format!("2026-03-02T{hour:02}:{minute:02}:{second:02}Z")
+            .parse()
             .unwrap()
     }
 
@@ -701,7 +673,7 @@ mod tests {
 
     #[test]
     fn sends_the_occurrence_in_the_window() {
-        let every_minute = Recurrence::Cron(Box::new(
+        let every_minute = ScheduleExpression::Cron(Box::new(
             CronExpression::try_from("* * * * *").unwrap(),
         ));
         let due = due_occurrences(
@@ -715,7 +687,7 @@ mod tests {
 
     #[test]
     fn sends_nothing_already_sent() {
-        let every_minute = Recurrence::Cron(Box::new(
+        let every_minute = ScheduleExpression::Cron(Box::new(
             CronExpression::try_from("* * * * *").unwrap(),
         ));
         let due = due_occurrences(
@@ -729,7 +701,7 @@ mod tests {
 
     #[test]
     fn skip_ignores_a_gap_and_once_sends_its_latest_occurrence() {
-        let hourly = Recurrence::Cron(Box::new(
+        let hourly = ScheduleExpression::Cron(Box::new(
             CronExpression::try_from("0 * * * *").unwrap(),
         ));
         let skipped = due_occurrences(
@@ -750,7 +722,7 @@ mod tests {
 
     #[test]
     fn once_sends_a_single_job_for_a_gap_and_the_due_window() {
-        let every_minute = Recurrence::Cron(Box::new(
+        let every_minute = ScheduleExpression::Cron(Box::new(
             CronExpression::try_from("* * * * *").unwrap(),
         ));
         let due = due_occurrences(
@@ -764,7 +736,7 @@ mod tests {
 
     #[test]
     fn minute_precision_sends_one_job_a_minute() {
-        let every_ten_seconds = Recurrence::Cron(Box::new(
+        let every_ten_seconds = ScheduleExpression::Cron(Box::new(
             CronExpression::try_from("*/10 * * * * *").unwrap(),
         ));
         let due = due_occurrences(
@@ -785,11 +757,11 @@ mod tests {
 
     #[test]
     fn second_precision_sends_every_occurrence() {
-        let every_ten_seconds = Recurrence::Cron(Box::new(
+        let every_ten_seconds = ScheduleExpression::Cron(Box::new(
             CronExpression::try_from("*/10 * * * * *").unwrap(),
         ));
         let sending = Sending {
-            timezone: Tz::UTC,
+            timezone: TimeZone::UTC,
             missed: MissedPolicy::Skip,
             precision: SchedulePrecision::Second,
         };
@@ -807,21 +779,21 @@ mod tests {
 
     #[test]
     fn previews_the_next_occurrences() {
-        let hourly = Recurrence::Cron(Box::new(
+        let hourly = ScheduleExpression::Cron(Box::new(
             CronExpression::try_from("0 * * * *").unwrap(),
         ));
         assert_eq!(
-            hourly.upcoming(Tz::UTC, at(9, 0, 0), 2),
+            hourly.upcoming(TimeZone::UTC, at(9, 0, 0), 2),
             vec![at(10, 0, 0), at(11, 0, 0)]
         );
     }
 
     #[test]
     fn reads_the_expression_in_its_timezone() {
-        let nine_am = Recurrence::Cron(Box::new(
+        let nine_am = ScheduleExpression::Cron(Box::new(
             CronExpression::try_from("0 9 * * *").unwrap(),
         ));
-        let madrid: Tz = "Europe/Madrid".parse().unwrap();
+        let madrid: TimeZone = "Europe/Madrid".parse().unwrap();
         let due = due_occurrences(
             &nine_am,
             Sending {

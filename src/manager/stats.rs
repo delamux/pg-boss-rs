@@ -1,16 +1,14 @@
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::PgConnection;
-use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
     db::safe,
     domain::{
-        PersistedWarning, QueueName, QueueStats, QueueStatsOptions, WarningType, WarningsQuery,
-        read_percentiles,
+        PersistedWarning, QueueName, QueueStats, QueueStatsOptions, Timestamp, WarningId,
+        WarningType, WarningsQuery, read_percentiles,
     },
     plans::{
         stats::{self as plan, StatsPass},
@@ -38,12 +36,12 @@ pub(crate) struct ReadingRow {
     completed_delta: Option<i32>,
     failed_delta: Option<i32>,
     delta_seconds: Option<i32>,
-    delta_on: Option<DateTime<Utc>>,
+    delta_on: Option<Timestamp>,
     wait_bins: Option<Vec<Option<i32>>>,
     run_bins: Option<Vec<Option<i32>>>,
     ready_oldest_seconds: Option<i32>,
     table_name: Option<String>,
-    captured_on: Option<DateTime<Utc>>,
+    captured_on: Option<Timestamp>,
     cache_age_ms: Option<f64>,
     monitor_backoff: Option<bool>,
 }
@@ -88,7 +86,7 @@ impl ReadingRow {
             wait_bins,
             run_bins,
             ready_oldest_seconds: when(self.ready_oldest_seconds),
-            captured_on: self.captured_on.unwrap_or_else(Utc::now),
+            captured_on: self.captured_on.unwrap_or_else(Timestamp::now),
             percentiles,
         }
     }
@@ -96,12 +94,12 @@ impl ReadingRow {
 
 #[derive(Debug, sqlx::FromRow)]
 struct WarningRow {
-    id: Uuid,
+    id: WarningId,
     #[sqlx(rename = "type")]
     kind: String,
     message: String,
     data: Option<Value>,
-    created_on: DateTime<Utc>,
+    created_on: Timestamp,
 }
 
 impl From<WarningRow> for PersistedWarning {

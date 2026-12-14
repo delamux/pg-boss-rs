@@ -1,15 +1,13 @@
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
 use tokio::task::JoinHandle;
-use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
     claim_timer::{self, Anchor},
     db::safe,
-    domain::{Queue, SuperviseOptions, WarningType},
+    domain::{JobId, Queue, SuperviseOptions, Timestamp, WarningType},
     plans::{
         queue::reduce_retained_count,
         stats::{
@@ -377,7 +375,7 @@ async fn warn_on_paused(boss: &PgBoss, rows: &[Counted]) -> Result<(), Error> {
         return Ok(());
     }
     let names: Vec<&str> = waiting.keys().copied().collect();
-    let paused: Vec<(String, DateTime<Utc>)> = sqlx::query_as(safe(
+    let paused: Vec<(String, Timestamp)> = sqlx::query_as(safe(
         crate::plans::queue::paused_queues(boss.schema()),
     ))
     .bind(names)
@@ -394,7 +392,7 @@ async fn warn_on_paused(boss: &PgBoss, rows: &[Counted]) -> Result<(), Error> {
         let message = format!(
             "{PAUSED_MESSAGE}: queue \"{name}\" has been paused since {} and has {queued} jobs in the created \
              or retry state. Fetches return none of them until resume_queue() is called",
-            paused_on.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            paused_on.to_rfc3339_millis()
         );
         let data = serde_json::json!({"name": name, "pausedOn": paused_on, "queuedCount": queued});
         boss.raise_warning(WarningType::QueuePaused, &message, data)
@@ -440,7 +438,7 @@ async fn expire(
 async fn maintain(boss: &PgBoss, table: &str, names: &[String]) -> Result<(), Error> {
     let schema = boss.schema();
     let claim = claim_maintenance(schema);
-    let claimed: Vec<(String, DateTime<Utc>)> = timed(
+    let claimed: Vec<(String, Timestamp)> = timed(
         boss,
         &claim,
         sqlx::query_as(safe(claim.clone()))
@@ -478,7 +476,7 @@ struct Walk {
 async fn maintain_queue(boss: &PgBoss, table: &str, name: &str) -> Result<(), Error> {
     let schema = boss.schema();
     let lag = retained_before(schema);
-    let before: DateTime<Utc> = timed(
+    let before: Timestamp = timed(
         boss,
         &lag,
         sqlx::query_scalar(safe(lag.clone())).fetch_one(boss.pool()),
@@ -533,7 +531,7 @@ async fn walk_dependency_cleanup(
     let schema = boss.schema();
     let key = cleanup_dependencies_lock(table);
     let mut removed = 0;
-    let mut after: Option<Uuid> = None;
+    let mut after: Option<JobId> = None;
     loop {
         let sql = cleanup_dependencies(schema, table, side);
         let statement = sql.clone();
@@ -541,7 +539,7 @@ async fn walk_dependency_cleanup(
             schema,
             &key,
             async |connection: &mut PgConnection| {
-                sqlx::query_as::<_, (Option<Uuid>, i64)>(safe(sql))
+                sqlx::query_as::<_, (Option<JobId>, i64)>(safe(sql))
                     .bind(name)
                     .bind(after)
                     .bind(DEPENDENCY_CLEANUP_BATCH_SIZE)
@@ -563,12 +561,12 @@ async fn walk_deletion(
     boss: &PgBoss,
     table: &str,
     name: &str,
-    before: DateTime<Utc>,
+    before: Timestamp,
 ) -> Result<Walk, (Walk, Error)> {
     let schema = boss.schema();
     let key = format!("{table}deletion");
     let mut walk = Walk::default();
-    let mut after: Option<Uuid> = None;
+    let mut after: Option<JobId> = None;
     loop {
         let sql = deletion(schema, table);
         let statement = sql.clone();
@@ -586,7 +584,7 @@ async fn walk_deletion(
                     .map_err(Error::from)
             },
         );
-        let batch: Result<(Option<Uuid>, i64, i64, i64), Error> =
+        let batch: Result<(Option<JobId>, i64, i64, i64), Error> =
             timed(boss, &statement, batch).await;
         let (cursor, deleted, deleted_retained, retained) = batch.map_err(|error| (walk, error))?;
         walk = Walk {

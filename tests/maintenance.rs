@@ -3,12 +3,11 @@ mod common;
 use std::time::Duration;
 
 use pg_boss::{
-    FetchOptions, FlowJob, HandlerError, InstancesQuery, PgBoss, PgBossBuilder, QueueOptions,
-    QueuePolicy, ReindexOptions, SendOptions, SuperviseOptions, WarningType, WarningsQuery,
-    WorkOptions,
+    FetchOptions, FlowJob, HandlerError, InstancesQuery, JobId, PgBoss, PgBossBuilder,
+    QueueOptions, QueuePolicy, ReindexOptions, SendOptions, SuperviseOptions, WarningType,
+    WarningsQuery, WorkOptions,
 };
 use serde_json::Value;
-use uuid::Uuid;
 
 fn quick_monitor(builder: PgBossBuilder) -> PgBossBuilder {
     builder
@@ -20,7 +19,7 @@ async fn queue(boss: &PgBoss, name: &str, options: QueueOptions) {
     boss.create_queue(name, options).await.unwrap();
 }
 
-async fn send(boss: &PgBoss, name: &str) -> Uuid {
+async fn send(boss: &PgBoss, name: &str) -> JobId {
     boss.send(name, None, SendOptions::default())
         .await
         .unwrap()
@@ -34,7 +33,7 @@ async fn scalar(boss: &PgBoss, sql: String) -> i64 {
         .unwrap()
 }
 
-async fn expire_retention(boss: &PgBoss, schema: &str, id: Uuid) {
+async fn expire_retention(boss: &PgBoss, schema: &str, id: JobId) {
     common::execute(
         boss.pool(),
         format!(
@@ -89,8 +88,9 @@ async fn dependency_rows_of_deleted_jobs_are_cleaned_up() {
         ),
     )
     .await;
-    let rows_of =
-        |id: Uuid| format!("SELECT count(*) FROM {schema}.job_dependency WHERE parent_id = '{id}'");
+    let rows_of = |id: JobId| {
+        format!("SELECT count(*) FROM {schema}.job_dependency WHERE parent_id = '{id}'")
+    };
     assert_eq!(scalar(&boss, rows_of(parent)).await, 1);
 
     boss.supervise().await.unwrap();

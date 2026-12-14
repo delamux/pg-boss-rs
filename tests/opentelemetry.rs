@@ -10,9 +10,10 @@ use opentelemetry_sdk::{
     propagation::TraceContextPropagator,
     trace::{InMemorySpanExporter, SdkTracerProvider, SpanData},
 };
-use pg_boss::{FetchOptions, PgBoss, QueueOptions, SendOptions, TelemetryOptions, WorkOptions};
+use pg_boss::{
+    FetchOptions, JobId, PgBoss, QueueOptions, SendOptions, TelemetryOptions, WorkOptions,
+};
 use serde_json::Value;
-use uuid::Uuid;
 
 struct Traced {
     boss: PgBoss,
@@ -171,7 +172,7 @@ async fn a_processed_job_continues_the_trace_its_send_started() {
 #[tokio::test]
 async fn a_fetch_is_a_receive_span_linked_to_each_send() {
     let traced = traced("otel_receive", true).await;
-    let ids: BTreeSet<Uuid> = traced
+    let ids: BTreeSet<JobId> = traced
         .boss
         .insert(
             "q",

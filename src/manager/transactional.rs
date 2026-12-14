@@ -2,12 +2,11 @@ use std::{future::Future, sync::Arc, time::Duration};
 
 use serde_json::Value;
 use sqlx::{PgConnection, Postgres, Transaction};
-use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
     db::safe,
-    domain::{Job, JobRefs, QueueName, WorkOptions, output_value},
+    domain::{Job, JobRefs, QueueName, WorkOptions, WorkerId, output_value},
     plans::jobs as plan,
     worker::{HandlerError, Reply},
 };
@@ -32,7 +31,7 @@ impl PgBoss {
         name: &str,
         options: WorkOptions,
         handler: H,
-    ) -> Result<Uuid, Error>
+    ) -> Result<WorkerId, Error>
     where
         H: Fn(Vec<Job>, JobTransaction) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<(JobTransaction, Value), HandlerError>> + Send + 'static,

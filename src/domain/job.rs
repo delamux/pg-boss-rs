@@ -1,16 +1,14 @@
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::Value;
-use uuid::Uuid;
 
-use super::{Backoff, JobAttempt, JobState, QueueName, QueuePolicy};
-use crate::signal::JobSignal;
+use super::{Backoff, JobAttempt, JobId, JobState, QueueName, QueuePolicy, Timestamp};
+use crate::{Payload, signal::JobSignal};
 
 /// A job fetched by a worker.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Job {
-    pub(crate) id: Uuid,
+    pub(crate) id: JobId,
     pub(crate) name: QueueName,
     pub(crate) data: Value,
     pub(crate) retry_count: u32,
@@ -25,7 +23,7 @@ pub struct Job {
 
 impl Job {
     /// Job id.
-    pub fn id(&self) -> Uuid {
+    pub fn id(&self) -> JobId {
         self.id
     }
 
@@ -35,7 +33,7 @@ impl Job {
     }
 
     /// Payload given when the job was sent. `Value::Null` when there was none.
-    pub fn data(&self) -> &Value {
+    pub fn data(&self) -> &Payload {
         &self.data
     }
 
@@ -85,15 +83,15 @@ pub struct JobDetails {
     pub(crate) retry_limit: u32,
     pub(crate) retry_delay: Duration,
     pub(crate) backoff: Backoff,
-    pub(crate) start_after: DateTime<Utc>,
-    pub(crate) started_on: Option<DateTime<Utc>>,
+    pub(crate) start_after: Timestamp,
+    pub(crate) started_on: Option<Timestamp>,
     pub(crate) singleton_key: Option<String>,
-    pub(crate) singleton_on: Option<NaiveDateTime>,
+    pub(crate) singleton_on: Option<Timestamp>,
     pub(crate) delete_after: Duration,
-    pub(crate) heartbeat_on: Option<DateTime<Utc>>,
-    pub(crate) created_on: DateTime<Utc>,
-    pub(crate) completed_on: Option<DateTime<Utc>>,
-    pub(crate) keep_until: DateTime<Utc>,
+    pub(crate) heartbeat_on: Option<Timestamp>,
+    pub(crate) created_on: Timestamp,
+    pub(crate) completed_on: Option<Timestamp>,
+    pub(crate) keep_until: Timestamp,
     pub(crate) dead_letter: Option<QueueName>,
     pub(crate) output: Option<Value>,
     pub(crate) source: Option<JobSource>,
@@ -106,7 +104,7 @@ pub struct JobDetails {
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobSource {
     pub(crate) name: String,
-    pub(crate) id: Uuid,
+    pub(crate) id: JobId,
     pub(crate) retry_count: Option<u32>,
     pub(crate) output: Option<Value>,
 }
@@ -118,7 +116,7 @@ impl JobSource {
     }
 
     /// Id of the original job.
-    pub fn id(&self) -> Uuid {
+    pub fn id(&self) -> JobId {
         self.id
     }
 
@@ -128,7 +126,7 @@ impl JobSource {
     }
 
     /// Last output of the original job.
-    pub fn output(&self) -> Option<&Value> {
+    pub fn output(&self) -> Option<&Payload> {
         self.output.as_ref()
     }
 }
@@ -170,12 +168,12 @@ impl JobDetails {
     }
 
     /// When the job becomes available.
-    pub fn start_after(&self) -> DateTime<Utc> {
+    pub fn start_after(&self) -> Timestamp {
         self.start_after
     }
 
     /// When a worker last fetched the job.
-    pub fn started_on(&self) -> Option<DateTime<Utc>> {
+    pub fn started_on(&self) -> Option<Timestamp> {
         self.started_on
     }
 
@@ -184,8 +182,9 @@ impl JobDetails {
         self.singleton_key.as_deref()
     }
 
-    /// Throttle slot the job was filed in.
-    pub fn singleton_on(&self) -> Option<NaiveDateTime> {
+    /// Throttle slot the job was filed in. The column holds a UTC wall time without a zone; it
+    /// is read as UTC.
+    pub fn singleton_on(&self) -> Option<Timestamp> {
         self.singleton_on
     }
 
@@ -195,22 +194,22 @@ impl JobDetails {
     }
 
     /// Last heartbeat.
-    pub fn heartbeat_on(&self) -> Option<DateTime<Utc>> {
+    pub fn heartbeat_on(&self) -> Option<Timestamp> {
         self.heartbeat_on
     }
 
     /// When the job was sent.
-    pub fn created_on(&self) -> DateTime<Utc> {
+    pub fn created_on(&self) -> Timestamp {
         self.created_on
     }
 
     /// When the job finished.
-    pub fn completed_on(&self) -> Option<DateTime<Utc>> {
+    pub fn completed_on(&self) -> Option<Timestamp> {
         self.completed_on
     }
 
     /// Until when a waiting job is kept.
-    pub fn keep_until(&self) -> DateTime<Utc> {
+    pub fn keep_until(&self) -> Timestamp {
         self.keep_until
     }
 
@@ -220,7 +219,7 @@ impl JobDetails {
     }
 
     /// Output written when the job completed or failed.
-    pub fn output(&self) -> Option<&Value> {
+    pub fn output(&self) -> Option<&Payload> {
         self.output.as_ref()
     }
 
@@ -256,18 +255,18 @@ pub struct CompleteOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandResponse {
     /// Ids the command was given.
-    pub jobs: Vec<Uuid>,
+    pub jobs: Vec<JobId>,
     /// How many ids it was given.
     pub requested: usize,
     /// How many jobs it changed.
     pub affected: u64,
     /// The ids the statement actually settled, where it reports them: the subset of `jobs` that
     /// landed.
-    pub settled: Option<Vec<Uuid>>,
+    pub settled: Option<Vec<JobId>>,
 }
 
 impl CommandResponse {
-    pub(crate) fn new(jobs: &[Uuid], affected: i64) -> Self {
+    pub(crate) fn new(jobs: &[JobId], affected: i64) -> Self {
         Self {
             jobs: jobs.to_vec(),
             requested: jobs.len(),
@@ -277,7 +276,7 @@ impl CommandResponse {
     }
 
     /// A response that reports which ids the statement settled.
-    pub(crate) fn settled(jobs: &[Uuid], affected: i64, settled: Vec<Uuid>) -> Self {
+    pub(crate) fn settled(jobs: &[JobId], affected: i64, settled: Vec<JobId>) -> Self {
         Self {
             settled: Some(settled),
             ..Self::new(jobs, affected)

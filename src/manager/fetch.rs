@@ -7,13 +7,12 @@ use std::{
 };
 
 use sqlx::{FromRow, Row, postgres::PgRow};
-use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
     db::{Db, safe},
     domain::{
-        FetchOptions, GroupConcurrency, Job, JobDetails, JobFilter, Queue, QueuePolicy,
+        FetchOptions, GroupConcurrency, Job, JobDetails, JobFilter, JobId, Queue, QueuePolicy,
         group_fetch::{
             Claimed, FullScanKey, LocalSnapshot, MAX_HOP_GROUPS, MAX_HOP_VISITS, NextStep,
             RACE_JITTER, RACE_RETRIES, WindowStatus, window_size,
@@ -406,7 +405,7 @@ impl PgBoss {
         queue: &Queue,
         claimed: Vec<T>,
         limits: &GroupConcurrency,
-    ) -> Result<(Vec<T>, HashSet<Uuid>), Error> {
+    ) -> Result<(Vec<T>, HashSet<JobId>), Error> {
         let groups: Vec<String> = claimed
             .iter()
             .filter_map(|claim| claim.job().group_id().map(String::from))
@@ -449,8 +448,8 @@ impl PgBoss {
         &self,
         db: &mut impl Db,
         queue: &Queue,
-        ids: &[Uuid],
-    ) -> Result<HashSet<Uuid>, Error> {
+        ids: &[JobId],
+    ) -> Result<HashSet<JobId>, Error> {
         let sql = crate::plans::update::restore_jobs(self.schema(), queue.table());
         let restored = sqlx::query(safe(sql.clone()))
             .bind(queue.name().as_str())
@@ -468,7 +467,7 @@ impl PgBoss {
             Err(_) if ids.len() == 1 => return Ok(HashSet::new()),
             Err(_) => {}
         }
-        let restore = |ids: Vec<Uuid>| {
+        let restore = |ids: Vec<JobId>| {
             let sql = sql.clone();
             async move {
                 sqlx::query(safe(sql))
@@ -535,7 +534,7 @@ where
 {
     rows.iter()
         .filter_map(
-            |row| match row.try_get::<Option<Uuid>, _>(ID) {
+            |row| match row.try_get::<Option<JobId>, _>(ID) {
                 Ok(Some(_)) => Some(R::from_row(row).map_err(Error::from).and_then(T::try_from)),
                 Ok(None) => None,
                 Err(error) => Some(Err(error.into())),
@@ -547,6 +546,7 @@ where
 /// A random pause up to [`RACE_JITTER`], so one of the racing fetches wins.
 fn jitter() -> std::time::Duration {
     let millis = u64::try_from(RACE_JITTER.as_millis()).unwrap_or(1).max(1);
-    let random = u64::try_from(Uuid::new_v4().as_u128() % u128::from(millis)).unwrap_or_default();
+    let random =
+        u64::try_from(uuid::Uuid::new_v4().as_u128() % u128::from(millis)).unwrap_or_default();
     std::time::Duration::from_millis(random)
 }

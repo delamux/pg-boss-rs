@@ -5,22 +5,21 @@ mod common;
 use std::{num::NonZeroU32, time::Duration};
 
 use pg_boss::{
-    Event, JobTarget, JobUpdate, PgBoss, QueueOptions, SendOptions, StartAfter, StartOptions,
-    WorkOptions,
+    Event, EventStream, EventStreamError, JobTarget, JobUpdate, PgBoss, QueueOptions, SendOptions,
+    StartAfter, StartOptions, WorkOptions,
 };
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
-use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 /// The schema version this crate installs.
 const RELEASE_SCHEMA_VERSION: i64 = 49;
 
-async fn next_matching(events: &mut Receiver<Event>, wanted: impl Fn(&Event) -> bool) -> Event {
+async fn next_matching(events: &mut EventStream, wanted: impl Fn(&Event) -> bool) -> Event {
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             match events.recv().await {
                 Ok(event) if wanted(&event) => return event,
-                Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                Ok(_) | Err(EventStreamError::Lagged(_)) => continue,
                 Err(error) => panic!("event stream ended: {error}"),
             }
         }
@@ -199,7 +198,7 @@ async fn stopping_twice_reports_one_stop() {
     boss.stop().await.unwrap();
     boss.stop().await.unwrap();
 
-    let stops = std::iter::from_fn(|| events.try_recv().ok())
+    let stops = std::iter::from_fn(|| events.try_recv().ok().flatten())
         .filter(|event| matches!(event, Event::Stopped))
         .count();
     assert_eq!(stops, 1);
@@ -262,7 +261,7 @@ async fn start_tries_again_and_warns_once() {
         .await;
 
     assert!(started.is_err());
-    let warnings: Vec<Value> = std::iter::from_fn(|| events.try_recv().ok())
+    let warnings: Vec<Value> = std::iter::from_fn(|| events.try_recv().ok().flatten())
         .filter_map(|event| match event {
             Event::Warning { kind, data, .. } if kind == "start_retry" => Some(data),
             _ => None,

@@ -43,6 +43,7 @@
 //! The `examples/` folder has runnable programs for each of these.
 
 mod activity;
+mod adapters;
 pub mod admin;
 mod bam;
 mod claim_timer;
@@ -73,6 +74,8 @@ mod timekeeper;
 mod vacuum;
 mod worker;
 
+#[cfg(feature = "chrono")]
+pub use adapters::TimestampOutOfRange;
 pub use client::{PgBoss, PgBossBuilder};
 pub use clock::{Clock, SystemClock};
 pub use domain::{
@@ -87,6 +90,7 @@ pub use domain::{
     UpsertResult, WorkOptions, WorkOptionsBuilder,
 };
 pub use domain::{BamEntriesQuery, BamEntry, BamStatus, BamStatusSummary, UnknownBamStatus};
+pub use domain::{BamId, InstanceId, JobId, WarningId, WorkerId};
 pub use domain::{
     ColumnMismatch, ConstraintDrift, DefinitionMismatch, EnumDrift, IndexBloat, IndexRef,
     InvalidIndex, PartitionDrift, ReindexOptions, ReindexOptionsBuilder, ReindexReport,
@@ -97,11 +101,16 @@ pub use domain::{
     QueueStatsOptionsBuilder, StatsAggregate, StatsBucket, WarningType, WarningsQuery,
     WarningsQueryBuilder, add_bins, percentile,
 };
+pub use domain::{ParseTimestampError, TimeZone, Timestamp};
 pub use domain::{StartOptions, StopOptions};
 pub use domain::{SuperviseOptions, SuperviseOptionsBuilder};
 pub use drain::DrainResult;
 pub use error::Error;
-pub use events::{BamEvent, Event, WipData, WorkerState};
+
+/// A job's payload, output or any other JSON value pg-boss stores. JSON is the database contract,
+/// so this is `serde_json::Value` itself.
+pub type Payload = serde_json::Value;
+pub use events::{BamEvent, Event, EventStream, EventStreamError, WipData, WorkerState};
 pub use manager::{JobTransaction, TypedJob};
 pub use scoped::Scoped;
 pub use signal::{CancelReason, JobSignal};

@@ -2,16 +2,18 @@ mod common;
 
 use std::time::Duration;
 
-use pg_boss::{Event, FlowJob, QueueOptions, SendOptions, WorkOptions, WorkerState};
+use pg_boss::{
+    Event, EventStream, EventStreamError, FlowJob, QueueOptions, SendOptions, WorkOptions,
+    WorkerState,
+};
 use serde_json::Value;
-use tokio::sync::broadcast::Receiver;
 
-async fn next_matching(events: &mut Receiver<Event>, wanted: impl Fn(&Event) -> bool) -> Event {
+async fn next_matching(events: &mut EventStream, wanted: impl Fn(&Event) -> bool) -> Event {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             match events.recv().await {
                 Ok(event) if wanted(&event) => return event,
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Ok(_) | Err(EventStreamError::Lagged(_)) => continue,
                 Err(error) => panic!("event stream ended: {error}"),
             }
         }

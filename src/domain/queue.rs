@@ -1,8 +1,6 @@
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-
-use super::{Backoff, QueueName, QueuePolicy};
+use super::{Backoff, QueueName, QueuePolicy, Timestamp};
 
 /// A queue as stored in the database, with the counts of its last monitor pass.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,12 +19,12 @@ pub struct Queue {
     pub(crate) heartbeat: Option<Duration>,
     pub(crate) notify: bool,
     pub(crate) warning_queue_size: u32,
-    pub(crate) paused_on: Option<DateTime<Utc>>,
+    pub(crate) paused_on: Option<Timestamp>,
     pub(crate) counts: QueueCounts,
     pub(crate) deltas: QueueDeltas,
     pub(crate) singletons_active: Option<Vec<String>>,
-    pub(crate) created_on: DateTime<Utc>,
-    pub(crate) updated_on: DateTime<Utc>,
+    pub(crate) created_on: Timestamp,
+    pub(crate) updated_on: Timestamp,
 }
 
 /// Job counts of a queue, as of its last monitor pass.
@@ -61,7 +59,7 @@ pub struct QueueDeltas {
     /// Seconds the window covers.
     pub seconds: Option<u32>,
     /// When the window ends, a little behind the pass that counted it.
-    pub on: Option<DateTime<Utc>>,
+    pub on: Option<Timestamp>,
     /// Wait times of the jobs counted, as histogram counts.
     pub wait_bins: Option<Vec<i64>>,
     /// Run times of the same jobs, in the same bins.
@@ -137,7 +135,7 @@ impl Queue {
     }
 
     /// When the queue was paused, while it is paused.
-    pub fn paused_on(&self) -> Option<DateTime<Utc>> {
+    pub fn paused_on(&self) -> Option<Timestamp> {
         self.paused_on
     }
 
@@ -163,12 +161,12 @@ impl Queue {
     }
 
     /// When the queue was created.
-    pub fn created_on(&self) -> DateTime<Utc> {
+    pub fn created_on(&self) -> Timestamp {
         self.created_on
     }
 
     /// When the queue was last changed.
-    pub fn updated_on(&self) -> DateTime<Utc> {
+    pub fn updated_on(&self) -> Timestamp {
         self.updated_on
     }
 

@@ -1,17 +1,14 @@
-use chrono::{DateTime, Utc};
-use uuid::Uuid;
-
 use crate::{
     Error, PgBoss,
     db::safe,
-    domain::{BamEntriesQuery, BamEntry, BamStatus, BamStatusSummary},
+    domain::{BamEntriesQuery, BamEntry, BamId, BamStatus, BamStatusSummary, Timestamp},
     plans::migrations::bam as plan,
 };
 
 /// A `bam` row as the database returns it.
 #[derive(Debug, sqlx::FromRow)]
 struct BamRow {
-    id: Uuid,
+    id: BamId,
     name: String,
     version: i32,
     status: String,
@@ -19,9 +16,9 @@ struct BamRow {
     table_name: String,
     command: String,
     error: Option<String>,
-    created_on: DateTime<Utc>,
-    started_on: Option<DateTime<Utc>>,
-    completed_on: Option<DateTime<Utc>>,
+    created_on: Timestamp,
+    started_on: Option<Timestamp>,
+    completed_on: Option<Timestamp>,
 }
 
 impl TryFrom<BamRow> for BamEntry {
@@ -53,7 +50,7 @@ fn parse_status(status: &str) -> Result<BamStatus, Error> {
 impl PgBoss {
     /// How many index builds left by migrations are in each status.
     pub async fn get_bam_status(&self) -> Result<Vec<BamStatusSummary>, Error> {
-        let rows: Vec<(String, i32, DateTime<Utc>)> = sqlx::query_as(safe(plan::status_summary(
+        let rows: Vec<(String, i32, Timestamp)> = sqlx::query_as(safe(plan::status_summary(
             self.schema(),
         )))
         .fetch_all(self.pool())
@@ -89,7 +86,7 @@ impl PgBoss {
         rows.into_iter().map(BamEntry::try_from).collect()
     }
 
-    async fn assert_bam_entry_exists(&self, id: Uuid) -> Result<(), Error> {
+    async fn assert_bam_entry_exists(&self, id: BamId) -> Result<(), Error> {
         let exists: bool = sqlx::query_scalar(safe(plan::entry_exists(self.schema())))
             .bind(id)
             .fetch_one(self.pool())

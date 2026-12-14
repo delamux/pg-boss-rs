@@ -3,14 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
 use sqlx::PgConnection;
-use uuid::Uuid;
 
 use crate::{
     CommandResponse, CompleteOptions, DependencyRef, Error, FetchOptions, FlowJob, Job, JobDetails,
-    JobRefs, JobTarget, JobUpdate, PgBoss, ScheduleOptions, SendOptions, UpsertResult,
-    plans::flow as flow_plan,
+    JobRefs, JobTarget, JobUpdate, Payload, PgBoss, ScheduleOptions, SendOptions, UpsertResult,
+    domain::JobId, plans::flow as flow_plan,
 };
 
 /// A [`PgBoss`] bound to a connection the caller holds, from [`PgBoss::on`].
@@ -57,9 +55,9 @@ impl Scoped<'_, '_> {
     pub async fn send(
         &mut self,
         name: &str,
-        data: impl Into<Option<Value>>,
+        data: impl Into<Option<Payload>>,
         options: SendOptions,
-    ) -> Result<Option<Uuid>, Error> {
+    ) -> Result<Option<JobId>, Error> {
         self.boss
             .send_on(
                 &mut self.connection,
@@ -74,8 +72,8 @@ impl Scoped<'_, '_> {
     pub async fn insert(
         &mut self,
         name: &str,
-        jobs: impl IntoIterator<Item = (Option<Value>, SendOptions)>,
-    ) -> Result<Vec<Uuid>, Error> {
+        jobs: impl IntoIterator<Item = (Option<Payload>, SendOptions)>,
+    ) -> Result<Vec<JobId>, Error> {
         self.boss
             .insert_on(
                 &mut self.connection,
@@ -89,7 +87,7 @@ impl Scoped<'_, '_> {
     pub async fn publish(
         &mut self,
         event: &str,
-        data: impl Into<Option<Value>>,
+        data: impl Into<Option<Payload>>,
         options: SendOptions,
     ) -> Result<(), Error> {
         self.boss
@@ -114,7 +112,7 @@ impl Scoped<'_, '_> {
         &mut self,
         name: &str,
         jobs: impl Into<JobRefs>,
-        output: impl Into<Option<Value>>,
+        output: impl Into<Option<Payload>>,
     ) -> Result<CommandResponse, Error> {
         self.complete_with(
             name,
@@ -130,7 +128,7 @@ impl Scoped<'_, '_> {
         &mut self,
         name: &str,
         jobs: impl Into<JobRefs>,
-        output: impl Into<Option<Value>>,
+        output: impl Into<Option<Payload>>,
         options: CompleteOptions,
     ) -> Result<CommandResponse, Error> {
         self.boss
@@ -149,7 +147,7 @@ impl Scoped<'_, '_> {
         &mut self,
         name: &str,
         jobs: impl Into<JobRefs>,
-        output: impl Into<Option<Value>>,
+        output: impl Into<Option<Payload>>,
     ) -> Result<CommandResponse, Error> {
         self.boss
             .fail_on(
@@ -184,17 +182,17 @@ impl Scoped<'_, '_> {
     }
 
     /// [`PgBoss::resume`] on the caller's connection.
-    pub async fn resume(&mut self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+    pub async fn resume(&mut self, name: &str, ids: &[JobId]) -> Result<CommandResponse, Error> {
         self.boss.resume_on(&mut self.connection, name, ids).await
     }
 
     /// [`PgBoss::retry`] on the caller's connection.
-    pub async fn retry(&mut self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+    pub async fn retry(&mut self, name: &str, ids: &[JobId]) -> Result<CommandResponse, Error> {
         self.boss.retry_on(&mut self.connection, name, ids).await
     }
 
     /// [`PgBoss::restore`] on the caller's connection.
-    pub async fn restore(&mut self, name: &str, ids: &[Uuid]) -> Result<(), Error> {
+    pub async fn restore(&mut self, name: &str, ids: &[JobId]) -> Result<(), Error> {
         self.boss.restore_on(&mut self.connection, name, ids).await
     }
 
@@ -215,7 +213,7 @@ impl Scoped<'_, '_> {
         name: &str,
         target: JobTarget,
         changes: JobUpdate,
-    ) -> Result<Vec<Uuid>, Error> {
+    ) -> Result<Vec<JobId>, Error> {
         self.boss
             .update_on(
                 &mut self.connection,
@@ -244,7 +242,7 @@ impl Scoped<'_, '_> {
     }
 
     /// [`PgBoss::flow`] on the caller's connection.
-    pub async fn flow(&mut self, jobs: Vec<FlowJob>) -> Result<BTreeMap<String, Uuid>, Error> {
+    pub async fn flow(&mut self, jobs: Vec<FlowJob>) -> Result<BTreeMap<String, JobId>, Error> {
         self.boss.flow_with(jobs, Some(&mut *self.connection)).await
     }
 
@@ -253,7 +251,7 @@ impl Scoped<'_, '_> {
         &mut self,
         name: &str,
         cron: &str,
-        data: impl Into<Option<Value>>,
+        data: impl Into<Option<Payload>>,
         options: ScheduleOptions,
     ) -> Result<(), Error> {
         self.boss
@@ -279,7 +277,7 @@ impl Scoped<'_, '_> {
     pub async fn get_job_by_id(
         &mut self,
         name: &str,
-        id: Uuid,
+        id: JobId,
     ) -> Result<Option<JobDetails>, Error> {
         self.boss
             .get_job_by_id_on(&mut self.connection, name, id)
@@ -290,7 +288,7 @@ impl Scoped<'_, '_> {
     pub async fn get_dependencies(
         &mut self,
         name: &str,
-        id: Uuid,
+        id: JobId,
         after: Option<&DependencyRef>,
         limit: Option<u32>,
     ) -> Result<Vec<DependencyRef>, Error> {
@@ -311,7 +309,7 @@ impl Scoped<'_, '_> {
     pub async fn get_dependents(
         &mut self,
         name: &str,
-        id: Uuid,
+        id: JobId,
         after: Option<&DependencyRef>,
         limit: Option<u32>,
     ) -> Result<Vec<DependencyRef>, Error> {

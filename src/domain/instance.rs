@@ -1,7 +1,6 @@
-use chrono::{DateTime, Utc};
 use serde_json::Value;
-use uuid::Uuid;
 
+use super::{InstanceId, Timestamp};
 use crate::Error;
 
 const DEFAULT_LIMIT: u32 = 1000;
@@ -11,7 +10,7 @@ const MAX_LIMIT: u32 = 100_000;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Instance {
     /// Id of the client.
-    pub id: Uuid,
+    pub id: InstanceId,
     /// Name the client was given, if any.
     pub name: Option<String>,
     /// Host it runs on.
@@ -53,13 +52,13 @@ pub struct Instance {
     /// Lives on this name and host that ended without `stop` before this one started.
     pub crash_restarts: i32,
     /// When the first of those crashed.
-    pub crash_restarts_since: Option<DateTime<Utc>>,
+    pub crash_restarts_since: Option<Timestamp>,
     /// When it registered.
-    pub started_on: DateTime<Utc>,
+    pub started_on: Timestamp,
     /// Its last heartbeat.
-    pub heartbeat_on: DateTime<Utc>,
+    pub heartbeat_on: Timestamp,
     /// Set by a graceful stop; a crashed client goes quiet instead.
-    pub stopped_on: Option<DateTime<Utc>>,
+    pub stopped_on: Option<Timestamp>,
     /// Not stopped, and heard from within three heartbeats.
     pub live: bool,
 }
@@ -67,7 +66,7 @@ pub struct Instance {
 /// Which instances to list, oldest start first.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InstancesQuery {
-    pub(crate) after: Option<Uuid>,
+    pub(crate) after: Option<InstanceId>,
     pub(crate) limit: u32,
 }
 
@@ -82,7 +81,7 @@ impl Default for InstancesQuery {
 
 impl InstancesQuery {
     /// Lists after this instance, at most `limit`, from 1 to 100000.
-    pub fn new(after: Option<Uuid>, limit: Option<u32>) -> Result<Self, Error> {
+    pub fn new(after: Option<InstanceId>, limit: Option<u32>) -> Result<Self, Error> {
         let limit = limit.unwrap_or(DEFAULT_LIMIT);
         Some(Self { after, limit })
             .filter(|query| (1..=MAX_LIMIT).contains(&query.limit))

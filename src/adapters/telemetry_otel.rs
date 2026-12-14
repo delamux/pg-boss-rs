@@ -17,14 +17,16 @@ use opentelemetry::{
     trace::{FutureExt, Link, SpanContext, SpanKind, Status, TraceContextExt, Tracer, WithContext},
 };
 use serde_json::Value;
-use uuid::Uuid;
 
-use super::conventions::{
+use crate::telemetry::conventions::{
     AttributeValue, Attributes, DURATION_BUCKETS, INSTRUMENTATION_SCOPE, MESSAGING_SYSTEM,
     Namespace, OTHER_ERROR, Operation, TraceCarrier, attr, base_attributes, carrier_from_json,
     carrier_to_json, message_attributes, metric, metric_attributes, queue_job_states, span_name,
 };
-use crate::{Error, domain::Job};
+use crate::{
+    Error,
+    domain::{Job, JobId},
+};
 
 type SharedMeterProvider = Arc<dyn MeterProvider + Send + Sync>;
 type SharedPropagator = Arc<dyn TextMapPropagator + Send + Sync>;
@@ -344,8 +346,8 @@ impl Otel {
         &self,
         operation: Operation,
         destination: Option<&str>,
-        attempted: super::Attempted<T>,
-        ids_of: fn(&T) -> Vec<Uuid>,
+        attempted: crate::telemetry::Attempted<T>,
+        ids_of: fn(&T) -> Vec<JobId>,
         send: F,
     ) -> Result<T, Error>
     where
@@ -353,7 +355,7 @@ impl Otel {
         Fut: Future<Output = Result<T, Error>>,
     {
         let mut attributes = self.attributes(operation, destination);
-        if let super::Attempted::Jobs(count) = attempted
+        if let crate::telemetry::Attempted::Jobs(count) = attempted
             && count > 1
         {
             attributes.push((
@@ -391,15 +393,15 @@ impl Otel {
                 );
             }
             Err(error) => {
-                let kind = super::conventions::error_type(error);
+                let kind = crate::telemetry::conventions::error_type(error);
                 span.set_attribute(KeyValue::new(
                     attr::ERROR_TYPE,
                     kind.clone(),
                 ));
                 span.set_status(Status::error(error.to_string()));
                 let sent = match attempted {
-                    super::Attempted::Jobs(count) => count,
-                    super::Attempted::Counted(_) => 0,
+                    crate::telemetry::Attempted::Jobs(count) => count,
+                    crate::telemetry::Attempted::Counted(_) => 0,
                 };
                 self.record_send(
                     started,
@@ -453,7 +455,7 @@ impl Otel {
         let instruments = self.instruments();
         match &result {
             Ok(jobs) => {
-                let ids: Vec<Uuid> = jobs.iter().map(Job::id).collect();
+                let ids: Vec<JobId> = jobs.iter().map(Job::id).collect();
                 key_values(&message_attributes(&ids))
                     .into_iter()
                     .for_each(|value| span.set_attribute(value));
@@ -474,7 +476,7 @@ impl Otel {
                 });
             }
             Err(error) => {
-                let kind = super::conventions::error_type(error);
+                let kind = crate::telemetry::conventions::error_type(error);
                 span.set_attribute(KeyValue::new(
                     attr::ERROR_TYPE,
                     kind.clone(),
@@ -559,7 +561,7 @@ impl Otel {
         &self,
         operation: Operation,
         destination: &str,
-        ids: &[Uuid],
+        ids: &[JobId],
         settle: F,
     ) -> Result<T, Error>
     where
@@ -580,7 +582,10 @@ impl Otel {
         let started = Instant::now();
         let result = settle().with_context(cx.clone()).await;
         let span = cx.span();
-        let kind = result.as_ref().err().map(super::conventions::error_type);
+        let kind = result
+            .as_ref()
+            .err()
+            .map(crate::telemetry::conventions::error_type);
         if let Err(error) = &result {
             let kind = kind.clone().unwrap_or_else(|| OTHER_ERROR.to_string());
             span.set_attribute(KeyValue::new(attr::ERROR_TYPE, kind));

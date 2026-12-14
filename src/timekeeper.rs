@@ -1,18 +1,16 @@
 use std::{collections::HashMap, time::Duration};
 
-use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::{Value, json};
 use tokio::{task::JoinHandle, time::Instant};
-use uuid::Uuid;
 
 use crate::{
     Error, FetchOptions, PgBoss, QueueOptions,
     claim_timer::{self, Anchor},
     db::safe,
     domain::{
-        QueueName, Recurrence, SEND_IT_QUEUE, SINGLETON_NEXT_SLOT, Schedule, SchedulePrecision,
-        Sending, WarningType, claim_retry_delay, due_occurrences, next_slot_payload,
-        occurrence_key, throttle_slot,
+        JobId, QueueName, SEND_IT_QUEUE, SINGLETON_NEXT_SLOT, Schedule, ScheduleExpression,
+        SchedulePrecision, Sending, Timestamp, WarningType, claim_retry_delay, due_occurrences,
+        next_slot_payload, occurrence_key, throttle_slot,
     },
     manager::{job_from_options, scheduled_job},
     plans::{jobs::insert_jobs, schedule as plan},
@@ -51,15 +49,15 @@ pub(crate) fn spawn(boss: PgBoss) -> JoinHandle<()> {
 struct CronClaim {
     claimed: bool,
     /// The database's time when the claim returned.
-    database_now: DateTime<Utc>,
+    database_now: Timestamp,
     anchor: Anchor,
 }
 
 impl CronClaim {
     /// The database's time now, read from the claim's and the time since.
-    fn database_time(&self) -> DateTime<Utc> {
-        let since = TimeDelta::from_std(self.anchor.claimed_at.elapsed()).unwrap_or_default();
-        self.database_now + since
+    fn database_time(&self) -> Timestamp {
+        self.database_now
+            .saturating_add(self.anchor.claimed_at.elapsed())
     }
 
     fn lease_until(&self) -> Instant {
@@ -152,18 +150,18 @@ pub(crate) fn spawn_clock_monitor(boss: PgBoss) -> JoinHandle<()> {
     })
 }
 
-const SKEW_LIMIT: TimeDelta = TimeDelta::seconds(60);
+const SKEW_LIMIT: Duration = Duration::from_secs(60);
 const SKEW_MESSAGE: &str = "Warning: Clock skew between this instance and the database server. This will not break \
      scheduling, but is emitted any time the skew exceeds 60 seconds.";
 
 async fn check_clock(boss: &PgBoss) -> Result<(), Error> {
     let _running = boss.activity().enter(crate::activity::Pass::ClockCheck);
-    let database: DateTime<Utc> = sqlx::query_scalar(safe(plan::database_now(boss.schema())))
+    let database: Timestamp = sqlx::query_scalar(safe(plan::database_now(boss.schema())))
         .fetch_one(boss.pool())
         .await?;
-    let skew = database - boss.clock().now();
-    if skew.abs() >= SKEW_LIMIT {
-        let seconds = skew.num_milliseconds() as f64 / 1000.0;
+    let skew_micros = database.micros_since(boss.clock().now());
+    if u128::from(skew_micros.unsigned_abs()) >= SKEW_LIMIT.as_micros() {
+        let seconds = (skew_micros / 1000) as f64 / 1000.0;
         boss.raise_warning(
             WarningType::ClockSkew,
             SKEW_MESSAGE,
@@ -180,7 +178,7 @@ async fn cron_pass(boss: &PgBoss) -> Result<CronClaim, Error> {
     let _running = boss.activity().enter(crate::activity::Pass::Timekeeping);
     ensure_send_it_queue(boss).await?;
     let interval = boss.settings().cron_interval;
-    let (claimed, database_now, elapsed): (bool, DateTime<Utc>, Option<f64>) =
+    let (claimed, database_now, elapsed): (bool, Timestamp, Option<f64>) =
         sqlx::query_as(safe(plan::claim_cron(boss.schema())))
             .bind(interval.as_secs_f64())
             .fetch_one(boss.pool())
@@ -221,7 +219,7 @@ async fn ensure_send_it_queue(boss: &PgBoss) -> Result<(), Error> {
 }
 
 /// Sends the occurrences every schedule has due at `now`.
-async fn send_due(boss: &PgBoss, now: DateTime<Utc>) -> Result<(), Error> {
+async fn send_due(boss: &PgBoss, now: Timestamp) -> Result<(), Error> {
     for schedule in boss.query_schedules(None, None, None, None).await? {
         if let Err(error) = send_schedule(boss, &schedule, now).await {
             warn_invalid(boss, &schedule, &error).await;
@@ -235,24 +233,24 @@ enum Cursor {
     /// Nothing was due.
     Unchanged,
     /// This pass claimed the occurrences up to the new cursor.
-    Moved(DateTime<Utc>),
+    Moved(Timestamp),
     /// Another pass moved the cursor first.
     Lost,
 }
 
 /// What the cron statement answered: whether it claimed, the eligible jobs its queue refused, and
 /// the ones it took.
-type SentRow = (bool, Vec<Uuid>, Vec<Uuid>);
+type SentRow = (bool, Vec<JobId>, Vec<JobId>);
 
 async fn send_schedule(
     boss: &PgBoss,
     schedule: &Schedule,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Cursor, Error> {
     let timezone = schedule
         .parsed_timezone()
         .ok_or_else(|| Error::InvalidTimezone(schedule.timezone().to_string()))?;
-    let cron = Recurrence::stored(
+    let cron = ScheduleExpression::stored(
         schedule.kind(),
         schedule.cron(),
         timezone,
@@ -332,11 +330,11 @@ async fn send_schedule(
 fn occurrence_job(
     schedule: &Schedule,
     precision: SchedulePrecision,
-    occurrence: DateTime<Utc>,
+    occurrence: Timestamp,
 ) -> Value {
     let mut job = scheduled_job(schedule);
     if let Some(fields) = job.as_object_mut() {
-        fields.insert("id".into(), json!(Uuid::new_v4()));
+        fields.insert("id".into(), json!(JobId::random()));
         fields.insert("occurrence".into(), json!(occurrence));
         if precision == SchedulePrecision::Minute {
             fields.insert(
@@ -355,7 +353,7 @@ fn occurrence_job(
     job
 }
 
-fn job_id(job: &Value) -> Option<Uuid> {
+fn job_id(job: &Value) -> Option<JobId> {
     job.get("id")
         .and_then(Value::as_str)
         .and_then(|id| id.parse().ok())
@@ -374,13 +372,13 @@ async fn send_next_slot(
     boss: &PgBoss,
     schedule: &Schedule,
     jobs: &[Value],
-    refused: &[Uuid],
-    now: DateTime<Utc>,
-) -> Result<Vec<Uuid>, Error> {
+    refused: &[JobId],
+    now: Timestamp,
+) -> Result<Vec<JobId>, Error> {
     let retries: Vec<Value> = jobs
         .iter()
         .filter(|job| job_id(job).is_some_and(|id| refused.contains(&id)))
-        .filter_map(|job| next_slot_payload(job, now.timestamp_millis()))
+        .filter_map(|job| next_slot_payload(job, now.as_unix_millis()))
         .map(|mut job| {
             if let Some(fields) = job.as_object_mut() {
                 fields.remove("id");
@@ -399,9 +397,9 @@ async fn send_next_slot(
     .await
 }
 
-async fn insert(boss: &PgBoss, name: &QueueName, payload: Value) -> Result<Vec<Uuid>, Error> {
+async fn insert(boss: &PgBoss, name: &QueueName, payload: Value) -> Result<Vec<JobId>, Error> {
     let queue = boss.queue_cache(name).await?;
-    let ids: Vec<Uuid> = sqlx::query_scalar(safe(insert_jobs(
+    let ids: Vec<JobId> = sqlx::query_scalar(safe(insert_jobs(
         boss.schema(),
         queue.table(),
         queue.name(),
@@ -414,7 +412,7 @@ async fn insert(boss: &PgBoss, name: &QueueName, payload: Value) -> Result<Vec<U
     Ok(ids)
 }
 
-async fn set_last_job(boss: &PgBoss, name: &QueueName, key: &str, id: Uuid) -> Result<(), Error> {
+async fn set_last_job(boss: &PgBoss, name: &QueueName, key: &str, id: JobId) -> Result<(), Error> {
     sqlx::query(safe(plan::set_last_job(boss.schema())))
         .bind(name.as_str())
         .bind(key)
@@ -435,7 +433,7 @@ async fn drain_send_it(boss: &PgBoss) -> Result<(), Error> {
         if jobs.is_empty() || boss.is_stopped() {
             return Ok(());
         }
-        let mut latest: HashMap<(QueueName, String), (Option<String>, Uuid)> = HashMap::new();
+        let mut latest: HashMap<(QueueName, String), (Option<String>, JobId)> = HashMap::new();
         for job in &jobs {
             match forward(boss, job.data()).await {
                 Ok(Some((schedule, slot, id))) => {
@@ -451,7 +449,7 @@ async fn drain_send_it(boss: &PgBoss) -> Result<(), Error> {
                 Err(error) => boss.event_bus().error("cron", &error),
             }
         }
-        let ids: Vec<Uuid> = jobs.iter().map(|job| job.id()).collect();
+        let ids: Vec<JobId> = jobs.iter().map(|job| job.id()).collect();
         boss.complete(SEND_IT_QUEUE, ids, None).await?;
         for ((name, key), (_, id)) in latest {
             set_last_job(boss, &name, &key, id).await?;
@@ -482,7 +480,7 @@ async fn forward(
     Option<(
         (QueueName, String),
         Option<String>,
-        Uuid,
+        JobId,
     )>,
     Error,
 > {
@@ -515,7 +513,7 @@ async fn forward(
         .map(|(id, key)| ((name, key), slot, id)))
 }
 
-fn wake(boss: &PgBoss, name: &QueueName, ids: &[Uuid]) {
+fn wake(boss: &PgBoss, name: &QueueName, ids: &[JobId]) {
     if !ids.is_empty() {
         boss.wake_workers(name);
     }

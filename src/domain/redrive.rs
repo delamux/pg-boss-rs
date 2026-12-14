@@ -1,8 +1,6 @@
-use chrono::{DateTime, Utc};
 use serde_json::Value;
-use uuid::Uuid;
 
-use super::QueueName;
+use super::{JobId, QueueName, Timestamp};
 use crate::Error;
 
 const DEFAULT_LIMIT: u32 = 1000;
@@ -14,8 +12,8 @@ pub struct RedriveOptions {
     pub(crate) destination: Option<QueueName>,
     pub(crate) source: Option<QueueName>,
     pub(crate) data: Option<Value>,
-    pub(crate) created_before: Option<DateTime<Utc>>,
-    pub(crate) ids: Option<Vec<Uuid>>,
+    pub(crate) created_before: Option<Timestamp>,
+    pub(crate) ids: Option<Vec<JobId>>,
     pub(crate) limit: u32,
 }
 
@@ -45,8 +43,8 @@ pub struct RedriveOptionsBuilder {
     destination: Option<String>,
     source: Option<String>,
     data: Option<Value>,
-    created_before: Option<DateTime<Utc>>,
-    ids: Option<Vec<Uuid>>,
+    created_before: Option<Timestamp>,
+    ids: Option<Vec<JobId>>,
     limit: Option<u32>,
 }
 
@@ -71,13 +69,13 @@ impl RedriveOptionsBuilder {
     }
 
     /// Only jobs dead-lettered before this time.
-    pub fn created_before(mut self, instant: DateTime<Utc>) -> Self {
+    pub fn created_before(mut self, instant: Timestamp) -> Self {
         self.created_before = Some(instant);
         self
     }
 
     /// Only these jobs, by their id in the dead letter queue.
-    pub fn ids(mut self, ids: Vec<Uuid>) -> Self {
+    pub fn ids(mut self, ids: Vec<JobId>) -> Self {
         self.ids = Some(ids);
         self
     }

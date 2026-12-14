@@ -1,22 +1,16 @@
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::{
-    Error, PgBoss,
+    Error, Payload, PgBoss,
     db::{Db, safe},
-    domain::{EventName, QueueName, SendOptions, Subscription},
+    domain::{EventName, QueueName, SendOptions, Subscription, Timestamp},
     plans::pubsub as plan,
     telemetry::{Attempted, Operation},
 };
 
 const SUBSCRIPTION_QUEUE_KEY: &str = "subscription_name_fkey";
 
-type SubscriptionRow = (
-    String,
-    String,
-    DateTime<Utc>,
-    DateTime<Utc>,
-);
+type SubscriptionRow = (String, String, Timestamp, Timestamp);
 
 impl PgBoss {
     /// Subscribes a queue to an event, so every job published to the event is also sent to it.
@@ -76,7 +70,7 @@ impl PgBoss {
     pub async fn publish(
         &self,
         event: &str,
-        data: impl Into<Option<Value>>,
+        data: impl Into<Option<Payload>>,
         options: SendOptions,
     ) -> Result<(), Error> {
         self.publish_on(

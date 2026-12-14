@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{GroupConcurrency, JobFilter, RateLimit};
+use super::{GroupConcurrency, JobFilter, RateLimit, WorkerId};
 use crate::Error;
 
 const MIN_POLLING_INTERVAL: Duration = Duration::from_millis(500);
@@ -71,7 +71,7 @@ impl WorkOptions {
 pub struct OffWorkOptions {
     /// Stops only the workers of one `work` call, or one worker loop (an id from
     /// [`crate::WipData`]). Every worker of the queue when `None`.
-    pub id: Option<uuid::Uuid>,
+    pub id: Option<WorkerId>,
     /// Waits for the current batches to settle. When false, returns at once; a stop still waits
     /// for them.
     pub wait: bool,

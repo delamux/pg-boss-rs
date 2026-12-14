@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
-use uuid::Uuid;
 
-use super::{Job, output_value};
+use super::{Job, JobId, output_value};
 
 /// How a per-job handler settles one job of its batch.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,14 +19,14 @@ pub enum JobOutcome {
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobResult {
     /// The job it settles; ids not in the batch are ignored.
-    pub id: Uuid,
+    pub id: JobId,
     /// What happens to it.
     pub outcome: JobOutcome,
 }
 
 impl JobResult {
     /// Completes the job.
-    pub fn completed(id: Uuid, output: impl Into<Option<Value>>) -> Self {
+    pub fn completed(id: JobId, output: impl Into<Option<Value>>) -> Self {
         Self {
             id,
             outcome: JobOutcome::Completed(output.into()),
@@ -35,7 +34,7 @@ impl JobResult {
     }
 
     /// Fails the job.
-    pub fn failed(id: Uuid, output: impl Into<Option<Value>>) -> Self {
+    pub fn failed(id: JobId, output: impl Into<Option<Value>>) -> Self {
         Self {
             id,
             outcome: JobOutcome::Failed(output.into()),
@@ -43,7 +42,7 @@ impl JobResult {
     }
 
     /// Fails the job for good into its dead letter queue.
-    pub fn dead_letter(id: Uuid, output: impl Into<Option<Value>>) -> Self {
+    pub fn dead_letter(id: JobId, output: impl Into<Option<Value>>) -> Self {
         Self {
             id,
             outcome: JobOutcome::DeadLetter(output.into()),
@@ -63,7 +62,7 @@ impl Settlement {
     /// Every batch job gets the outcome the handler gave it, the last one when it gave several;
     /// jobs it left out fail with an error saying so.
     pub(crate) fn of(jobs: &[Job], results: Vec<JobResult>) -> Self {
-        let outcomes: HashMap<Uuid, JobOutcome> = results
+        let outcomes: HashMap<JobId, JobOutcome> = results
             .into_iter()
             .map(|result| (result.id, result.outcome))
             .collect();

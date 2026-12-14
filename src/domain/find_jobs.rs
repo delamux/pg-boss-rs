@@ -1,6 +1,6 @@
 use serde_json::Value;
-use uuid::Uuid;
 
+use super::JobId;
 use crate::Error;
 
 const DEFAULT_LIMIT: u32 = 1000;
@@ -9,11 +9,11 @@ const MAX_LIMIT: u32 = 100_000;
 /// Filters for listing a queue's jobs, oldest first. Every filter is optional.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FindJobs {
-    pub(crate) id: Option<Uuid>,
+    pub(crate) id: Option<JobId>,
     pub(crate) key: Option<String>,
     pub(crate) data: Option<Value>,
     pub(crate) queued: bool,
-    pub(crate) after: Option<Uuid>,
+    pub(crate) after: Option<JobId>,
     pub(crate) limit: u32,
 }
 
@@ -45,7 +45,7 @@ pub struct FindJobsBuilder {
 
 impl FindJobsBuilder {
     /// Only the job with this id.
-    pub fn id(mut self, id: Uuid) -> Self {
+    pub fn id(mut self, id: JobId) -> Self {
         self.filters.id = Some(id);
         self
     }
@@ -69,7 +69,7 @@ impl FindJobsBuilder {
     }
 
     /// Continues a listing after this job.
-    pub fn after(mut self, id: Uuid) -> Self {
+    pub fn after(mut self, id: JobId) -> Self {
         self.filters.after = Some(id);
         self
     }

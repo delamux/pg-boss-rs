@@ -144,7 +144,7 @@ struct Inner {
     events: crate::events::EventBus,
     activity: crate::activity::Activity,
     spies: crate::spy::Spies,
-    bam_claim: Mutex<Option<uuid::Uuid>>,
+    bam_claim: Mutex<Option<crate::BamId>>,
     owns_pool: bool,
     /// Held while starting or stopping, so the two never interleave.
     lifecycle: tokio::sync::Mutex<()>,
@@ -357,7 +357,7 @@ impl PgBoss {
         }
     }
 
-    pub(crate) fn set_bam_claim(&self, claim: Option<uuid::Uuid>) {
+    pub(crate) fn set_bam_claim(&self, claim: Option<crate::BamId>) {
         if let Ok(mut current) = self.inner.bam_claim.lock() {
             *current = claim;
         }
@@ -389,7 +389,7 @@ impl PgBoss {
     pub(crate) fn worker_summaries(
         &self,
     ) -> Vec<(
-        uuid::Uuid,
+        crate::WorkerId,
         QueueName,
         crate::WorkOptions,
     )> {
@@ -429,7 +429,7 @@ impl PgBoss {
 
     /// Subscribes to what this client reports as it runs: background errors, warnings, worker
     /// progress, and its stop. Each subscriber gets every event sent after it subscribed.
-    pub fn events(&self) -> tokio::sync::broadcast::Receiver<crate::events::Event> {
+    pub fn events(&self) -> crate::events::EventStream {
         self.inner.events.subscribe()
     }
 
@@ -503,7 +503,7 @@ impl PgBoss {
     pub(crate) fn spy_created(
         &self,
         name: &QueueName,
-        id: uuid::Uuid,
+        id: crate::JobId,
         data: Option<&serde_json::Value>,
     ) {
         if let Some(spy) = self.spy(name) {
@@ -519,7 +519,7 @@ impl PgBoss {
         }
     }
 
-    pub(crate) async fn spy_on(&self, name: &QueueName, ids: &[uuid::Uuid]) {
+    pub(crate) async fn spy_on(&self, name: &QueueName, ids: &[crate::JobId]) {
         let Some(spy) = self.spy(name) else {
             return;
         };
@@ -628,7 +628,11 @@ impl PgBoss {
     }
 
     /// Takes out a queue's loops: all of them, or those `id` names (a `work` call or one loop).
-    pub(crate) fn take_loops(&self, name: &QueueName, id: Option<uuid::Uuid>) -> Vec<WorkerHandle> {
+    pub(crate) fn take_loops(
+        &self,
+        name: &QueueName,
+        id: Option<crate::WorkerId>,
+    ) -> Vec<WorkerHandle> {
         self.inner
             .workers
             .lock()
@@ -676,7 +680,7 @@ impl PgBoss {
     }
 
     /// Wakes the loops `id` names: one loop, or every loop of a `work` call.
-    pub(crate) fn wake_worker(&self, id: uuid::Uuid) {
+    pub(crate) fn wake_worker(&self, id: crate::WorkerId) {
         if let Ok(workers) = self.inner.workers.lock() {
             workers
                 .iter()

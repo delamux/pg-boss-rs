@@ -5,21 +5,20 @@
 pub(crate) mod conventions;
 #[cfg(feature = "metrics")]
 mod metrics;
-#[cfg(feature = "opentelemetry")]
-mod otel;
 
 use std::future::Future;
 
 use serde_json::Value;
-use uuid::Uuid;
 
 #[cfg(feature = "opentelemetry")]
-pub use otel::TelemetryOptions;
-
+use crate::adapters::telemetry_otel;
 use crate::{
     Error,
-    domain::{Job, Queue},
+    domain::{Job, JobId, Queue},
 };
+
+#[cfg(feature = "opentelemetry")]
+pub use crate::adapters::telemetry_otel::TelemetryOptions;
 pub(crate) use conventions::Operation;
 
 /// How many jobs a send attempts: a count known up front, or one read off its result.
@@ -44,14 +43,14 @@ impl<T> Attempted<T> {
 #[derive(Debug, Default)]
 pub(crate) struct Telemetry {
     #[cfg(feature = "opentelemetry")]
-    otel: Option<otel::Otel>,
+    otel: Option<telemetry_otel::Otel>,
 }
 
 impl Telemetry {
     #[cfg(feature = "opentelemetry")]
     pub(crate) fn new(options: &TelemetryOptions, schema: &str) -> Self {
         Self {
-            otel: otel::Otel::new(options, schema),
+            otel: telemetry_otel::Otel::new(options, schema),
         }
     }
 
@@ -102,7 +101,7 @@ impl Telemetry {
         operation: Operation,
         destination: Option<&str>,
         attempted: Attempted<T>,
-        ids_of: fn(&T) -> Vec<Uuid>,
+        ids_of: fn(&T) -> Vec<JobId>,
         send: F,
     ) -> Result<T, Error>
     where
@@ -135,7 +134,7 @@ impl Telemetry {
         operation: Operation,
         destination: Option<&str>,
         attempted: Attempted<T>,
-        ids_of: fn(&T) -> Vec<Uuid>,
+        ids_of: fn(&T) -> Vec<JobId>,
         send: F,
     ) -> Result<T, Error>
     where
@@ -214,7 +213,7 @@ impl Telemetry {
         &self,
         operation: Operation,
         destination: &str,
-        ids: &[Uuid],
+        ids: &[JobId],
         settle: F,
     ) -> Result<T, Error>
     where
@@ -240,7 +239,7 @@ impl Telemetry {
         &self,
         operation: Operation,
         destination: &str,
-        ids: &[Uuid],
+        ids: &[JobId],
         settle: F,
     ) -> Result<T, Error>
     where
@@ -261,7 +260,7 @@ pub(crate) struct Process {
     #[cfg(feature = "metrics")]
     metrics: (String, std::time::Instant),
     #[cfg(feature = "opentelemetry")]
-    otel: Option<otel::OtelProcess>,
+    otel: Option<telemetry_otel::OtelProcess>,
 }
 
 impl Process {

@@ -8,12 +8,12 @@
 
 use std::fmt::Debug;
 
-use chrono::{DateTime, Utc};
+use crate::Timestamp;
 
 /// A source of the current instant.
 pub trait Clock: Debug + Send + Sync {
     /// The current instant.
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 }
 
 /// The host's clock. The default.
@@ -21,8 +21,8 @@ pub trait Clock: Debug + Send + Sync {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
     }
 }
 
@@ -32,8 +32,8 @@ mod tests {
 
     #[test]
     fn the_system_clock_reads_the_host_time() {
-        let before = Utc::now();
+        let before = Timestamp::now();
         let read = SystemClock.now();
-        assert!(read >= before && read <= Utc::now());
+        assert!(read >= before && read <= Timestamp::now());
     }
 }

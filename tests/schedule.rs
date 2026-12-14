@@ -2,6 +2,7 @@ mod common;
 
 use pg_boss::{
     Error, FetchOptions, MissedPolicy, PgBoss, QueueOptions, ScheduleOptions, SendOptions,
+    Timestamp,
 };
 use serde_json::json;
 
@@ -271,9 +272,7 @@ async fn second_precision_sends_every_occurrence_from_the_tick() {
 #[tokio::test]
 async fn previews_upcoming_occurrences() {
     let boss = boss_with_queue("schedule_preview").await;
-    let from = chrono::DateTime::parse_from_rfc3339("2026-03-02T10:00:00Z")
-        .unwrap()
-        .to_utc();
+    let from: Timestamp = "2026-03-02T10:00:00Z".parse().unwrap();
     let next = boss
         .preview_schedule(
             "0 9 * * *",
@@ -284,7 +283,7 @@ async fn previews_upcoming_occurrences() {
         .unwrap();
     let expected: Vec<_> = ["2026-03-03T08:00:00Z", "2026-03-04T08:00:00Z"]
         .iter()
-        .map(|text| chrono::DateTime::parse_from_rfc3339(text).unwrap().to_utc())
+        .map(|text| text.parse::<Timestamp>().unwrap())
         .collect();
     assert_eq!(next, expected);
     assert!(

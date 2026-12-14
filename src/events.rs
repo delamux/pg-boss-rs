@@ -6,12 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 use tokio::sync::broadcast;
-use uuid::Uuid;
 
-use crate::domain::{BamStatus, QueueName, WarningType};
+use crate::domain::{BamId, BamStatus, QueueName, Timestamp, WarningType, WorkerId};
 
 /// Events buffered per subscriber; a slower one misses the oldest.
 const CAPACITY: usize = 256;
@@ -62,7 +60,7 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BamEvent {
     /// The command's row id.
-    pub id: Uuid,
+    pub id: BamId,
     /// The command's name.
     pub name: String,
     /// What happened to it: in progress, completed, failed or rejected.
@@ -92,9 +90,9 @@ pub enum WorkerState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct WipData {
     /// The loop.
-    pub id: Uuid,
+    pub id: WorkerId,
     /// The `work` call that started it.
-    pub work_id: Uuid,
+    pub work_id: WorkerId,
     /// Its queue.
     pub name: QueueName,
     /// Where it is.
@@ -102,26 +100,83 @@ pub struct WipData {
     /// Jobs in hand.
     pub count: usize,
     /// When it started.
-    pub created_on: DateTime<Utc>,
+    pub created_on: Timestamp,
     /// When it last fetched.
-    pub last_fetched_on: Option<DateTime<Utc>>,
+    pub last_fetched_on: Option<Timestamp>,
     /// When its last batch started.
-    pub last_job_started_on: Option<DateTime<Utc>>,
+    pub last_job_started_on: Option<Timestamp>,
     /// When its last batch settled.
-    pub last_job_ended_on: Option<DateTime<Utc>>,
+    pub last_job_ended_on: Option<Timestamp>,
     /// How long its last batch took.
     pub last_job_duration: Option<Duration>,
     /// Its last batch failure.
     pub last_error: Option<String>,
     /// When that failure happened.
-    pub last_error_on: Option<DateTime<Utc>>,
+    pub last_error_on: Option<Timestamp>,
+}
+
+/// A subscription to a client's events, from [`crate::PgBoss::events`].
+///
+/// Each subscriber has its own buffer of 256 events; one that falls further behind misses the
+/// oldest and hears about it through [`EventStreamError::Lagged`].
+#[derive(Debug)]
+pub struct EventStream {
+    receiver: broadcast::Receiver<Event>,
+}
+
+/// Why [`EventStream::recv`] returned no event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum EventStreamError {
+    /// The subscriber fell behind and missed this many events; the next call carries on with the
+    /// oldest event still buffered.
+    #[error("the event stream missed {0} events")]
+    Lagged(u64),
+    /// The client is gone and no further event will arrive.
+    #[error("the event stream is closed")]
+    Closed,
+}
+
+impl EventStream {
+    /// Waits for the next event.
+    pub async fn recv(&mut self) -> Result<Event, EventStreamError> {
+        self.receiver.recv().await.map_err(EventStreamError::from)
+    }
+
+    /// The next event if one is buffered, without waiting. `Ok(None)` when there is none yet.
+    pub fn try_recv(&mut self) -> Result<Option<Event>, EventStreamError> {
+        match self.receiver.try_recv() {
+            Ok(event) => Ok(Some(event)),
+            Err(broadcast::error::TryRecvError::Empty) => Ok(None),
+            Err(broadcast::error::TryRecvError::Lagged(missed)) => {
+                Err(EventStreamError::Lagged(missed))
+            }
+            Err(broadcast::error::TryRecvError::Closed) => Err(EventStreamError::Closed),
+        }
+    }
+
+    /// Another subscription that starts with the events sent from now on.
+    pub fn resubscribe(&self) -> Self {
+        Self {
+            receiver: self.receiver.resubscribe(),
+        }
+    }
+}
+
+impl From<broadcast::error::RecvError> for EventStreamError {
+    fn from(error: broadcast::error::RecvError) -> Self {
+        match error {
+            broadcast::error::RecvError::Lagged(missed) => EventStreamError::Lagged(missed),
+            broadcast::error::RecvError::Closed => EventStreamError::Closed,
+        }
+    }
 }
 
 /// The event channel and the worker progress it reports.
 #[derive(Debug)]
 pub(crate) struct EventBus {
     sender: broadcast::Sender<Event>,
-    wip: Mutex<HashMap<Uuid, WipData>>,
+    wip: Mutex<HashMap<WorkerId, WipData>>,
     wip_emitted: Mutex<Option<Instant>>,
     warned: Mutex<HashMap<String, Instant>>,
 }
@@ -138,8 +193,10 @@ impl Default for EventBus {
 }
 
 impl EventBus {
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Event> {
-        self.sender.subscribe()
+    pub(crate) fn subscribe(&self) -> EventStream {
+        EventStream {
+            receiver: self.sender.subscribe(),
+        }
     }
 
     /// Sends to every subscriber; with none, the event is dropped.
@@ -180,14 +237,14 @@ impl EventBus {
             .unwrap_or(true)
     }
 
-    pub(crate) fn join(&self, id: Uuid, work_id: Uuid, name: &QueueName) {
+    pub(crate) fn join(&self, id: WorkerId, work_id: WorkerId, name: &QueueName) {
         let entry = WipData {
             id,
             work_id,
             name: name.clone(),
             state: WorkerState::Created,
             count: 0,
-            created_on: Utc::now(),
+            created_on: Timestamp::now(),
             last_fetched_on: None,
             last_job_started_on: None,
             last_job_ended_on: None,
@@ -200,14 +257,14 @@ impl EventBus {
         }
     }
 
-    pub(crate) fn leave(&self, id: Uuid) {
+    pub(crate) fn leave(&self, id: WorkerId) {
         if let Ok(mut wip) = self.wip.lock() {
             wip.remove(&id);
         }
     }
 
     /// Changes a loop's progress, then reports the workers with jobs in hand if it is time to.
-    pub(crate) fn progress(&self, id: Uuid, change: impl FnOnce(&mut WipData)) {
+    pub(crate) fn progress(&self, id: WorkerId, change: impl FnOnce(&mut WipData)) {
         if let Ok(mut wip) = self.wip.lock()
             && let Some(entry) = wip.get_mut(&id)
         {

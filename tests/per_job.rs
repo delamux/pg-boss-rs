@@ -2,9 +2,10 @@ mod common;
 
 use std::time::Duration;
 
-use pg_boss::{FetchOptions, JobResult, JobState, PgBoss, QueueOptions, SendOptions, WorkOptions};
+use pg_boss::{
+    FetchOptions, JobId, JobResult, JobState, PgBoss, QueueOptions, SendOptions, WorkOptions,
+};
 use serde_json::json;
-use uuid::Uuid;
 
 async fn boss_with_queues(schema: &str) -> PgBoss {
     let boss = common::fresh_boss(schema).await;
@@ -74,7 +75,7 @@ async fn settles_each_job_on_its_own() {
     );
     boss.stop().await.unwrap();
 
-    let job = |id: Uuid| {
+    let job = |id: JobId| {
         let boss = boss.clone();
         async move { boss.get_job_by_id("q", id).await.unwrap().unwrap() }
     };

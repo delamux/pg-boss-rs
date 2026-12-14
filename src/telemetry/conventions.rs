@@ -9,8 +9,8 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
-use uuid::Uuid;
 
+use crate::domain::JobId;
 use crate::domain::QueueCounts;
 
 /// Attribute keys.
@@ -229,7 +229,7 @@ pub(crate) fn base_attributes(
 }
 
 /// The message id of a single message, or the size of a batch.
-pub(crate) fn message_attributes(ids: &[Uuid]) -> Attributes {
+pub(crate) fn message_attributes(ids: &[JobId]) -> Attributes {
     match ids {
         [id] => vec![(attr::MESSAGE_ID, id.to_string().into())],
         _ => vec![(
@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn one_message_is_named_and_a_batch_is_counted() {
-        let id = Uuid::new_v4();
+        let id = JobId::random();
         assert_eq!(
             message_attributes(&[id]),
             vec![(

@@ -2,15 +2,14 @@ mod common;
 
 use std::time::Duration;
 
-use pg_boss::{FetchOptions, JobState, PgBoss, QueueOptions, SendOptions};
+use pg_boss::{FetchOptions, JobId, JobState, PgBoss, QueueOptions, SendOptions};
 use serde_json::json;
-use uuid::Uuid;
 
 async fn execute(boss: &PgBoss, sql: String) {
     common::execute(boss.pool(), sql).await;
 }
 
-async fn state_of(boss: &PgBoss, id: Uuid) -> Option<JobState> {
+async fn state_of(boss: &PgBoss, id: JobId) -> Option<JobState> {
     boss.get_job_by_id("q", id)
         .await
         .unwrap()

@@ -1,13 +1,12 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
     claim_timer::Anchor,
     db::{Db, safe},
-    domain::{DependencyRef, Flow, FlowJob, QueueName},
+    domain::{DependencyRef, Flow, FlowJob, JobId, QueueName},
     plans::{
         flow::{self as plan, FLOW_BATCH_SIZE, MAX_BATCHES_PER_PASS},
         jobs::{insert_jobs, job_payload},
@@ -19,7 +18,7 @@ use crate::{
 impl PgBoss {
     /// Sends a set of jobs where some wait for others: a job starts only once every job it
     /// depends on has completed. Returns each job's id by its reference.
-    pub async fn flow(&self, jobs: Vec<FlowJob>) -> Result<BTreeMap<String, Uuid>, Error> {
+    pub async fn flow(&self, jobs: Vec<FlowJob>) -> Result<BTreeMap<String, JobId>, Error> {
         self.flow_with(jobs, None).await
     }
 
@@ -29,7 +28,7 @@ impl PgBoss {
         &self,
         jobs: Vec<FlowJob>,
         connection: Option<&mut sqlx::PgConnection>,
-    ) -> Result<BTreeMap<String, Uuid>, Error> {
+    ) -> Result<BTreeMap<String, JobId>, Error> {
         let flow = Flow::try_from(jobs)?;
         let queues: std::collections::BTreeSet<&QueueName> =
             flow.jobs.iter().map(|job| &job.name).collect();
@@ -43,7 +42,7 @@ impl PgBoss {
                 Operation::Flow,
                 destination.as_deref(),
                 Attempted::Jobs(count),
-                |ids: &BTreeMap<String, Uuid>| ids.values().copied().collect(),
+                |ids: &BTreeMap<String, JobId>| ids.values().copied().collect(),
                 |carrier| self.insert_flow(flow, carrier, connection),
             )
             .await
@@ -54,7 +53,7 @@ impl PgBoss {
         flow: Flow,
         carrier: Option<Value>,
         connection: Option<&mut sqlx::PgConnection>,
-    ) -> Result<BTreeMap<String, Uuid>, Error> {
+    ) -> Result<BTreeMap<String, JobId>, Error> {
         let mut by_queue: BTreeMap<&QueueName, Vec<Value>> = BTreeMap::new();
         for job in &flow.jobs {
             let pending = job.parents.len();
@@ -163,7 +162,7 @@ impl PgBoss {
     pub async fn get_dependencies(
         &self,
         name: &str,
-        id: Uuid,
+        id: JobId,
         after: Option<&DependencyRef>,
         limit: Option<u32>,
     ) -> Result<Vec<DependencyRef>, Error> {
@@ -182,7 +181,7 @@ impl PgBoss {
     pub async fn get_dependents(
         &self,
         name: &str,
-        id: Uuid,
+        id: JobId,
         after: Option<&DependencyRef>,
         limit: Option<u32>,
     ) -> Result<Vec<DependencyRef>, Error> {
@@ -260,12 +259,12 @@ impl PgBoss {
         db: &mut impl Db,
         sql: String,
         name: &str,
-        id: Uuid,
+        id: JobId,
         after: Option<&DependencyRef>,
         limit: Option<u32>,
     ) -> Result<Vec<DependencyRef>, Error> {
         let name = QueueName::try_from(name)?;
-        let rows: Vec<(String, Uuid)> = sqlx::query_as(safe(sql))
+        let rows: Vec<(String, JobId)> = sqlx::query_as(safe(sql))
             .bind(name.as_str())
             .bind(id)
             .bind(after.map(|reference| reference.name.as_str()))

@@ -7,8 +7,8 @@ use std::{
 
 use serde_json::Value;
 use tokio::sync::oneshot;
-use uuid::Uuid;
 
+use crate::domain::JobId;
 use crate::domain::QueueName;
 
 /// The points in a job's life a spy records.
@@ -28,7 +28,7 @@ pub enum SpyState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpyJob {
     /// The job.
-    pub id: Uuid,
+    pub id: JobId,
     /// Its queue.
     pub name: QueueName,
     /// Its data; an object when it was sent without any.
@@ -50,7 +50,7 @@ struct Waiter {
 /// Records the jobs of one queue and resolves waits on them.
 #[derive(Default)]
 pub struct JobSpy {
-    seen: Mutex<HashMap<(Uuid, SpyState), SpyJob>>,
+    seen: Mutex<HashMap<(JobId, SpyState), SpyJob>>,
     waiting: Mutex<Vec<Waiter>>,
 }
 
@@ -86,7 +86,7 @@ impl JobSpy {
     }
 
     /// Resolves with job `id` once it reaches `state`.
-    pub async fn wait_for_job_with_id(&self, id: Uuid, state: SpyState) -> Option<SpyJob> {
+    pub async fn wait_for_job_with_id(&self, id: JobId, state: SpyState) -> Option<SpyJob> {
         self.wait(Box::new(move |job| job.id == id), state).await
     }
 
@@ -162,7 +162,7 @@ mod tests {
 
     use super::*;
 
-    fn job(id: Uuid, state: SpyState, data: Value) -> SpyJob {
+    fn job(id: JobId, state: SpyState, data: Value) -> SpyJob {
         SpyJob {
             id,
             name: QueueName::try_from("q").unwrap(),
@@ -175,7 +175,7 @@ mod tests {
     #[tokio::test]
     async fn a_recorded_job_resolves_a_later_wait() {
         let spy = JobSpy::default();
-        let id = Uuid::new_v4();
+        let id = JobId::random();
         spy.record(job(
             id,
             SpyState::Created,
@@ -191,7 +191,7 @@ mod tests {
     #[tokio::test]
     async fn a_wait_resolves_when_its_job_arrives_in_its_state() {
         let spy = Arc::new(JobSpy::default());
-        let id = Uuid::new_v4();
+        let id = JobId::random();
         let waiting = {
             let spy = spy.clone();
             tokio::spawn(async move { spy.wait_for_job_with_id(id, SpyState::Completed).await })
@@ -199,7 +199,7 @@ mod tests {
         tokio::task::yield_now().await;
         spy.record(job(id, SpyState::Active, json!({})));
         spy.record(job(
-            Uuid::new_v4(),
+            JobId::random(),
             SpyState::Completed,
             json!({}),
         ));

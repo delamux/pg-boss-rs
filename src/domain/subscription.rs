@@ -1,6 +1,4 @@
-use chrono::{DateTime, Utc};
-
-use super::QueueName;
+use super::{QueueName, Timestamp};
 use crate::Error;
 
 /// Name of an event that jobs are published to.
@@ -39,8 +37,8 @@ impl std::fmt::Display for EventName {
 pub struct Subscription {
     pub(crate) event: EventName,
     pub(crate) name: QueueName,
-    pub(crate) created_on: DateTime<Utc>,
-    pub(crate) updated_on: DateTime<Utc>,
+    pub(crate) created_on: Timestamp,
+    pub(crate) updated_on: Timestamp,
 }
 
 impl Subscription {
@@ -55,12 +53,12 @@ impl Subscription {
     }
 
     /// When the queue first subscribed.
-    pub fn created_on(&self) -> DateTime<Utc> {
+    pub fn created_on(&self) -> Timestamp {
         self.created_on
     }
 
     /// When the subscription was last renewed.
-    pub fn updated_on(&self) -> DateTime<Utc> {
+    pub fn updated_on(&self) -> Timestamp {
         self.updated_on
     }
 }

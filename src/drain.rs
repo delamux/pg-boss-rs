@@ -3,9 +3,11 @@
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
 use tokio::{sync::Notify, time::Instant};
-use uuid::Uuid;
 
-use crate::{Error, PgBoss, domain::QueueName};
+use crate::{
+    Error, PgBoss,
+    domain::{QueueName, WorkerId},
+};
 
 /// What a drain saw its workers do.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -22,7 +24,7 @@ pub struct DrainResult {
 struct Board {
     epoch: u64,
     draining: usize,
-    loops: HashMap<Uuid, (QueueName, u64)>,
+    loops: HashMap<WorkerId, (QueueName, u64)>,
     settled: HashMap<QueueName, (u64, u64)>,
 }
 
@@ -39,13 +41,13 @@ impl DrainBoard {
     }
 
     /// Registers a worker loop; it counts as busy until it reports an idle fetch.
-    pub(crate) fn join(&self, queue: &QueueName) -> Uuid {
-        let key = Uuid::new_v4();
+    pub(crate) fn join(&self, queue: &QueueName) -> WorkerId {
+        let key = WorkerId::random();
         self.with(|board| board.loops.insert(key, (queue.clone(), 0)));
         key
     }
 
-    pub(crate) fn leave(&self, key: Uuid) {
+    pub(crate) fn leave(&self, key: WorkerId) {
         self.with(|board| board.loops.remove(&key));
         self.changed.notify_waiters();
     }
@@ -60,7 +62,7 @@ impl DrainBoard {
     }
 
     /// A fetch that started in `epoch` came back empty.
-    pub(crate) fn idle(&self, key: Uuid, epoch: u64) {
+    pub(crate) fn idle(&self, key: WorkerId, epoch: u64) {
         self.with(|board| {
             if let Some((_, seen)) = board.loops.get_mut(&key) {
                 *seen = epoch;

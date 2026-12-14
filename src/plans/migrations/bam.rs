@@ -158,12 +158,12 @@ pub(crate) fn drop_index(schema: &SchemaName, index: &str) -> String {
 }
 
 /// A comment that names the row a command runs for, so it can be found in `pg_stat_activity`.
-pub(crate) fn tagged(id: &uuid::Uuid, command: &str) -> String {
+pub(crate) fn tagged(id: &crate::domain::BamId, command: &str) -> String {
     format!("{}\n{command}", command_tag(id))
 }
 
 /// The comment that marks the statement run for BAM row `id`.
-fn command_tag(id: &uuid::Uuid) -> String {
+fn command_tag(id: &crate::domain::BamId) -> String {
     format!("/* pgboss bam {id} */")
 }
 

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use pg_boss::{
     Error, FetchOptions, JobState, PgBoss, QueueOptions, QueuePolicy, SendOptions, StartAfter,
+    Timestamp,
 };
 use serde_json::json;
 
@@ -144,7 +145,9 @@ async fn delayed_jobs_wait_unless_start_after_is_ignored() {
 #[tokio::test]
 async fn start_after_accepts_an_instant() {
     let boss = boss_with_queue("jobs_start_at", standard()).await;
-    let at = chrono::Utc::now() + chrono::Duration::hours(1);
+    let at = Timestamp::now()
+        .checked_add(Duration::from_secs(3600))
+        .unwrap();
     let id = boss
         .send_after(
             "q",
@@ -157,8 +160,8 @@ async fn start_after_accepts_an_instant() {
         .unwrap();
     let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
     assert_eq!(
-        job.start_after().timestamp_micros(),
-        at.timestamp_micros()
+        job.start_after().as_unix_micros(),
+        at.as_unix_micros()
     );
 }
 
@@ -376,7 +379,7 @@ async fn debouncing_queues_the_refused_job_for_the_next_slot() {
         .unwrap()
         .unwrap();
     let job = boss.get_job_by_id("q", next).await.unwrap().unwrap();
-    assert!(job.start_after() > chrono::Utc::now());
+    assert!(job.start_after() > Timestamp::now());
     assert!(
         boss.send_debounced(
             "q",

@@ -16,7 +16,11 @@ use tokio::{
 use crate::{
     Error, contractor,
     db::{Database, safe},
-    domain::{Queue, QueueName, SchemaName},
+    domain::{
+        Queue, QueueName, SchemaName, StartOptions, WarningType,
+        defaults::SCHEMA_VERSION,
+        lifecycle::{is_newer_schema, start_retry_delay},
+    },
     notifier,
     plans::notify,
     supervisor,
@@ -27,6 +31,14 @@ const MAX_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(60);
 /// Longest cron interval: a pass must run more than once a minute so no minute is missed.
 const MAX_CRON_INTERVAL: Duration = Duration::from_secs(45);
+/// Shortest BAM interval: a turn to run deferred migration commands is claimed at most this often.
+const MIN_BAM_INTERVAL: Duration = Duration::from_secs(10);
+/// Longest clock monitor interval.
+const MAX_CLOCK_MONITOR_INTERVAL: Duration = Duration::from_secs(600);
+/// Shortest LISTEN/NOTIFY heartbeat interval and timeout.
+const MIN_NOTIFY_HEARTBEAT: Duration = Duration::from_millis(100);
+/// Shortest interval anything runs at.
+const MIN_INTERVAL: Duration = Duration::from_secs(1);
 /// `application_name` of the connections a client opens itself, as upstream reports it.
 const DEFAULT_APPLICATION_NAME: &str = "pgboss";
 /// Longest retention, in days, for persisted warnings and queue stats.
@@ -60,6 +72,8 @@ pub(crate) struct Settings {
     pub(crate) warning_queue_size: u32,
     pub(crate) warning_slow_query: Duration,
     pub(crate) clock_monitor_interval: Duration,
+    pub(crate) notify_heartbeat_interval: Duration,
+    pub(crate) notify_heartbeat_timeout: Duration,
     pub(crate) monitor_vacuum: bool,
     pub(crate) register_instance: bool,
     pub(crate) spies: bool,
@@ -92,6 +106,8 @@ impl Default for Settings {
             warning_slow_query: Duration::from_secs(30),
             monitor_vacuum: true,
             clock_monitor_interval: Duration::from_secs(600),
+            notify_heartbeat_interval: Duration::from_secs(10),
+            notify_heartbeat_timeout: Duration::from_secs(5),
             register_instance: true,
             spies: false,
             instance_heartbeat: Duration::from_secs(30),
@@ -126,6 +142,11 @@ struct Inner {
     spies: crate::spy::Spies,
     bam_claim: Mutex<Option<uuid::Uuid>>,
     owns_pool: bool,
+    /// Held while starting or stopping, so the two never interleave.
+    lifecycle: tokio::sync::Mutex<()>,
+    /// Set by a stop, so a start waiting between attempts gives up.
+    start_cancelled: AtomicBool,
+    start_retry: Notify,
     telemetry: crate::telemetry::Telemetry,
 }
 
@@ -137,10 +158,46 @@ impl PgBoss {
 
     /// Installs the pg-boss schema when it is missing, or migrates it when it is older, loads the
     /// queue cache, and starts the background tasks the client was built with: the supervisor,
-    /// the cron scheduler and the LISTEN/NOTIFY listener.
+    /// the cron scheduler and the LISTEN/NOTIFY listener. Makes one attempt; see
+    /// [`PgBoss::start_with`] to try again on failure.
     ///
-    /// Returns the schema version found before this call, or `None` on a fresh install.
+    /// Returns the schema version found before this call, or `None` on a fresh install. On a
+    /// client already started, does nothing and returns the installed version.
     pub async fn start(&self) -> Result<Option<i32>, Error> {
+        self.start_with(StartOptions::default()).await
+    }
+
+    /// Like [`PgBoss::start`], trying again while attempts remain: a database that is not up yet,
+    /// or a schema another process is still migrating, gets the remaining attempts. A
+    /// configuration pg-boss refuses fails at once, and so does a start that a [`PgBoss::stop`]
+    /// interrupts between attempts. The first failure raises a `start_retry` warning event.
+    pub async fn start_with(&self, options: StartOptions) -> Result<Option<i32>, Error> {
+        let _turn = self.inner.lifecycle.lock().await;
+        if self.inner.started.load(Ordering::SeqCst) {
+            return self.schema_version().await;
+        }
+        self.inner.start_cancelled.store(false, Ordering::SeqCst);
+        let mut attempt = 1;
+        loop {
+            let error = match self.start_once().await {
+                Ok(previous) => return Ok(previous),
+                Err(error) => error,
+            };
+            if attempt >= options.max_attempts() || error.is_configuration() {
+                return Err(error);
+            }
+            if attempt == 1 {
+                self.warn_start_retry(options.max_attempts(), &error);
+            }
+            if !self.wait_to_retry_start(start_retry_delay(attempt)).await {
+                return Err(error);
+            }
+            attempt += 1;
+        }
+    }
+
+    /// One start attempt.
+    async fn start_once(&self) -> Result<Option<i32>, Error> {
         let previous = match self.inner.settings.migrate {
             true => {
                 let setup = contractor::Setup {
@@ -151,6 +208,7 @@ impl PgBoss {
             }
             false => contractor::assert_installed(self.db(), self.schema()).await?,
         };
+        self.warn_if_schema_newer(previous);
         if self.inner.telemetry.enabled() {
             let database: String = sqlx::query_scalar("SELECT current_database()")
                 .fetch_one(self.pool())
@@ -169,6 +227,57 @@ impl PgBoss {
         Ok(previous)
     }
 
+    /// Waits before the next start attempt. False when a stop cancelled the start meanwhile.
+    async fn wait_to_retry_start(&self, wait: Duration) -> bool {
+        let cancelled = self.inner.start_retry.notified();
+        tokio::pin!(cancelled);
+        cancelled.as_mut().enable();
+        if self.inner.start_cancelled.load(Ordering::SeqCst) {
+            return false;
+        }
+        tokio::select! {
+            () = tokio::time::sleep(wait) => !self.inner.start_cancelled.load(Ordering::SeqCst),
+            () = cancelled => false,
+        }
+    }
+
+    /// Raised once per start, on the first failure: an outage would otherwise repeat it each try.
+    fn warn_start_retry(&self, attempts: u32, error: &Error) {
+        let message = format!(
+            "start() failed and will try again, up to {} more times: {error}",
+            attempts - 1
+        );
+        let data = serde_json::json!({
+            "type": WarningType::StartRetry.as_str(),
+            "attempts": attempts,
+            "error": error.to_string(),
+        });
+        self.inner
+            .events
+            .warning(&WarningType::StartRetry, message, data);
+    }
+
+    /// Warns when the database runs a newer schema than this crate uses, as during a rolling
+    /// upgrade or after a rollback: the SQL still works there, without what the newer versions
+    /// added.
+    fn warn_if_schema_newer(&self, stored: Option<i32>) {
+        if !is_newer_schema(stored, SCHEMA_VERSION) {
+            return;
+        }
+        let stored = stored.unwrap_or_default();
+        let message = format!(
+            "The database has pg-boss schema version {stored}, newer than version {SCHEMA_VERSION} that this release of pg-boss uses. This instance runs on it without honoring what the newer versions added. Upgrade pg-boss on every instance to match."
+        );
+        let data = serde_json::json!({
+            "type": WarningType::SchemaNewer.as_str(),
+            "schemaVersion": stored,
+            "releaseSchemaVersion": SCHEMA_VERSION,
+        });
+        self.inner
+            .events
+            .warning(&WarningType::SchemaNewer, message, data);
+    }
+
     /// Stops gracefully with the default 30 second timeout; see [`PgBoss::stop_with`].
     pub async fn stop(&self) -> Result<(), Error> {
         self.stop_with(crate::domain::StopOptions::default()).await
@@ -177,7 +286,19 @@ impl PgBoss {
     /// Stops the workers and background tasks. Handlers and a running deferred migration command
     /// get the options' grace to finish; past it, held jobs fail with "pg-boss shut down while
     /// active" and the command is cancelled. Closes a pool the client opened when asked to.
+    ///
+    /// A start waiting between attempts gives up first. Stopping a stopped client does nothing,
+    /// except close an owned pool that an earlier stop left open.
     pub async fn stop_with(&self, options: crate::domain::StopOptions) -> Result<(), Error> {
+        self.inner.start_cancelled.store(true, Ordering::SeqCst);
+        self.inner.start_retry.notify_waiters();
+        let _turn = self.inner.lifecycle.lock().await;
+        if self.inner.stopped.load(Ordering::SeqCst) {
+            if options.closes() && self.inner.owns_pool && !self.pool().is_closed() {
+                self.pool().close().await;
+            }
+            return Ok(());
+        }
         let deadline = tokio::time::Instant::now() + options.grace();
         self.inner.stopped.store(true, Ordering::SeqCst);
         for worker in self.take_workers(|_| true) {
@@ -285,10 +406,7 @@ impl PgBoss {
     }
 
     pub(crate) fn set_listening(&self, listening: bool) {
-        let was = self.inner.listening.swap(listening, Ordering::SeqCst);
-        if listening && !was {
-            self.inner.events.emit(crate::events::Event::Listening);
-        }
+        self.inner.listening.store(listening, Ordering::SeqCst);
     }
 
     /// Subscribes to what this client reports as it runs: background errors, warnings, worker
@@ -514,6 +632,17 @@ impl PgBoss {
         }
     }
 
+    /// Wakes the local workers of queues that use LISTEN/NOTIFY, so they fetch what notifications
+    /// lost while the listener was down would have announced.
+    pub(crate) fn wake_notify_workers(&self) {
+        if let Ok(wakers) = self.inner.wakers.lock() {
+            wakers
+                .iter()
+                .filter(|(name, _)| self.cached_queue(name).is_some_and(|queue| queue.notify()))
+                .for_each(|(_, waker)| waker.notify_waiters());
+        }
+    }
+
     /// Wakes every local worker, for changes that may touch any queue.
     pub(crate) fn wake_all_workers(&self) {
         if let Ok(wakers) = self.inner.wakers.lock() {
@@ -605,8 +734,8 @@ impl PgBossBuilder {
         self
     }
 
-    /// How often an instance may claim the right to run deferred migration commands, at least the
-    /// shortest supervision interval. Defaults to 60 seconds.
+    /// How often an instance may claim the right to run deferred migration commands, at least 10
+    /// seconds. Defaults to 60 seconds.
     pub fn bam_interval(mut self, interval: Duration) -> Self {
         self.settings.bam_interval = interval;
         self
@@ -668,6 +797,20 @@ impl PgBossBuilder {
     /// Whether workers are woken by LISTEN/NOTIFY on queues created with `notify`. Defaults to true.
     pub fn listen_notify(mut self, listen: bool) -> Self {
         self.settings.listen = listen;
+        self
+    }
+
+    /// How often the LISTEN/NOTIFY listener checks that its session still listens. A lower value
+    /// notices a silently dropped connection sooner, at the cost of more queries. Defaults to 10s.
+    pub fn notify_heartbeat_interval(mut self, interval: Duration) -> Self {
+        self.settings.notify_heartbeat_interval = interval;
+        self
+    }
+
+    /// How long a listener heartbeat may take before the listener is set up again. Raise it on a
+    /// loaded database. Defaults to 5s.
+    pub fn notify_heartbeat_timeout(mut self, timeout: Duration) -> Self {
+        self.settings.notify_heartbeat_timeout = timeout;
         self
     }
 
@@ -741,8 +884,8 @@ impl PgBossBuilder {
         self
     }
 
-    /// How often the scheduler compares this host's clock with the database's. Defaults to 10
-    /// minutes.
+    /// How often the scheduler compares this host's clock with the database's, from 1 second to
+    /// 10 minutes. Defaults to 10 minutes.
     pub fn clock_monitor_interval(mut self, interval: Duration) -> Self {
         self.settings.clock_monitor_interval = interval;
         self
@@ -852,6 +995,9 @@ impl PgBossBuilder {
                 spies: crate::spy::Spies::default(),
                 bam_claim: Mutex::default(),
                 owns_pool,
+                lifecycle: tokio::sync::Mutex::default(),
+                start_cancelled: AtomicBool::new(false),
+                start_retry: Notify::new(),
                 telemetry,
             }),
         })
@@ -913,19 +1059,45 @@ fn validate_intervals(settings: &Settings) -> Result<(), Error> {
         ("bam_interval", settings.bam_interval),
     ]
     .into_iter()
-    .find(|(_, interval)| *interval < Duration::from_secs(1) || *interval > MAX_INTERVAL)
+    .find(|(_, interval)| !(MIN_INTERVAL..=MAX_INTERVAL).contains(interval))
     .map_or(Ok(()), |(option, _)| {
         Err(Error::InvalidOption {
             option,
             rule: "must be between 1 second and 24 hours",
         })
     })?;
-    (settings.cron_interval <= MAX_CRON_INTERVAL)
-        .then_some(())
-        .ok_or(Error::InvalidOption {
-            option: "cron_interval",
-            rule: "must be between 1 and 45 seconds",
-        })
+    [
+        (
+            "cron_interval",
+            settings.cron_interval <= MAX_CRON_INTERVAL,
+            "must be between 1 and 45 seconds",
+        ),
+        (
+            "bam_interval",
+            settings.bam_interval >= MIN_BAM_INTERVAL,
+            "must be at least 10 seconds",
+        ),
+        (
+            "clock_monitor_interval",
+            (MIN_INTERVAL..=MAX_CLOCK_MONITOR_INTERVAL).contains(&settings.clock_monitor_interval),
+            "must be between 1 second and 10 minutes",
+        ),
+        (
+            "notify_heartbeat_interval",
+            settings.notify_heartbeat_interval >= MIN_NOTIFY_HEARTBEAT,
+            "must be at least 100 milliseconds",
+        ),
+        (
+            "notify_heartbeat_timeout",
+            settings.notify_heartbeat_timeout >= MIN_NOTIFY_HEARTBEAT,
+            "must be at least 100 milliseconds",
+        ),
+    ]
+    .into_iter()
+    .find(|(_, valid, _)| !valid)
+    .map_or(Ok(()), |(option, _, rule)| {
+        Err(Error::InvalidOption { option, rule })
+    })
 }
 
 #[cfg(test)]
@@ -945,6 +1117,53 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    fn refused_option(builder: PgBossBuilder) -> Option<&'static str> {
+        match builder.connection_string("postgres://localhost/db").build() {
+            Err(Error::InvalidOption { option, .. }) => Some(option),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bam_interval_under_ten_seconds_is_refused() {
+        assert_eq!(
+            refused_option(PgBoss::builder().bam_interval(Duration::from_secs(9))),
+            Some("bam_interval")
+        );
+        assert_eq!(
+            refused_option(PgBoss::builder().bam_interval(Duration::from_secs(10))),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn the_clock_monitor_interval_stays_within_ten_minutes() {
+        assert_eq!(
+            refused_option(PgBoss::builder().clock_monitor_interval(Duration::from_secs(601))),
+            Some("clock_monitor_interval")
+        );
+        assert_eq!(
+            refused_option(PgBoss::builder().clock_monitor_interval(Duration::from_millis(500))),
+            Some("clock_monitor_interval")
+        );
+        assert_eq!(
+            refused_option(PgBoss::builder().clock_monitor_interval(Duration::from_secs(600))),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn listener_heartbeats_need_a_positive_interval() {
+        assert_eq!(
+            refused_option(PgBoss::builder().notify_heartbeat_interval(Duration::ZERO)),
+            Some("notify_heartbeat_interval")
+        );
+        assert_eq!(
+            refused_option(PgBoss::builder().notify_heartbeat_timeout(Duration::from_millis(50))),
+            Some("notify_heartbeat_timeout")
+        );
     }
 
     #[test]

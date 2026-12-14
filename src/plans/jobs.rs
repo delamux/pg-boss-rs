@@ -236,15 +236,14 @@ pub(crate) fn insert_jobs_marked(
         true => format!(
             "WITH ins AS ({insert}),
     notified AS (
-      SELECT pg_notify({channel}, CASE
-          WHEN bool_or(start_after <= {schema}.job_now()) THEN {queue}
-          ELSE {queue} || '|' || CEIL(EXTRACT(EPOCH FROM (MIN(start_after) - {schema}.job_now())) * 1000)::bigint
-        END)
+      SELECT pg_notify({channel}, {payload})
       FROM ins
-      HAVING bool_or(start_after <= {schema}.job_now() + interval '30 seconds')
+      HAVING {due}
     )
     SELECT id FROM ins WHERE (SELECT count(*) FROM notified) >= 0",
-            channel = channel(schema)
+            channel = channel(schema),
+            payload = super::notify::notify_payload(schema, &queue, "start_after"),
+            due = super::notify::notify_due(schema, "start_after"),
         ),
     }
 }

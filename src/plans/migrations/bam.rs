@@ -136,7 +136,7 @@ pub(crate) fn set_rejected(schema: &SchemaName) -> String {
       ),
       completed_on = {schema}.job_now()
     WHERE id = $1
-    RETURNING error",
+    RETURNING error, encode(sha256(convert_to(command, 'UTF8')), 'hex') AS command_sha256",
         rejected = BamStatus::Rejected
     )
 }

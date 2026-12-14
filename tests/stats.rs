@@ -129,7 +129,7 @@ async fn recorded_history_carries_throughput_and_latency() {
     let percentiles = newest.percentiles.as_ref().unwrap();
     assert_eq!(
         percentiles.iter().map(|p| p.p).collect::<Vec<_>>(),
-        vec![50, 99]
+        vec![50.0, 99.0]
     );
     let wait = percentiles[0].wait_seconds.unwrap();
     let run = percentiles[0].run_seconds.unwrap();

@@ -54,8 +54,8 @@ pub struct QueueStats {
 /// A percentile of the wait and run times of one reading.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LatencyPercentile {
-    /// The percent, from 1 to 100.
-    pub p: u8,
+    /// The percent, from 1 to 100, such as 95 or 99.9.
+    pub p: f64,
     /// Seconds below which `p` percent of the jobs waited; `None` without a histogram.
     pub wait_seconds: Option<f64>,
     /// Seconds below which `p` percent of the jobs ran.
@@ -110,7 +110,7 @@ pub struct QueueStatsOptions {
     pub(crate) bucket: Option<StatsBucket>,
     pub(crate) aggregate: StatsAggregate,
     pub(crate) force: bool,
-    pub(crate) percentiles: Option<Vec<u8>>,
+    pub(crate) percentiles: Option<Vec<f64>>,
 }
 
 impl Default for QueueStatsOptions {
@@ -177,9 +177,10 @@ impl QueueStatsOptionsBuilder {
         self
     }
 
-    /// Percentiles to read from each reading's histograms, each from 1 to 100.
-    pub fn percentiles(mut self, percentiles: impl IntoIterator<Item = u8>) -> Self {
-        self.options.percentiles = Some(percentiles.into_iter().collect());
+    /// Percentiles to read from each reading's histograms, each from 1 to 100, such as 50, 95
+    /// or 99.9.
+    pub fn percentiles<P: Into<f64>>(mut self, percentiles: impl IntoIterator<Item = P>) -> Self {
+        self.options.percentiles = Some(percentiles.into_iter().map(Into::into).collect());
         self
     }
 
@@ -201,7 +202,7 @@ impl QueueStatsOptionsBuilder {
         let percentiles = options
             .percentiles
             .map(|percents| {
-                let valid = !percents.is_empty() && percents.iter().all(|p| (1..=100).contains(p));
+                let valid = !percents.is_empty() && percents.iter().all(|p| PERCENTS.contains(p));
                 valid
                     .then(|| unique_in_order(percents))
                     .ok_or(Error::InvalidOption {
@@ -217,7 +218,10 @@ impl QueueStatsOptionsBuilder {
     }
 }
 
-fn unique_in_order(values: Vec<u8>) -> Vec<u8> {
+/// The percents a percentile may ask for.
+const PERCENTS: std::ops::RangeInclusive<f64> = 1.0..=100.0;
+
+fn unique_in_order(values: Vec<f64>) -> Vec<f64> {
     values.into_iter().fold(Vec::new(), |mut kept, value| {
         if !kept.contains(&value) {
             kept.push(value);
@@ -243,12 +247,12 @@ pub fn add_bins(a: Option<&[i64]>, b: Option<&[i64]>) -> Option<Vec<i64>> {
 
 /// Seconds below which `p` percent of a histogram's jobs fall, estimated within the slot that
 /// holds the target job. `None` for an empty histogram or a percent outside 1 to 100.
-pub fn percentile(bins: &[i64], p: u8) -> Option<f64> {
+pub fn percentile(bins: &[i64], p: f64) -> Option<f64> {
     let total: i64 = bins.iter().sum();
-    if total <= 0 || !(1..=100).contains(&p) || bins.is_empty() {
+    if total <= 0 || !PERCENTS.contains(&p) || bins.is_empty() {
         return None;
     }
-    let target = f64::from(p) / 100.0 * total as f64;
+    let target = p / 100.0 * total as f64;
     let last = bins.len() - 1;
     let (slot, seen) = bins
         .iter()
@@ -274,7 +278,7 @@ pub fn percentile(bins: &[i64], p: u8) -> Option<f64> {
 
 /// The percentiles asked for, read from a reading's histograms.
 pub(crate) fn read_percentiles(
-    percents: &[u8],
+    percents: &[f64],
     wait_bins: Option<&[i64]>,
     run_bins: Option<&[i64]>,
 ) -> Vec<LatencyPercentile> {
@@ -300,13 +304,13 @@ mod tests {
 
     #[test]
     fn percentile_of_an_empty_histogram_is_unknown() {
-        assert_eq!(percentile(&bins(&[]), 50), None);
+        assert_eq!(percentile(&bins(&[]), 50.0), None);
     }
 
     #[test]
     fn percentile_in_the_first_slot_is_the_minimum() {
         assert_eq!(
-            percentile(&bins(&[(0, 4)]), 95),
+            percentile(&bins(&[(0, 4)]), 95.0),
             Some(LATENCY_MIN_SECONDS)
         );
     }
@@ -315,9 +319,9 @@ mod tests {
     fn percentile_interpolates_within_its_slot() {
         let histogram = bins(&[(3, 10)]);
         let lower = LATENCY_MIN_SECONDS * 2.0;
-        let p50 = percentile(&histogram, 50).unwrap();
+        let p50 = percentile(&histogram, 50.0).unwrap();
         assert!((p50 - lower * std::f64::consts::SQRT_2.powf(0.5)).abs() < 1e-12);
-        let p100 = percentile(&histogram, 100).unwrap();
+        let p100 = percentile(&histogram, 100.0).unwrap();
         assert!((p100 - lower * std::f64::consts::SQRT_2).abs() < 1e-12);
     }
 
@@ -326,7 +330,7 @@ mod tests {
         let last = LATENCY_SLOTS - 1;
         let edge = LATENCY_MIN_SECONDS * std::f64::consts::SQRT_2.powf((last - 1) as f64);
         assert_eq!(
-            percentile(&bins(&[(last, 1)]), 99),
+            percentile(&bins(&[(last, 1)]), 99.0),
             Some(edge)
         );
     }
@@ -350,7 +354,18 @@ mod tests {
             .percentiles([95, 50, 95])
             .build()
             .unwrap();
-        assert_eq!(options.percentiles, Some(vec![95, 50]));
+        assert_eq!(
+            options.percentiles,
+            Some(vec![95.0, 50.0])
+        );
+        let fractional = QueueStatsOptions::builder()
+            .percentiles([99.9, 50.0])
+            .build()
+            .unwrap();
+        assert_eq!(
+            fractional.percentiles,
+            Some(vec![99.9, 50.0])
+        );
         assert!(
             QueueStatsOptions::builder()
                 .percentiles([0])
@@ -359,7 +374,7 @@ mod tests {
         );
         assert!(
             QueueStatsOptions::builder()
-                .percentiles([])
+                .percentiles(Vec::<f64>::new())
                 .build()
                 .is_err()
         );

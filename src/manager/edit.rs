@@ -15,6 +15,11 @@ use crate::{
     telemetry::{Attempted, Operation, conventions::attach_carrier},
 };
 
+/// Attempts an upsert gets when a serializable database refuses its transaction.
+const UPSERT_ATTEMPTS: u32 = 3;
+/// SQLSTATE serialization_failure.
+const SERIALIZATION_FAILURE: &str = "40001";
+
 impl PgBoss {
     /// Edits waiting jobs in place. Returns the ids it changed, none when nothing matched or the
     /// jobs already started.
@@ -25,7 +30,14 @@ impl PgBoss {
         changes: JobUpdate,
     ) -> Result<Vec<Uuid>, Error> {
         let queue = self.queue_named(name).await?;
-        let ids = self.run_update(&queue, &target, &changes).await?;
+        let ids = run_update(
+            self.pool(),
+            self.schema(),
+            &queue,
+            &target,
+            &changes,
+        )
+        .await?;
         if !ids.is_empty() {
             self.wake_workers(queue.name());
         }
@@ -57,6 +69,8 @@ impl PgBoss {
             .await
     }
 
+    /// Runs the upsert in a transaction of its own, again when a serializable database refused it
+    /// (two upserts of one key that both missed), up to [`UPSERT_ATTEMPTS`] times.
     async fn run_upsert(
         &self,
         queue: &Queue,
@@ -64,31 +78,73 @@ impl PgBoss {
         changes: &JobUpdate,
         carrier: Option<serde_json::Value>,
     ) -> Result<UpsertResult, Error> {
-        let updated = self.run_update(queue, target, changes).await?;
-        if !updated.is_empty() {
-            return Ok(upserted(updated, 0));
-        }
-        let sql = insert_jobs_marked(
-            self.schema(),
-            queue.table(),
-            queue.name(),
-            queue.notify(),
-            target.by_key(),
-        );
-        let mut payload = serde_json::Value::Array(vec![changes.payload(target)]);
-        attach_carrier(&mut payload, carrier.as_ref());
-        let inserted: Vec<Uuid> = sqlx::query_scalar(safe(sql))
-            .bind(payload.to_string())
-            .fetch_all(self.pool())
-            .await?;
-        let result = match inserted.is_empty() {
-            false => upserted(inserted, 1),
-            true => upserted(
-                self.run_update(queue, target, changes).await?,
-                0,
-            ),
+        let mut attempt = 1;
+        let result = loop {
+            match self
+                .upsert_once(queue, target, changes, carrier.as_ref())
+                .await
+            {
+                Err(error) if is_serialization_failure(&error) && attempt < UPSERT_ATTEMPTS => {
+                    attempt += 1;
+                }
+                outcome => break outcome?,
+            }
         };
         self.wake_workers(queue.name());
+        Ok(result)
+    }
+
+    /// Edits the target in one transaction, inserting the job when nothing matched, and editing
+    /// the job a concurrent send won the insert with when the insert was skipped.
+    async fn upsert_once(
+        &self,
+        queue: &Queue,
+        target: &JobTarget,
+        changes: &JobUpdate,
+        carrier: Option<&serde_json::Value>,
+    ) -> Result<UpsertResult, Error> {
+        let mut transaction = self.pool().begin().await?;
+        let updated = run_update(
+            &mut *transaction,
+            self.schema(),
+            queue,
+            target,
+            changes,
+        )
+        .await?;
+        let result = match updated.is_empty() {
+            false => upserted(updated, 0),
+            true => {
+                let sql = insert_jobs_marked(
+                    self.schema(),
+                    queue.table(),
+                    queue.name(),
+                    queue.notify(),
+                    target.by_key(),
+                );
+                let mut payload = serde_json::Value::Array(vec![changes.payload(target)]);
+                attach_carrier(&mut payload, carrier);
+                let inserted: Vec<Uuid> = sqlx::query_scalar(safe(sql))
+                    .bind(payload.to_string())
+                    .fetch_all(&mut *transaction)
+                    .await?;
+                match inserted.is_empty() {
+                    false => upserted(inserted, 1),
+                    true => upserted(
+                        run_update(
+                            &mut *transaction,
+                            self.schema(),
+                            queue,
+                            target,
+                            changes,
+                        )
+                        .await?,
+                        0,
+                    ),
+                }
+            }
+        };
+        transaction.commit().await?;
         Ok(result)
     }
 
@@ -150,25 +206,6 @@ impl PgBoss {
         self.queue_cache(&name).await
     }
 
-    async fn run_update(
-        &self,
-        queue: &Queue,
-        target: &JobTarget,
-        changes: &JobUpdate,
-    ) -> Result<Vec<Uuid>, Error> {
-        let sql = plan::update_jobs(
-            self.schema(),
-            queue.table(),
-            queue.name(),
-            target,
-        );
-        sqlx::query_scalar(safe(sql))
-            .bind(changes.payload(target).to_string())
-            .fetch_all(self.pool())
-            .await
-            .map_err(Error::from)
-    }
-
     async fn find_anchor(&self, queue: &Queue, after: Uuid) -> Result<DateTime<Utc>, Error> {
         sqlx::query_scalar(safe(plan::find_anchor(
             self.schema(),
@@ -182,6 +219,38 @@ impl PgBoss {
             option: "after",
             rule: "must name a job that still exists",
         })
+    }
+}
+
+/// Edits the waiting jobs `target` names through `executor`, notifying when the queue asks for it.
+async fn run_update<'c>(
+    executor: impl sqlx::PgExecutor<'c>,
+    schema: &crate::SchemaName,
+    queue: &Queue,
+    target: &JobTarget,
+    changes: &JobUpdate,
+) -> Result<Vec<Uuid>, Error> {
+    let sql = plan::update_jobs(
+        schema,
+        queue.table(),
+        queue.name(),
+        target,
+        queue.notify(),
+    );
+    sqlx::query_scalar(safe(sql))
+        .bind(changes.payload(target).to_string())
+        .fetch_all(executor)
+        .await
+        .map_err(Error::from)
+}
+
+/// Whether a serializable transaction was refused and may simply run again.
+fn is_serialization_failure(error: &Error) -> bool {
+    match error {
+        Error::Database(sqlx::Error::Database(database)) => {
+            database.code().as_deref() == Some(SERIALIZATION_FAILURE)
+        }
+        _ => false,
     }
 }
 

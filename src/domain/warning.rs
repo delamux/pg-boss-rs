@@ -34,6 +34,12 @@ pub enum WarningType {
     TransactionTimeoutProbe,
     /// A handler outlived its jobs' expiry.
     HandlerOverrun,
+    /// The LISTEN/NOTIFY listener could not be established; workers poll meanwhile.
+    ListenNotifyUnavailable,
+    /// `start` failed and is trying again.
+    StartRetry,
+    /// The database holds a newer pg-boss schema than this crate uses.
+    SchemaNewer,
     /// A kind this version does not know, written by another client.
     Other(String),
 }
@@ -54,11 +60,14 @@ impl WarningType {
             WarningType::TransactionalPoolHeadroom => "transactional_pool_headroom",
             WarningType::TransactionTimeoutProbe => "transaction_timeout_probe",
             WarningType::HandlerOverrun => "handler_overrun",
+            WarningType::ListenNotifyUnavailable => "listen_notify_unavailable",
+            WarningType::StartRetry => "start_retry",
+            WarningType::SchemaNewer => "schema_newer",
             WarningType::Other(name) => name,
         }
     }
 
-    const KNOWN: [WarningType; 12] = [
+    const KNOWN: [WarningType; 15] = [
         WarningType::SlowQuery,
         WarningType::QueueBacklog,
         WarningType::QueuePaused,
@@ -71,6 +80,9 @@ impl WarningType {
         WarningType::TransactionalPoolHeadroom,
         WarningType::TransactionTimeoutProbe,
         WarningType::HandlerOverrun,
+        WarningType::ListenNotifyUnavailable,
+        WarningType::StartRetry,
+        WarningType::SchemaNewer,
     ];
 }
 

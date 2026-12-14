@@ -37,16 +37,16 @@ API options and methods:
 
 - [ ] `work` with job details (`include_metadata`)
 - [ ] `burst_when_ready_exceeds`
-- [ ] `supervise(name, reindex options)`
-- [ ] `delete_all_jobs()` with no name, and truncation for partitioned queues
-- [ ] Instance registry: crash recount, worker fold, metrics, config labels
-- [ ] Queue fields: deltas, wait and run bins, `ready_oldest_seconds`, `singletons_active`, `table`
-- [ ] Job details: `blocked`, `blocking`, `pending_dependencies`
+- [x] `supervise(name, reindex options)`
+- [x] `delete_all_jobs()` with no name, and truncation for partitioned queues
+- [x] Instance registry: crash recount, worker fold, metrics, config labels
+- [x] Queue fields: deltas, wait and run bins, `ready_oldest_seconds`, `singletons_active`, `table`
+- [x] Job details: `blocked`, `blocking`, `pending_dependencies`
 - [ ] `get_queues(names)`, `off_work` without waiting, `notify_worker` by worker id, schedule key filters
 
 Behaviour and validation:
 
-- [ ] `slow_query` warnings around every maintenance statement
+- [x] `slow_query` warnings around every maintenance statement
 - [ ] Only the cron claim holder ticks second-precision schedules
 - [ ] Claim timers anchored to the claim, and monitor `trueUp`
 - [ ] Option checks: `bam_interval` at least 10 s, `clock_monitor_interval` 1 to 600 s, fractional percentiles
@@ -54,7 +54,7 @@ Behaviour and validation:
 Telemetry and tests:
 
 - [ ] `send` span for jobs created by the scheduler, and per-job settle spans
-- [ ] Integration test for the `IndexBloat` warning
+- [x] Integration test for the `IndexBloat` warning
 - [ ] Injectable `Clock` for time-dependent tests
 
 ## Phase 2: Rust ergonomics

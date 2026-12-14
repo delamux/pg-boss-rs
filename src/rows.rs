@@ -3,7 +3,9 @@ use sqlx::FromRow;
 
 use crate::{
     Error,
-    domain::{Backoff, Job, JobDetails, JobSource, Queue, QueueCounts, QueueName, seconds},
+    domain::{
+        Backoff, Job, JobDetails, JobSource, Queue, QueueCounts, QueueDeltas, QueueName, seconds,
+    },
 };
 
 #[derive(Debug, FromRow)]
@@ -30,6 +32,15 @@ pub(crate) struct QueueRow {
     active_count: i32,
     failed_count: i32,
     total_count: i32,
+    created_delta: i32,
+    completed_delta: i32,
+    failed_delta: i32,
+    delta_seconds: Option<i32>,
+    delta_on: Option<DateTime<Utc>>,
+    wait_bins: Option<Vec<i32>>,
+    run_bins: Option<Vec<i32>>,
+    ready_oldest_seconds: Option<i32>,
+    singletons_active: Option<Vec<String>>,
     table_name: String,
     created_on: DateTime<Utc>,
     updated_on: DateTime<Utc>,
@@ -64,10 +75,25 @@ impl TryFrom<QueueRow> for Queue {
                 failed: count(row.failed_count),
                 total: count(row.total_count),
             },
+            deltas: QueueDeltas {
+                created: count(row.created_delta),
+                completed: count(row.completed_delta),
+                failed: count(row.failed_delta),
+                seconds: row.delta_seconds.map(count),
+                on: row.delta_on,
+                wait_bins: row.wait_bins.map(widen),
+                run_bins: row.run_bins.map(widen),
+                ready_oldest_seconds: row.ready_oldest_seconds.map(count),
+            },
+            singletons_active: row.singletons_active,
             created_on: row.created_on,
             updated_on: row.updated_on,
         })
     }
+}
+
+fn widen(bins: Vec<i32>) -> Vec<i64> {
+    bins.into_iter().map(i64::from).collect()
 }
 
 pub(crate) fn count(value: i32) -> u32 {
@@ -133,6 +159,9 @@ pub(crate) struct JobDetailsRow {
     source_id: Option<uuid::Uuid>,
     source_retry_count: Option<i32>,
     source_output: Option<serde_json::Value>,
+    blocked: bool,
+    blocking: bool,
+    pending_dependencies: i32,
 }
 
 impl TryFrom<JobDetailsRow> for JobDetails {
@@ -168,6 +197,9 @@ impl TryFrom<JobDetailsRow> for JobDetails {
             dead_letter: row.dead_letter.map(QueueName::try_from).transpose()?,
             output: row.output,
             source,
+            blocked: row.blocked,
+            blocking: row.blocking,
+            pending_dependencies: count(row.pending_dependencies),
         })
     }
 }

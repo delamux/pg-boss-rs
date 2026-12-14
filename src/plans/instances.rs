@@ -142,10 +142,33 @@ fn crash_slot(schema: &SchemaName) -> String {
     )
 }
 
+/// Whether a row of the streak has crashed: gone quiet, or a life of this pid from before its
+/// process started.
+fn crash_dead(schema: &SchemaName) -> String {
+    format!(
+        "(heartbeat_on < {schema}.job_now() - heartbeat_seconds * {INSTANCE_QUIET_BEATS} * interval '1 second'
+        OR (pid = $4 AND heartbeat_on < $5::timestamptz))"
+    )
+}
+
+/// `recount_at`: when the latest row of the streak that still reads live would go quiet, so its
+/// crash can be counted then. Null when every row has already gone quiet.
+pub(crate) fn crash_recount_at(schema: &SchemaName) -> String {
+    let slot = crash_slot(schema);
+    let dead = crash_dead(schema);
+    format!(
+        "WITH {slot}
+    SELECT max(heartbeat_on + heartbeat_seconds * {INSTANCE_QUIET_BEATS} * interval '1 second') AS recount_at
+    FROM streak
+    WHERE NOT {dead}"
+    )
+}
+
 /// Counts the lives in a row on this name and host that ended without stopping, and writes each
 /// one's count and this instance's.
 pub(crate) fn count_crash_restarts(schema: &SchemaName) -> String {
     let slot = crash_slot(schema);
+    let dead = crash_dead(schema);
     format!(
         "WITH {slot},
     crashed AS (
@@ -153,8 +176,7 @@ pub(crate) fn count_crash_restarts(schema: &SchemaName) -> String {
         row_number() OVER (ORDER BY started_on, id) AS n,
         count(*) OVER () AS k
       FROM streak
-      WHERE heartbeat_on < {schema}.job_now() - heartbeat_seconds * {INSTANCE_QUIET_BEATS} * interval '1 second'
-        OR (pid = $4 AND heartbeat_on < $5::timestamptz)
+      WHERE {dead}
     ),
     head AS (
       SELECT crash_restarts AS base, COALESCE(crash_restarts_since, heartbeat_on) AS since, k

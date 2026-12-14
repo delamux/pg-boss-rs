@@ -16,7 +16,8 @@ pub(crate) const JOB_COLUMNS: &str = "j.id, j.name, j.data, j.retry_count, j.exp
 pub(crate) const DETAIL_COLUMNS: &str = "j.policy::text AS policy, j.state::text AS state, j.priority, j.retry_limit, j.retry_delay,
       j.retry_backoff, j.retry_delay_max, j.start_after, j.started_on, j.singleton_key, j.singleton_on,
       j.deletion_seconds, j.heartbeat_on, j.created_on, j.completed_on, j.keep_until, j.dead_letter, j.output,
-      j.source_name, j.source_id, j.source_retry_count, j.source_output";
+      j.source_name, j.source_id, j.source_retry_count, j.source_output,
+      j.blocked, j.blocking, j.pending_dependencies";
 
 /// Columns copied as they are when a failed job is written back.
 const CARRIED_COLUMNS: [&str; 30] = [

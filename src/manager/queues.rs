@@ -7,7 +7,10 @@ use crate::{
     Error, PgBoss,
     db::safe,
     domain::{Patch, Queue, QueueName, QueueOptions, UpdateQueueOptions},
-    plans::queue::{self as plan, JobSelection},
+    plans::{
+        job_table::BASE_JOB_TABLE,
+        queue::{self as plan, JobSelection, ZeroedQueues},
+    },
     rows::QueueRow,
 };
 
@@ -130,9 +133,51 @@ impl PgBoss {
         self.delete_jobs_of(name, JobSelection::Stored).await
     }
 
-    /// Deletes every job of a queue. Returns how many were deleted.
-    pub async fn delete_all_jobs(&self, name: &str) -> Result<u64, Error> {
-        self.delete_jobs_of(name, JobSelection::All).await
+    /// Deletes every job of a queue. Returns how many were deleted, or `None` for a partitioned
+    /// queue, whose table is truncated instead and leaves nothing to count.
+    pub async fn delete_all_jobs(&self, name: &str) -> Result<Option<u64>, Error> {
+        let name = QueueName::try_from(name)?;
+        let queue = self.queue_cache(&name).await?;
+        if !queue.partition() {
+            return self
+                .delete_in_batches(&queue, JobSelection::All)
+                .await
+                .map(Some);
+        }
+        self.truncate_jobs(queue.table(), Some(&name)).await
+    }
+
+    /// Deletes every job of every queue by truncating the job tables, and zeroes the queues'
+    /// cached counts.
+    pub async fn delete_every_job(&self) -> Result<(), Error> {
+        self.truncate_jobs(BASE_JOB_TABLE, None).await.map(drop)
+    }
+
+    /// Truncates a job table and zeroes the counts of the queue it holds, or of every queue.
+    async fn truncate_jobs(
+        &self,
+        table: &str,
+        queue: Option<&QueueName>,
+    ) -> Result<Option<u64>, Error> {
+        let schema = self.schema();
+        sqlx::query(safe(plan::truncate_table(
+            schema, table,
+        )))
+        .execute(self.db().pool())
+        .await?;
+        let zero = match queue {
+            Some(name) => sqlx::query(safe(plan::zero_queue_stats(
+                schema,
+                ZeroedQueues::One,
+            )))
+            .bind(name.as_str()),
+            None => sqlx::query(safe(plan::zero_queue_stats(
+                schema,
+                ZeroedQueues::All,
+            ))),
+        };
+        zero.execute(self.db().pool()).await?;
+        Ok(None)
     }
 
     pub(crate) async fn queue_cache(&self, name: &QueueName) -> Result<Queue, Error> {

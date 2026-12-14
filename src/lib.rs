@@ -54,6 +54,7 @@ mod drifter;
 mod error;
 mod events;
 mod manager;
+mod host_metrics;
 pub mod middleware;
 mod migrations;
 mod notifier;
@@ -75,8 +76,8 @@ pub use domain::{
     FetchOptions, FetchOptionsBuilder, FindJobs, FindJobsBuilder, FlowJob, GroupConcurrency, Job,
     JobAttempt, JobDetails, JobGroup, JobOutcome, JobRefs, JobResult, JobSource, JobState,
     JobTarget, JobUpdate, JobUpdateBuilder, KeyMatch, MissedPolicy, Patch, Queue, QueueCounts,
-    QueueName, QueueOptions, QueueOptionsBuilder, QueuePolicy, RecurrenceRule, RedriveOptions,
-    RedriveOptionsBuilder, RedrivePreview, Schedule, ScheduleKind, ScheduleOptions,
+    QueueDeltas, QueueName, QueueOptions, QueueOptionsBuilder, QueuePolicy, RecurrenceRule,
+    RedriveOptions, RedriveOptionsBuilder, RedrivePreview, Schedule, ScheduleKind, ScheduleOptions,
     ScheduleOptionsBuilder, SchedulePrecision, SchemaName, SendOptions, SendOptionsBuilder,
     StartAfter, Subscription, UpdateQueueOptions, UpdateQueueOptionsBuilder, UpsertResult,
     WorkOptions, WorkOptionsBuilder,
@@ -93,6 +94,7 @@ pub use domain::{
     WarningsQueryBuilder, add_bins, percentile,
 };
 pub use domain::{StartOptions, StopOptions};
+pub use domain::{SuperviseOptions, SuperviseOptionsBuilder};
 pub use drain::DrainResult;
 pub use error::Error;
 pub use events::{BamEvent, Event, WipData, WorkerState};

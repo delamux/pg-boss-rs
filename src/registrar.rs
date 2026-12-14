@@ -10,10 +10,12 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::{
-    Error, PgBoss,
+    Error, PgBoss, WorkOptions,
     client::every_until_shutdown,
     db::safe,
-    domain::{Instance, InstancesQuery},
+    domain::{GroupConcurrency, Instance, InstancesQuery, QueueName},
+    events::WipData,
+    host_metrics::Sampler,
     plans::instances as plan,
 };
 
@@ -25,6 +27,10 @@ const ADAPTER: &str = "sqlx";
 const UNKNOWN_HOST: &str = "localhost";
 /// Column the registration returns.
 const STARTED_ON: &str = "started_on";
+/// Column the crash recount time comes back in.
+const RECOUNT_AT: &str = "recount_at";
+/// The soonest a crash recount runs.
+const RECOUNT_MIN_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 /// Files and variables the host name is read from, first found wins.
 const HOSTNAME_FILES: [&str; 2] = ["/proc/sys/kernel/hostname", "/etc/hostname"];
 const HOSTNAME_VARIABLES: [&str; 2] = ["HOSTNAME", "COMPUTERNAME"];
@@ -39,6 +45,7 @@ pub(crate) struct Registration {
     pub(crate) id: Uuid,
     name: Option<String>,
     started_on: Mutex<Option<DateTime<Utc>>>,
+    sampler: Sampler,
 }
 
 impl Registration {
@@ -47,6 +54,7 @@ impl Registration {
             id: Uuid::new_v4(),
             name,
             started_on: Mutex::new(None),
+            sampler: Sampler::default(),
         }
     }
 
@@ -102,15 +110,9 @@ async fn try_register(boss: &PgBoss) -> Result<(), Error> {
     .try_get(STARTED_ON)?;
     registration.set_started_on(Some(started_on));
 
-    let process_start = *PROCESS_START.get_or_init(Utc::now);
-    sqlx::query(safe(plan::count_crash_restarts(schema)))
-        .bind(registration.id)
-        .bind(registration.name.as_deref())
-        .bind(hostname())
-        .bind(pid())
-        .bind(process_start)
-        .execute(boss.pool())
-        .await?;
+    if let Some(at) = count_crash_restarts(boss).await? {
+        recount_crash_restarts(boss.clone(), at);
+    }
     sqlx::query(safe(plan::prune_instance_lives(schema)))
         .bind(registration.id)
         .bind(registration.name.as_deref())
@@ -118,6 +120,70 @@ async fn try_register(boss: &PgBoss) -> Result<(), Error> {
         .execute(boss.pool())
         .await?;
     Ok(())
+}
+
+type CrashQuery<'q> = sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>;
+
+/// Binds `$1`..`$5` of the crash count: this instance's id, name, host, pid and process start.
+fn bind_crash_slot<'q>(query: CrashQuery<'q>, boss: &PgBoss) -> CrashQuery<'q> {
+    let registration = boss.registration();
+    query
+        .bind(registration.id)
+        .bind(registration.name.clone())
+        .bind(hostname())
+        .bind(pid())
+        .bind(*PROCESS_START.get_or_init(Utc::now))
+}
+
+/// Counts this instance's crash restarts. Returns when to count again: when a row of the streak
+/// that still reads live, without having beaten since this instance started, would go quiet.
+async fn count_crash_restarts(boss: &PgBoss) -> Result<Option<DateTime<Utc>>, Error> {
+    let schema = boss.schema();
+    bind_crash_slot(
+        sqlx::query(safe(plan::count_crash_restarts(schema))),
+        boss,
+    )
+    .execute(boss.pool())
+    .await?;
+    let recount_at: Option<DateTime<Utc>> = bind_crash_slot(
+        sqlx::query(safe(plan::crash_recount_at(schema))),
+        boss,
+    )
+    .fetch_one(boss.pool())
+    .await?
+    .try_get(RECOUNT_AT)?;
+    Ok(recount_at)
+}
+
+/// Counts again a second after `at`, and again after that while rows are still to go quiet, until
+/// the client stops.
+fn recount_crash_restarts(boss: PgBoss, at: DateTime<Utc>) {
+    let mut shutdown = boss.shutdown_signal();
+    tokio::spawn(async move {
+        let mut next = Some(at);
+        while let Some(at) = next {
+            let wait = recount_delay(at, Utc::now());
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                _ = shutdown.changed() => return,
+            }
+            if *shutdown.borrow() {
+                return;
+            }
+            next = count_crash_restarts(&boss).await.unwrap_or_else(|error| {
+                boss.event_bus().error("registrar", &error);
+                None
+            });
+        }
+    });
+}
+
+/// A second past `at`, and never sooner than a second from now.
+fn recount_delay(at: DateTime<Utc>, now: DateTime<Utc>) -> std::time::Duration {
+    (at - now + chrono::TimeDelta::seconds(1))
+        .to_std()
+        .unwrap_or_default()
+        .max(RECOUNT_MIN_DELAY)
 }
 
 async fn beat(boss: &PgBoss) -> Result<(), Error> {
@@ -162,16 +228,101 @@ fn bind_columns<'q>(query: InstanceQuery<'q>, boss: &PgBoss) -> InstanceQuery<'q
         .bind(i32::try_from(pool.num_idle()).ok())
         .bind(None::<i32>)
         .bind(workers(boss).to_string())
-        .bind(None::<String>)
+        .bind(registration.sampler.check().to_string())
         .bind(recorded_config(boss).to_string())
 }
 
 /// One entry per `work` call.
 fn workers(boss: &PgBoss) -> Value {
-    boss.worker_summaries()
-        .into_iter()
-        .map(|(id, queue)| json!({"id": id, "queue": queue.as_str()}))
+    fold_workers(
+        &boss.worker_summaries(),
+        &boss.get_wip_data(),
+    )
+}
+
+/// One entry per `work` call, folding its loops: how many there are, the jobs they hold, and
+/// their latest fetch, settled batch and failure.
+fn fold_workers(works: &[(Uuid, QueueName, WorkOptions)], loops: &[WipData]) -> Value {
+    works
+        .iter()
+        .map(|(id, queue, options)| {
+            let own: Vec<&WipData> = loops.iter().filter(|wip| wip.work_id == *id).collect();
+            let latest = |at: fn(&WipData) -> Option<DateTime<Utc>>| {
+                own.iter().filter_map(|wip| at(wip)).max()
+            };
+            json!({
+                "id": id,
+                "queue": queue.as_str(),
+                "localConcurrency": own.len(),
+                "batchSize": options.batch_size,
+                "pollingIntervalSeconds": options.polling_interval.as_secs_f64(),
+                "active": own.iter().map(|wip| wip.count).sum::<usize>(),
+                "lastFetchedOn": latest(|wip| wip.last_fetched_on),
+                "lastJobEndedOn": latest(|wip| wip.last_job_ended_on),
+                "lastErrorOn": latest(|wip| wip.last_error_on),
+                "options": recorded_work_options(options),
+            })
+        })
         .collect()
+}
+
+/// The work options worth recording, named as pg-boss names them; unset ones are left out.
+fn recorded_work_options(options: &WorkOptions) -> Value {
+    let filter = &options.filter;
+    let mut recorded = serde_json::Map::new();
+    let mut record = |key: &str, value: Option<Value>| {
+        if let Some(value) = value {
+            recorded.insert(key.to_string(), value);
+        }
+    };
+    record(
+        "minPriority",
+        filter.min_priority.map(Value::from),
+    );
+    record(
+        "maxPriority",
+        filter.max_priority.map(Value::from),
+    );
+    record(
+        "localGroupConcurrency",
+        options
+            .local_group_concurrency
+            .as_ref()
+            .map(group_concurrency),
+    );
+    record(
+        "groupConcurrency",
+        filter.group_concurrency.as_ref().map(group_concurrency),
+    );
+    record(
+        "heartbeatRefreshSeconds",
+        options
+            .heartbeat_refresh
+            .map(|every| every.as_secs_f64().into()),
+    );
+    record(
+        "transactionTimeoutSeconds",
+        options
+            .transaction_timeout
+            .map(|timeout| timeout.as_secs_f64().into()),
+    );
+    record(
+        "notifyPollingIntervalSeconds",
+        Some(options.notify_polling_interval.as_secs_f64().into()),
+    );
+    record(
+        "burstWhenBatchFull",
+        options.burst_when_batch_full.then_some(Value::Bool(true)),
+    );
+    Value::Object(recorded)
+}
+
+/// A group limit as pg-boss writes it: a number, or the default with its tiers.
+fn group_concurrency(limits: &GroupConcurrency) -> Value {
+    match limits.tiers.is_empty() {
+        true => json!(limits.default),
+        false => json!({"default": limits.default, "tiers": limits.tiers}),
+    }
 }
 
 /// The options this client runs with, named as pg-boss names them, never connection details.
@@ -189,7 +340,15 @@ fn recorded_config(boss: &PgBoss) -> Value {
         "monitorIntervalSeconds": seconds(settings.monitor_interval),
         "queueCacheIntervalSeconds": seconds(settings.queue_cache_interval),
         "flowIntervalSeconds": seconds(settings.flow_interval),
-        "cronWorkerIntervalSeconds": seconds(settings.cron_interval),
+        "bamIntervalSeconds": seconds(settings.bam_interval),
+        "cronMonitorIntervalSeconds": seconds(settings.cron_interval),
+        "clockMonitorIntervalSeconds": seconds(settings.clock_monitor_interval),
+        "reindex": crate::nurse::configured_options(boss).is_some(),
+        "reindexIntervalSeconds": seconds(crate::nurse::configured_interval(boss)),
+        "monitorVacuum": settings.monitor_vacuum,
+        "createSchema": settings.create_schema,
+        "max": settings.max_connections,
+        "warningSlowQuerySeconds": settings.warning_slow_query.as_secs_f64(),
         "persistWarnings": settings.persist_warnings,
         "warningRetentionDays": settings.warning_retention_days,
         "persistQueueStats": settings.persist_queue_stats,
@@ -338,5 +497,95 @@ mod tests {
     #[test]
     fn reports_some_host_name() {
         assert!(!hostname().is_empty());
+    }
+
+    fn wip(work_id: Uuid, count: usize, fetched_seconds: Option<i64>) -> WipData {
+        WipData {
+            id: Uuid::new_v4(),
+            work_id,
+            name: QueueName::try_from("orders").unwrap(),
+            state: crate::events::WorkerState::Active,
+            count,
+            created_on: Utc::now(),
+            last_fetched_on: fetched_seconds.and_then(|at| DateTime::from_timestamp(at, 0)),
+            last_job_started_on: None,
+            last_job_ended_on: None,
+            last_job_duration: None,
+            last_error: None,
+            last_error_on: None,
+        }
+    }
+
+    #[test]
+    fn folds_the_loops_of_each_work_call() {
+        let (work, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let options = WorkOptions::builder()
+            .batch_size(5)
+            .local_concurrency(2)
+            .build()
+            .unwrap();
+        let queue = QueueName::try_from("orders").unwrap();
+        let works = vec![(work, queue, options)];
+        let loops = [
+            wip(work, 2, Some(10)),
+            wip(work, 1, Some(20)),
+            wip(other, 9, Some(30)),
+        ];
+
+        let folded = fold_workers(&works, &loops);
+        let entry = &folded[0];
+        assert_eq!(folded.as_array().map(Vec::len), Some(1));
+        assert_eq!(entry["id"], json!(work));
+        assert_eq!(entry["localConcurrency"], json!(2));
+        assert_eq!(entry["batchSize"], json!(5));
+        assert_eq!(
+            entry["pollingIntervalSeconds"],
+            json!(2.0)
+        );
+        assert_eq!(entry["active"], json!(3));
+        assert_eq!(
+            entry["lastFetchedOn"],
+            json!(DateTime::from_timestamp(20, 0))
+        );
+        assert_eq!(entry["lastErrorOn"], Value::Null);
+        assert_eq!(
+            entry["options"],
+            json!({"notifyPollingIntervalSeconds": 30.0})
+        );
+    }
+
+    #[test]
+    fn records_only_the_work_options_set() {
+        let options = WorkOptions::builder()
+            .min_priority(1)
+            .burst_when_batch_full(true)
+            .local_group_concurrency(GroupConcurrency::new(3).unwrap())
+            .build()
+            .unwrap();
+        let recorded = recorded_work_options(&options);
+        assert_eq!(recorded["minPriority"], json!(1));
+        assert_eq!(
+            recorded["burstWhenBatchFull"],
+            json!(true)
+        );
+        assert_eq!(
+            recorded["localGroupConcurrency"],
+            json!(3)
+        );
+        assert!(recorded.get("maxPriority").is_none());
+    }
+
+    #[test]
+    fn recounts_a_second_after_a_row_goes_quiet() {
+        let now = Utc::now();
+        let soon = now + chrono::TimeDelta::seconds(30);
+        assert_eq!(
+            recount_delay(soon, now),
+            std::time::Duration::from_secs(31)
+        );
+        assert_eq!(
+            recount_delay(now - chrono::TimeDelta::seconds(5), now),
+            RECOUNT_MIN_DELAY
+        );
     }
 }

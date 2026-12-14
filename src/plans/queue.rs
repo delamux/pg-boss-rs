@@ -87,6 +87,8 @@ pub(crate) fn get_queues(schema: &SchemaName) -> String {
       q.expire_seconds, q.retention_seconds, q.deletion_seconds, q.partition, q.heartbeat_seconds,
       q.notify, q.paused_on, q.dead_letter, q.deferred_count, q.blocked_count, q.warning_queued,
       q.queued_count, q.ready_count, q.active_count, q.failed_count, q.total_count,
+      q.created_delta, q.completed_delta, q.failed_delta, q.delta_seconds, q.delta_on,
+      q.wait_bins, q.run_bins, q.ready_oldest_seconds, q.singletons_active,
       q.table_name, q.created_on, q.updated_on
     FROM {schema}.queue q
     WHERE ($1::text[] IS NULL OR q.name = ANY($1::text[]))
@@ -213,6 +215,52 @@ pub(crate) fn delete_jobs_batch(
       (SELECT count(*) FROM removed WHERE {held})::int AS deleted_retained",
         offset = DELETION_BATCH_SIZE - 1,
         predicate = selection.predicate()
+    )
+}
+
+pub(crate) fn truncate_table(schema: &SchemaName, table: &str) -> String {
+    format!("TRUNCATE {schema}.{table}")
+}
+
+/// Which queues' cached counts [`zero_queue_stats`] resets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ZeroedQueues {
+    /// Every queue.
+    All,
+    /// The queue named by `$1`.
+    One,
+}
+
+/// The cached counts of queues whose table was just truncated, written without counting: they are
+/// zero. The throughput counters are the monitor's and are left alone. `retained_on` moves up to
+/// the monitor's lagged window end, since a transaction that began before the truncate stamps a
+/// completion with its start.
+pub(crate) fn zero_queue_stats(schema: &SchemaName, queues: ZeroedQueues) -> String {
+    let only = match queues {
+        ZeroedQueues::All => "",
+        ZeroedQueues::One => "WHERE name = $1",
+    };
+    format!(
+        "UPDATE {schema}.queue SET
+      deferred_count = 0,
+      blocked_count = 0,
+      queued_count = 0,
+      ready_count = 0,
+      active_count = 0,
+      failed_count = 0,
+      total_count = 0,
+      retained_count = 0,
+      retained_on = ({schema}.job_now() - interval '{lag} seconds'),
+      singletons_active = NULL,
+      monitor_on = {schema}.job_now()
+    FROM (
+      SELECT name
+      FROM {schema}.queue
+      {only}
+      ORDER BY name FOR NO KEY UPDATE
+    ) q
+    WHERE queue.name = q.name",
+        lag = super::supervise::DELTA_LAG_SECONDS,
     )
 }
 

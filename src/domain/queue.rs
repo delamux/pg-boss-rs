@@ -23,6 +23,8 @@ pub struct Queue {
     pub(crate) warning_queue_size: u32,
     pub(crate) paused_on: Option<DateTime<Utc>>,
     pub(crate) counts: QueueCounts,
+    pub(crate) deltas: QueueDeltas,
+    pub(crate) singletons_active: Option<Vec<String>>,
     pub(crate) created_on: DateTime<Utc>,
     pub(crate) updated_on: DateTime<Utc>,
 }
@@ -44,6 +46,28 @@ pub struct QueueCounts {
     pub failed: u32,
     /// Every job the queue holds.
     pub total: u32,
+}
+
+/// Throughput of a queue over the window its latest counted monitor pass covered. Zero, and
+/// `None` for the rest, until an instance with queue stats on has counted the queue.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QueueDeltas {
+    /// Jobs that arrived in the window.
+    pub created: u32,
+    /// Jobs completed in the window.
+    pub completed: u32,
+    /// Jobs failed for good in the window.
+    pub failed: u32,
+    /// Seconds the window covers.
+    pub seconds: Option<u32>,
+    /// When the window ends, a little behind the pass that counted it.
+    pub on: Option<DateTime<Utc>>,
+    /// Wait times of the jobs counted, as histogram counts.
+    pub wait_bins: Option<Vec<i64>>,
+    /// Run times of the same jobs, in the same bins.
+    pub run_bins: Option<Vec<i64>>,
+    /// How long the oldest ready job had waited at the pass, in seconds.
+    pub ready_oldest_seconds: Option<u32>,
 }
 
 impl Queue {
@@ -127,6 +151,17 @@ impl Queue {
         self.counts
     }
 
+    /// Throughput of the latest counted monitor pass.
+    pub fn deltas(&self) -> &QueueDeltas {
+        &self.deltas
+    }
+
+    /// The singleton key of each active job, for `singleton` and `stately` queues, as of the last
+    /// monitor pass. Informational only: fetching checks active jobs directly.
+    pub fn singletons_active(&self) -> Option<&[String]> {
+        self.singletons_active.as_deref()
+    }
+
     /// When the queue was created.
     pub fn created_on(&self) -> DateTime<Utc> {
         self.created_on
@@ -137,7 +172,8 @@ impl Queue {
         self.updated_on
     }
 
-    pub(crate) fn table(&self) -> &str {
+    /// The job table that holds the queue's jobs.
+    pub fn table(&self) -> &str {
         &self.table
     }
 }

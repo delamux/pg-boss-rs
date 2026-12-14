@@ -97,6 +97,9 @@ pub struct JobDetails {
     pub(crate) dead_letter: Option<QueueName>,
     pub(crate) output: Option<Value>,
     pub(crate) source: Option<JobSource>,
+    pub(crate) blocked: bool,
+    pub(crate) blocking: bool,
+    pub(crate) pending_dependencies: u32,
 }
 
 /// The job a dead letter job was moved from.
@@ -224,6 +227,21 @@ impl JobDetails {
     /// The job this one was moved from, for dead letter jobs.
     pub fn source(&self) -> Option<&JobSource> {
         self.source.as_ref()
+    }
+
+    /// Whether the job waits on parent jobs of a flow before it can run.
+    pub fn blocked(&self) -> bool {
+        self.blocked
+    }
+
+    /// Whether other jobs of a flow wait on this one.
+    pub fn blocking(&self) -> bool {
+        self.blocking
+    }
+
+    /// Parent jobs this one still waits on.
+    pub fn pending_dependencies(&self) -> u32 {
+        self.pending_dependencies
     }
 }
 

@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     Error, PgBoss,
     claim_timer::Anchor,
-    db::safe,
+    db::{Db, safe},
     domain::{DependencyRef, Flow, FlowJob, QueueName},
     plans::{
         flow::{self as plan, FLOW_BATCH_SIZE, MAX_BATCHES_PER_PASS},
@@ -20,6 +20,16 @@ impl PgBoss {
     /// Sends a set of jobs where some wait for others: a job starts only once every job it
     /// depends on has completed. Returns each job's id by its reference.
     pub async fn flow(&self, jobs: Vec<FlowJob>) -> Result<BTreeMap<String, Uuid>, Error> {
+        self.flow_with(jobs, None).await
+    }
+
+    /// Inserts the flow in a transaction of its own when `connection` is `None`; otherwise its
+    /// statements join the caller's transaction.
+    pub(crate) async fn flow_with(
+        &self,
+        jobs: Vec<FlowJob>,
+        connection: Option<&mut sqlx::PgConnection>,
+    ) -> Result<BTreeMap<String, Uuid>, Error> {
         let flow = Flow::try_from(jobs)?;
         let queues: std::collections::BTreeSet<&QueueName> =
             flow.jobs.iter().map(|job| &job.name).collect();
@@ -34,7 +44,7 @@ impl PgBoss {
                 destination.as_deref(),
                 Attempted::Jobs(count),
                 |ids: &BTreeMap<String, Uuid>| ids.values().copied().collect(),
-                |carrier| self.insert_flow(flow, carrier),
+                |carrier| self.insert_flow(flow, carrier, connection),
             )
             .await
     }
@@ -43,6 +53,7 @@ impl PgBoss {
         &self,
         flow: Flow,
         carrier: Option<Value>,
+        connection: Option<&mut sqlx::PgConnection>,
     ) -> Result<BTreeMap<String, Uuid>, Error> {
         let mut by_queue: BTreeMap<&QueueName, Vec<Value>> = BTreeMap::new();
         for job in &flow.jobs {
@@ -82,10 +93,52 @@ impl PgBoss {
         for name in by_queue.keys() {
             queues.push(self.queue_cache(name).await?);
         }
-        let mut transaction = self.pool().begin().await?;
-        for queue in &queues {
+        match connection {
+            Some(connection) => {
+                self.insert_flow_rows(
+                    connection,
+                    &queues,
+                    &by_queue,
+                    dependencies,
+                    carrier.as_ref(),
+                )
+                .await?;
+            }
+            None => {
+                let mut transaction = self.pool().begin().await?;
+                self.insert_flow_rows(
+                    &mut transaction,
+                    &queues,
+                    &by_queue,
+                    dependencies,
+                    carrier.as_ref(),
+                )
+                .await?;
+                transaction.commit().await?;
+                queues
+                    .iter()
+                    .for_each(|queue| self.wake_workers(queue.name()));
+            }
+        }
+        Ok(flow
+            .jobs
+            .into_iter()
+            .map(|job| (job.reference, job.id))
+            .collect())
+    }
+
+    /// The flow's jobs, queue by queue, then its dependency edges, on one connection.
+    async fn insert_flow_rows(
+        &self,
+        connection: &mut sqlx::PgConnection,
+        queues: &[crate::domain::Queue],
+        by_queue: &BTreeMap<&QueueName, Vec<Value>>,
+        dependencies: Vec<Value>,
+        carrier: Option<&Value>,
+    ) -> Result<(), Error> {
+        for queue in queues {
             let mut payload = Value::Array(by_queue.get(queue.name()).cloned().unwrap_or_default());
-            attach_carrier(&mut payload, carrier.as_ref());
+            attach_carrier(&mut payload, carrier);
             sqlx::query(safe(insert_jobs(
                 self.schema(),
                 queue.table(),
@@ -93,24 +146,17 @@ impl PgBoss {
                 queue.notify(),
             )))
             .bind(payload.to_string())
-            .execute(&mut *transaction)
+            .execute(&mut *connection)
             .await?;
         }
         sqlx::query(safe(plan::insert_dependencies(
             self.schema(),
         )))
         .bind(Value::Array(dependencies).to_string())
-        .execute(&mut *transaction)
-        .await?;
-        transaction.commit().await?;
-        queues
-            .iter()
-            .for_each(|queue| self.wake_workers(queue.name()));
-        Ok(flow
-            .jobs
-            .into_iter()
-            .map(|job| (job.reference, job.id))
-            .collect())
+        .execute(connection)
+        .await
+        .map(drop)
+        .map_err(Error::from)
     }
 
     /// The jobs a job waits for, ordered by queue then id.
@@ -122,6 +168,7 @@ impl PgBoss {
         limit: Option<u32>,
     ) -> Result<Vec<DependencyRef>, Error> {
         self.dependency_refs(
+            &mut self.pool(),
             plan::get_dependencies(self.schema()),
             name,
             id,
@@ -140,6 +187,7 @@ impl PgBoss {
         limit: Option<u32>,
     ) -> Result<Vec<DependencyRef>, Error> {
         self.dependency_refs(
+            &mut self.pool(),
             plan::get_dependents(self.schema()),
             name,
             id,
@@ -207,8 +255,9 @@ impl PgBoss {
         }
     }
 
-    async fn dependency_refs(
+    pub(crate) async fn dependency_refs(
         &self,
+        db: &mut impl Db,
         sql: String,
         name: &str,
         id: Uuid,
@@ -222,7 +271,7 @@ impl PgBoss {
             .bind(after.map(|reference| reference.name.as_str()))
             .bind(after.map(|reference| reference.id))
             .bind(i64::from(limit.unwrap_or(1000)))
-            .fetch_all(self.pool())
+            .fetch_all(db.exec())
             .await?;
         rows.into_iter()
             .map(|(name, id)| QueueName::try_from(name).map(|name| DependencyRef { name, id }))

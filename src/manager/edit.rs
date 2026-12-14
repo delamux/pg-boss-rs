@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
-    db::safe,
+    db::{Db, safe},
     domain::{
         FindJobs, JobDetails, JobTarget, JobUpdate, Queue, QueueName, QueuePolicy, UpsertResult,
     },
@@ -29,16 +29,32 @@ impl PgBoss {
         target: JobTarget,
         changes: JobUpdate,
     ) -> Result<Vec<Uuid>, Error> {
-        let queue = self.queue_named(name).await?;
-        let ids = run_update(
-            self.pool(),
-            self.schema(),
-            &queue,
+        self.update_on(
+            &mut self.pool(),
+            name,
             &target,
             &changes,
         )
+        .await
+    }
+
+    pub(crate) async fn update_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        target: &JobTarget,
+        changes: &JobUpdate,
+    ) -> Result<Vec<Uuid>, Error> {
+        let queue = self.queue_named(name).await?;
+        let ids = run_update(
+            db.exec(),
+            self.schema(),
+            &queue,
+            target,
+            changes,
+        )
         .await?;
-        if !ids.is_empty() {
+        if !ids.is_empty() && db.autocommits() {
             self.wake_workers(queue.name());
         }
         Ok(ids)
@@ -50,6 +66,18 @@ impl PgBoss {
         name: &str,
         target: JobTarget,
         changes: JobUpdate,
+    ) -> Result<UpsertResult, Error> {
+        self.upsert_with(name, &target, &changes, None).await
+    }
+
+    /// Upserts in its own transaction when `connection` is `None`; otherwise runs inline on the
+    /// caller's connection, once, as upstream does with `db`.
+    pub(crate) async fn upsert_with(
+        &self,
+        name: &str,
+        target: &JobTarget,
+        changes: &JobUpdate,
+        connection: Option<&mut sqlx::PgConnection>,
     ) -> Result<UpsertResult, Error> {
         let queue = self.queue_named(name).await?;
         if queue.policy() == QueuePolicy::KeyStrictFifo && !target.by_key() {
@@ -64,7 +92,24 @@ impl PgBoss {
                 Some(queue.name().as_str()),
                 Attempted::Counted(|result: &UpsertResult| result.inserted),
                 |result: &UpsertResult| result.jobs.clone(),
-                |carrier| self.run_upsert(&queue, &target, &changes, carrier),
+                |carrier| {
+                    let queue = &queue;
+                    async move {
+                        match connection {
+                            Some(connection) => {
+                                self.upsert_inline(
+                                    connection,
+                                    queue,
+                                    target,
+                                    changes,
+                                    carrier.as_ref(),
+                                )
+                                .await
+                            }
+                            None => self.run_upsert(queue, target, changes, carrier).await,
+                        }
+                    }
+                },
             )
             .await
     }
@@ -104,8 +149,30 @@ impl PgBoss {
         carrier: Option<&serde_json::Value>,
     ) -> Result<UpsertResult, Error> {
         let mut transaction = self.pool().begin().await?;
+        let result = self
+            .upsert_inline(
+                &mut transaction,
+                queue,
+                target,
+                changes,
+                carrier,
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(result)
+    }
+
+    /// The upsert's statements on one connection, with no transaction of their own.
+    async fn upsert_inline(
+        &self,
+        connection: &mut sqlx::PgConnection,
+        queue: &Queue,
+        target: &JobTarget,
+        changes: &JobUpdate,
+        carrier: Option<&serde_json::Value>,
+    ) -> Result<UpsertResult, Error> {
         let updated = run_update(
-            &mut *transaction,
+            &mut *connection,
             self.schema(),
             queue,
             target,
@@ -126,13 +193,13 @@ impl PgBoss {
                 attach_carrier(&mut payload, carrier);
                 let inserted: Vec<Uuid> = sqlx::query_scalar(safe(sql))
                     .bind(payload.to_string())
-                    .fetch_all(&mut *transaction)
+                    .fetch_all(&mut *connection)
                     .await?;
                 match inserted.is_empty() {
                     false => upserted(inserted, 1),
                     true => upserted(
                         run_update(
-                            &mut *transaction,
+                            &mut *connection,
                             self.schema(),
                             queue,
                             target,
@@ -144,12 +211,20 @@ impl PgBoss {
                 }
             }
         };
-        transaction.commit().await?;
         Ok(result)
     }
 
     /// Puts jobs back to created, as if no worker had fetched them.
     pub async fn restore(&self, name: &str, ids: &[Uuid]) -> Result<(), Error> {
+        self.restore_on(&mut self.pool(), name, ids).await
+    }
+
+    pub(crate) async fn restore_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        ids: &[Uuid],
+    ) -> Result<(), Error> {
         let queue = self.queue_named(name).await?;
         sqlx::query(safe(plan::restore_jobs(
             self.schema(),
@@ -157,9 +232,11 @@ impl PgBoss {
         )))
         .bind(queue.name().as_str())
         .bind(ids)
-        .execute(self.pool())
+        .execute(db.exec())
         .await?;
-        self.wake_workers(queue.name());
+        if db.autocommits() {
+            self.wake_workers(queue.name());
+        }
         Ok(())
     }
 

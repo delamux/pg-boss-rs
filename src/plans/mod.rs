@@ -15,6 +15,7 @@ pub(crate) mod schedule;
 pub(crate) mod sql;
 pub(crate) mod stats;
 pub(crate) mod supervise;
+pub(crate) mod true_up;
 pub(crate) mod update;
 pub(crate) mod vacuum;
 pub(crate) mod warnings;

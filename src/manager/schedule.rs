@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
-    db::safe,
+    db::{Db, safe},
     domain::{
         QueueName, Recurrence, SINGLETON_NEXT_SLOT, Schedule, ScheduleKind, ScheduleOptions,
         SchedulePrecision,
@@ -44,6 +44,24 @@ impl PgBoss {
         data: impl Into<Option<Value>>,
         options: ScheduleOptions,
     ) -> Result<(), Error> {
+        self.schedule_on(
+            &mut self.pool(),
+            name,
+            cron,
+            data.into(),
+            options,
+        )
+        .await
+    }
+
+    pub(crate) async fn schedule_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        cron: &str,
+        data: Option<Value>,
+        options: ScheduleOptions,
+    ) -> Result<(), Error> {
         let name = QueueName::try_from(name)?;
         let timezone = options.timezone.unwrap_or(Tz::UTC);
         let recurrence = Recurrence::parse(cron, timezone)?;
@@ -61,10 +79,10 @@ impl PgBoss {
             .bind(&options.key)
             .bind(recurrence.as_str())
             .bind(options.timezone_name())
-            .bind(data.into().filter(|value| !value.is_null()))
+            .bind(data.filter(|value| !value.is_null()))
             .bind(stored_options(&options))
             .bind(recurrence.kind().as_str())
-            .execute(self.pool())
+            .execute(db.exec())
             .await
             .map(drop)
             .map_err(|error| {
@@ -80,11 +98,20 @@ impl PgBoss {
 
     /// Removes a queue's schedule with this key; `""` is the default key.
     pub async fn unschedule(&self, name: &str, key: &str) -> Result<(), Error> {
+        self.unschedule_on(&mut self.pool(), name, key).await
+    }
+
+    pub(crate) async fn unschedule_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        key: &str,
+    ) -> Result<(), Error> {
         let name = QueueName::try_from(name)?;
         sqlx::query(safe(plan::delete(self.schema())))
             .bind(name.as_str())
             .bind(key)
-            .execute(self.pool())
+            .execute(db.exec())
             .await
             .map(drop)
             .map_err(Error::from)

@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::{
     Error, PgBoss,
-    db::safe,
+    db::{Db, safe},
     domain::{EventName, QueueName, SendOptions, Subscription},
     plans::pubsub as plan,
     telemetry::{Attempted, Operation},
@@ -79,15 +79,30 @@ impl PgBoss {
         data: impl Into<Option<Value>>,
         options: SendOptions,
     ) -> Result<(), Error> {
+        self.publish_on(
+            &mut self.pool(),
+            event,
+            data.into(),
+            options,
+        )
+        .await
+    }
+
+    pub(crate) async fn publish_on(
+        &self,
+        db: &mut impl Db,
+        event: &str,
+        data: Option<Value>,
+        options: SendOptions,
+    ) -> Result<(), Error> {
         let event = EventName::try_from(event)?;
-        let data = data.into();
         self.telemetry()
             .send(
                 Operation::Publish,
                 Some(event.as_str()),
                 Attempted::Jobs(0),
                 |_: &()| Vec::new(),
-                |_| self.publish_to_subscribers(&event, data, options),
+                |_| self.publish_to_subscribers(db, &event, data, options),
             )
             .await
     }
@@ -96,6 +111,7 @@ impl PgBoss {
     /// records the job it creates.
     async fn publish_to_subscribers(
         &self,
+        db: &mut impl Db,
         event: &EventName,
         data: Option<Value>,
         options: SendOptions,
@@ -104,11 +120,11 @@ impl PgBoss {
             self.schema(),
         )))
         .bind(event.as_str())
-        .fetch_all(self.pool())
+        .fetch_all(db.exec())
         .await?;
         let mut failures = Vec::new();
         for name in names {
-            match self.send(&name, data.clone(), options.clone()).await {
+            match self.send_on(db, &name, data.clone(), options.clone()).await {
                 Ok(_) | Err(Error::QueueNotFound(_)) => {}
                 Err(error) => failures.push((name, error.to_string())),
             }

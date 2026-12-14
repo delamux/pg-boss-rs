@@ -19,7 +19,7 @@ Correctness and interoperability:
 - [x] Attempt fencing: `JobAttempt`, commands taking `Job`s or attempts, `CommandResponse::settled`, fenced worker settles and heartbeats, fenced transactional completion that rolls back when a claim is gone
 - [x] Settle retries on connection errors (250 ms, then 1 s)
 - [x] `complete_with` and `CompleteOptions::include_queued`
-- [ ] Caller-supplied connection or transaction for send, insert, fetch, complete, fail, cancel, update, upsert, flows and schedules (upstream `ConnectionOptions.db`)
+- [x] Caller-supplied connection or transaction for send, insert, fetch, complete, fail, cancel, update, upsert, flows and schedules (upstream `ConnectionOptions.db`): `boss.on(&mut tx)`
 - [x] Clean up `job_dependency` rows whose jobs were deleted
 - [x] Group concurrency re-checked after fetch, the excess handed back, and the window/hop fetch for large backlogs
 - [x] Scheduled jobs: throttle slot pinned to the occurrence time, `singleton_next_slot`, send-it bridge rows and drain for Node instances older than 12.40, `schedule()` checks
@@ -48,7 +48,7 @@ Behaviour and validation:
 
 - [x] `slow_query` warnings around every maintenance statement
 - [x] Only the cron claim holder ticks second-precision schedules
-- [ ] Claim timers anchored to the claim (cron, bam and flow done; supervisor and monitor `trueUp` pending)
+- [x] Claim timers anchored to the claim (cron, bam, flow and supervisor), and monitor `trueUp`
 - [x] Option checks: `bam_interval` at least 10 s, `clock_monitor_interval` 1 to 600 s, fractional percentiles
 
 Telemetry and tests:
@@ -74,6 +74,9 @@ Telemetry and tests:
 - [ ] 0.1.0 on crates.io (needs the crate name decided)
 
 ## Phase 4: optional
+
+- [ ] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
+- [ ] Spy records for `insert` taken from the sent rows, like `send`, instead of a read-back
 
 - [ ] Payload encryption or compression
 - [ ] Admin HTTP API or dashboard as a separate crate

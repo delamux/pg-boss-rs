@@ -184,7 +184,7 @@ impl PgBoss {
         self.inner.start_cancelled.store(false, Ordering::SeqCst);
         let mut attempt = 1;
         loop {
-            let error = match self.start_once().await {
+            let error = match self.start_once(attempt).await {
                 Ok(previous) => return Ok(previous),
                 Err(error) => error,
             };
@@ -201,8 +201,8 @@ impl PgBoss {
         }
     }
 
-    /// One start attempt.
-    async fn start_once(&self) -> Result<Option<i32>, Error> {
+    /// One start attempt, `attempt` counted from 1.
+    async fn start_once(&self, attempt: u32) -> Result<Option<i32>, Error> {
         let previous = match self.inner.settings.migrate {
             true => {
                 let setup = contractor::Setup {
@@ -224,6 +224,7 @@ impl PgBoss {
         self.inner.stopped.store(false, Ordering::SeqCst);
         self.inner.shutdown.send_replace(false);
         if self.inner.settings.register_instance {
+            self.registration().set_start_attempt(attempt);
             crate::registrar::register(self).await;
         }
         if !self.inner.started.swap(true, Ordering::SeqCst) {
@@ -497,6 +498,27 @@ impl PgBoss {
 
     /// Records jobs on their queue's spy as they now stand, mapping database states to spy ones;
     /// states with no spy equivalent, such as retry, are skipped.
+    /// Records a job just sent as created, from what was sent: reading it back could find a
+    /// worker woken by the send already holding it, and the created state would never show.
+    pub(crate) fn spy_created(
+        &self,
+        name: &QueueName,
+        id: uuid::Uuid,
+        data: Option<&serde_json::Value>,
+    ) {
+        if let Some(spy) = self.spy(name) {
+            spy.record(crate::spy::SpyJob {
+                id,
+                name: name.clone(),
+                data: data
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::Value::Object(Default::default())),
+                state: crate::spy::SpyState::Created,
+                output: None,
+            });
+        }
+    }
+
     pub(crate) async fn spy_on(&self, name: &QueueName, ids: &[uuid::Uuid]) {
         let Some(spy) = self.spy(name) else {
             return;

@@ -1,4 +1,4 @@
-use sqlx::{AssertSqlSafe, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgConnection, PgExecutor, PgPool};
 
 use crate::{
     Error,
@@ -81,6 +81,38 @@ impl Database {
         let value = work(&mut transaction).await?;
         transaction.commit().await?;
         Ok(Some(value))
+    }
+}
+
+/// Where a statement runs: the pool, where each statement commits on its own, or a connection the
+/// caller holds, whose open transaction the statement joins.
+pub(crate) trait Db: Send {
+    /// An executor for the next statement.
+    fn exec(&mut self) -> impl PgExecutor<'_>;
+
+    /// Whether a statement's effects are committed once it returns. In-process follow-ups that
+    /// announce a write (waking local workers) only make sense then; a caller's transaction may
+    /// still roll it back.
+    fn autocommits(&self) -> bool;
+}
+
+impl Db for &PgPool {
+    fn exec(&mut self) -> impl PgExecutor<'_> {
+        *self
+    }
+
+    fn autocommits(&self) -> bool {
+        true
+    }
+}
+
+impl Db for &mut PgConnection {
+    fn exec(&mut self) -> impl PgExecutor<'_> {
+        &mut **self
+    }
+
+    fn autocommits(&self) -> bool {
+        false
     }
 }
 

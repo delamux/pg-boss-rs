@@ -78,6 +78,28 @@ let ids = boss.insert("numbers", jobs).await?;
 
 ## Sending inside your transaction
 
-To send in the same transaction as a business write, use a [transactional
-worker](transactional.md) or the queue's SQL directly. A scoped API taking your own connection
-(`boss.on(&mut tx)`) is in progress; see the [roadmap](../project/roadmap.md).
+`boss.on(&mut conn)` binds the client to a connection you hold, typically an open sqlx
+transaction. The returned `Scoped` handle runs its statements on that connection, so the job
+exists only if your transaction commits:
+
+```rust
+let mut tx = pool.begin().await?;
+sqlx::query("INSERT INTO orders (id) VALUES ($1)").bind(order_id).execute(&mut *tx).await?;
+boss.on(&mut tx)
+    .send("emails", json!({ "order": order_id }), SendOptions::default())
+    .await?;
+tx.commit().await?; // the order and its email job land together, or neither does
+```
+
+`Scoped` offers `send`, `insert`, `publish`, `fetch`, `complete`, `complete_with`, `fail`,
+`cancel`, `delete_job`, `resume`, `retry`, `restore`, `touch`, `update`, `upsert`, `flow`,
+`schedule`, `unschedule`, `get_job_by_id`, `get_dependencies` and `get_dependents`, with the same
+arguments as on `PgBoss`.
+
+Inside your transaction, as in pg-boss's `db` option:
+
+- no transaction of its own is opened, and `upsert` does not retry serialization failures;
+- local workers are not woken, since nothing is committed yet; the PostgreSQL `NOTIFY` is
+  delivered at commit;
+- the queue cache reads through the pool, so a queue created in the same transaction is not
+  visible to `Scoped` until it commits.

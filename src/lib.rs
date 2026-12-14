@@ -64,6 +64,7 @@ mod nurse;
 mod plans;
 mod registrar;
 mod rows;
+mod scoped;
 mod signal;
 mod spy;
 mod supervisor;
@@ -102,6 +103,7 @@ pub use drain::DrainResult;
 pub use error::Error;
 pub use events::{BamEvent, Event, WipData, WorkerState};
 pub use manager::{JobTransaction, TypedJob};
+pub use scoped::Scoped;
 pub use signal::{CancelReason, JobSignal};
 pub use spy::{JobSpy, SpyJob, SpyState};
 #[cfg(feature = "opentelemetry")]

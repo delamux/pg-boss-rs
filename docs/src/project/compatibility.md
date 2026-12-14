@@ -29,4 +29,4 @@ pg-boss uses strings (`QueuePolicy`, `JobState`, `Backoff`).
 - Schema names must be lower-case bare identifiers.
 - Rust-only additions: typed payloads, middleware, per-job cancellation signals, a per-worker
   rate limit and the `metrics` feature.
-- Caller-supplied connections (pg-boss's `db` option) are in progress.
+- Caller-supplied connections (pg-boss's `db` option) are `boss.on(&mut tx)`, a scoped handle.

@@ -1,0 +1,330 @@
+//! Running pg-boss statements on a connection the caller holds, usually inside its own
+//! transaction, so a job is sent, settled or scheduled atomically with the caller's writes.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::{
+    CommandResponse, CompleteOptions, DependencyRef, Error, FetchOptions, FlowJob, Job, JobDetails,
+    JobRefs, JobTarget, JobUpdate, PgBoss, ScheduleOptions, SendOptions, UpsertResult,
+    plans::flow as flow_plan,
+};
+
+/// A [`PgBoss`] bound to a connection the caller holds, from [`PgBoss::on`].
+///
+/// Every statement runs inline on that connection: inside a transaction it commits or rolls
+/// back with the caller's own writes. Nothing here opens a transaction of its own, so the
+/// pool versions' extras that rely on one are left out:
+///
+/// - `upsert` runs once, without the retry the pool version makes on a serialization failure;
+/// - `fetch` claims in one statement, and with group limits gives back on the same connection
+///   without trying again after a race;
+/// - `delete_job` and `resume` leave a queue's retained count to the supervisor's recount;
+/// - local workers are not woken, since nothing is committed yet; the `NOTIFY` a queue sends
+///   is transactional and reaches listeners at commit.
+///
+/// ```no_run
+/// # async fn example(boss: pg_boss::PgBoss) -> Result<(), pg_boss::Error> {
+/// let mut tx = boss.pool().begin().await?;
+/// // ... the caller's own writes on `&mut *tx` ...
+/// boss.on(&mut tx).send("emails", None, Default::default()).await?;
+/// tx.commit().await?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct Scoped<'b, 'c> {
+    boss: &'b PgBoss,
+    connection: &'c mut PgConnection,
+}
+
+impl PgBoss {
+    /// Binds this instance to a connection the caller holds, such as `&mut tx` for an open
+    /// [`sqlx::Transaction`], so its statements join the caller's transaction.
+    pub fn on<'c>(&self, connection: &'c mut PgConnection) -> Scoped<'_, 'c> {
+        Scoped {
+            boss: self,
+            connection,
+        }
+    }
+}
+
+impl Scoped<'_, '_> {
+    /// [`PgBoss::send`] on the caller's connection.
+    pub async fn send(
+        &mut self,
+        name: &str,
+        data: impl Into<Option<Value>>,
+        options: SendOptions,
+    ) -> Result<Option<Uuid>, Error> {
+        self.boss
+            .send_on(
+                &mut self.connection,
+                name,
+                data.into(),
+                options,
+            )
+            .await
+    }
+
+    /// [`PgBoss::insert`] on the caller's connection.
+    pub async fn insert(
+        &mut self,
+        name: &str,
+        jobs: impl IntoIterator<Item = (Option<Value>, SendOptions)>,
+    ) -> Result<Vec<Uuid>, Error> {
+        self.boss
+            .insert_on(
+                &mut self.connection,
+                name,
+                jobs.into_iter().collect(),
+            )
+            .await
+    }
+
+    /// [`PgBoss::publish`] on the caller's connection.
+    pub async fn publish(
+        &mut self,
+        event: &str,
+        data: impl Into<Option<Value>>,
+        options: SendOptions,
+    ) -> Result<(), Error> {
+        self.boss
+            .publish_on(
+                &mut self.connection,
+                event,
+                data.into(),
+                options,
+            )
+            .await
+    }
+
+    /// [`PgBoss::fetch`] on the caller's connection: the claims commit with the caller.
+    pub async fn fetch(&mut self, name: &str, options: FetchOptions) -> Result<Vec<Job>, Error> {
+        self.boss
+            .fetch_inline(&mut *self.connection, name, options)
+            .await
+    }
+
+    /// [`PgBoss::complete`] on the caller's connection.
+    pub async fn complete(
+        &mut self,
+        name: &str,
+        jobs: impl Into<JobRefs>,
+        output: impl Into<Option<Value>>,
+    ) -> Result<CommandResponse, Error> {
+        self.complete_with(
+            name,
+            jobs,
+            output,
+            CompleteOptions::default(),
+        )
+        .await
+    }
+
+    /// [`PgBoss::complete_with`] on the caller's connection.
+    pub async fn complete_with(
+        &mut self,
+        name: &str,
+        jobs: impl Into<JobRefs>,
+        output: impl Into<Option<Value>>,
+        options: CompleteOptions,
+    ) -> Result<CommandResponse, Error> {
+        self.boss
+            .complete_on(
+                &mut self.connection,
+                name,
+                jobs.into(),
+                output.into(),
+                options,
+            )
+            .await
+    }
+
+    /// [`PgBoss::fail`] on the caller's connection.
+    pub async fn fail(
+        &mut self,
+        name: &str,
+        jobs: impl Into<JobRefs>,
+        output: impl Into<Option<Value>>,
+    ) -> Result<CommandResponse, Error> {
+        self.boss
+            .fail_on(
+                &mut self.connection,
+                name,
+                jobs.into(),
+                output.into(),
+            )
+            .await
+    }
+
+    /// [`PgBoss::cancel`] on the caller's connection.
+    pub async fn cancel(
+        &mut self,
+        name: &str,
+        jobs: impl Into<JobRefs>,
+    ) -> Result<CommandResponse, Error> {
+        self.boss
+            .cancel_on(&mut self.connection, name, jobs.into())
+            .await
+    }
+
+    /// [`PgBoss::delete_job`] on the caller's connection.
+    pub async fn delete_job(
+        &mut self,
+        name: &str,
+        jobs: impl Into<JobRefs>,
+    ) -> Result<CommandResponse, Error> {
+        self.boss
+            .delete_job_on(&mut self.connection, name, jobs.into())
+            .await
+    }
+
+    /// [`PgBoss::resume`] on the caller's connection.
+    pub async fn resume(&mut self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+        self.boss.resume_on(&mut self.connection, name, ids).await
+    }
+
+    /// [`PgBoss::retry`] on the caller's connection.
+    pub async fn retry(&mut self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+        self.boss.retry_on(&mut self.connection, name, ids).await
+    }
+
+    /// [`PgBoss::restore`] on the caller's connection.
+    pub async fn restore(&mut self, name: &str, ids: &[Uuid]) -> Result<(), Error> {
+        self.boss.restore_on(&mut self.connection, name, ids).await
+    }
+
+    /// [`PgBoss::touch`] on the caller's connection.
+    pub async fn touch(
+        &mut self,
+        name: &str,
+        jobs: impl Into<JobRefs>,
+    ) -> Result<CommandResponse, Error> {
+        self.boss
+            .touch_on(&mut self.connection, name, jobs.into())
+            .await
+    }
+
+    /// [`PgBoss::update`] on the caller's connection.
+    pub async fn update(
+        &mut self,
+        name: &str,
+        target: JobTarget,
+        changes: JobUpdate,
+    ) -> Result<Vec<Uuid>, Error> {
+        self.boss
+            .update_on(
+                &mut self.connection,
+                name,
+                &target,
+                &changes,
+            )
+            .await
+    }
+
+    /// [`PgBoss::upsert`] on the caller's connection, once, with no retry.
+    pub async fn upsert(
+        &mut self,
+        name: &str,
+        target: JobTarget,
+        changes: JobUpdate,
+    ) -> Result<UpsertResult, Error> {
+        self.boss
+            .upsert_with(
+                name,
+                &target,
+                &changes,
+                Some(&mut *self.connection),
+            )
+            .await
+    }
+
+    /// [`PgBoss::flow`] on the caller's connection.
+    pub async fn flow(&mut self, jobs: Vec<FlowJob>) -> Result<BTreeMap<String, Uuid>, Error> {
+        self.boss.flow_with(jobs, Some(&mut *self.connection)).await
+    }
+
+    /// [`PgBoss::schedule`] on the caller's connection.
+    pub async fn schedule(
+        &mut self,
+        name: &str,
+        cron: &str,
+        data: impl Into<Option<Value>>,
+        options: ScheduleOptions,
+    ) -> Result<(), Error> {
+        self.boss
+            .schedule_on(
+                &mut self.connection,
+                name,
+                cron,
+                data.into(),
+                options,
+            )
+            .await
+    }
+
+    /// [`PgBoss::unschedule`] on the caller's connection.
+    pub async fn unschedule(&mut self, name: &str, key: &str) -> Result<(), Error> {
+        self.boss
+            .unschedule_on(&mut self.connection, name, key)
+            .await
+    }
+
+    /// [`PgBoss::get_job_by_id`] on the caller's connection, which sees its own uncommitted
+    /// writes.
+    pub async fn get_job_by_id(
+        &mut self,
+        name: &str,
+        id: Uuid,
+    ) -> Result<Option<JobDetails>, Error> {
+        self.boss
+            .get_job_by_id_on(&mut self.connection, name, id)
+            .await
+    }
+
+    /// [`PgBoss::get_dependencies`] on the caller's connection.
+    pub async fn get_dependencies(
+        &mut self,
+        name: &str,
+        id: Uuid,
+        after: Option<&DependencyRef>,
+        limit: Option<u32>,
+    ) -> Result<Vec<DependencyRef>, Error> {
+        let sql = flow_plan::get_dependencies(self.boss.schema());
+        self.boss
+            .dependency_refs(
+                &mut self.connection,
+                sql,
+                name,
+                id,
+                after,
+                limit,
+            )
+            .await
+    }
+
+    /// [`PgBoss::get_dependents`] on the caller's connection.
+    pub async fn get_dependents(
+        &mut self,
+        name: &str,
+        id: Uuid,
+        after: Option<&DependencyRef>,
+        limit: Option<u32>,
+    ) -> Result<Vec<DependencyRef>, Error> {
+        let sql = flow_plan::get_dependents(self.boss.schema());
+        self.boss
+            .dependency_refs(
+                &mut self.connection,
+                sql,
+                name,
+                id,
+                after,
+                limit,
+            )
+            .await
+    }
+}

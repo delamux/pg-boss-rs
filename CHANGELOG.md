@@ -46,4 +46,12 @@ Compatible with pg-boss 12.42.0, schema version 49.
   `slow_query` warnings, queue deltas, job dependency fields and a fuller instance registry.
 - `WorkOptions::rate_limit(RateLimit)`: at most so many jobs per period for one worker.
 - A Node.js comparison benchmark in `benches/node`.
+- Caller-supplied connections: `PgBoss::on(&mut tx)` returns a `Scoped` handle whose `send`,
+  `insert`, `publish`, `fetch`, settles, edits, `flow`, `schedule` and reads join the caller's
+  transaction (upstream `ConnectionOptions.db`).
+- Throughput true-up: with `persist_queue_stats`, jobs that committed after the pass that counted
+  their window are added back onto the recorded snapshots that missed them.
+- The supervisor's next pass is measured from when its claims were stamped, not from when the
+  pass ended.
+- The instance registry records `startAttempt` for a client that started after retries.
 - CI: fmt, clippy, tests on Postgres 18, MSRV 1.94, docs, cargo-deny and cargo-audit.

@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
-    db::safe,
+    db::{Db, safe},
     domain::{
         CommandResponse, CompleteOptions, JobDetails, JobRefs, Queue, QueueName, QueuePolicy,
         SendOptions, StartAfter, debounce_delay_seconds, output_value,
@@ -27,8 +27,24 @@ impl PgBoss {
         data: impl Into<Option<Value>>,
         options: SendOptions,
     ) -> Result<Option<Uuid>, Error> {
+        self.send_on(
+            &mut self.pool(),
+            name,
+            data.into(),
+            options,
+        )
+        .await
+    }
+
+    pub(crate) async fn send_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        data: Option<Value>,
+        options: SendOptions,
+    ) -> Result<Option<Uuid>, Error> {
         let name = QueueName::try_from(name)?;
-        let data = data.into().filter(|value| !value.is_null());
+        let data = data.filter(|value| !value.is_null());
         let queue = self.queue_cache(&name).await?;
         require_singleton_key(&queue, &options)?;
         let sent = self
@@ -38,11 +54,19 @@ impl PgBoss {
                 Some(name.as_str()),
                 Attempted::Jobs(1),
                 |id: &Option<Uuid>| id.iter().copied().collect(),
-                |carrier| self.send_once(&queue, data.as_ref(), &options, carrier),
+                |carrier| {
+                    self.send_once(
+                        db,
+                        &queue,
+                        data.as_ref(),
+                        &options,
+                        carrier,
+                    )
+                },
             )
             .await?;
         if let Some(id) = sent {
-            self.spy_on(&name, &[id]).await;
+            self.spy_created(&name, id, data.as_ref());
         }
         Ok(sent)
     }
@@ -50,6 +74,7 @@ impl PgBoss {
     /// Inserts one job, and when a debounce refused it for this slot, queues it for the next.
     async fn send_once(
         &self,
+        db: &mut impl Db,
         queue: &Queue,
         data: Option<&Value>,
         options: &SendOptions,
@@ -57,6 +82,7 @@ impl PgBoss {
     ) -> Result<Option<Uuid>, Error> {
         let first = self
             .insert_one(
+                db,
                 queue,
                 data,
                 options,
@@ -70,7 +96,7 @@ impl PgBoss {
                 let now: i64 = sqlx::query_scalar(safe(plan::database_epoch_millis(
                     self.schema(),
                 )))
-                .fetch_one(self.pool())
+                .fetch_one(db.exec())
                 .await?;
                 let delay = Duration::from_secs(debounce_delay_seconds(
                     throttle.seconds,
@@ -81,6 +107,7 @@ impl PgBoss {
                     ..options.clone()
                 };
                 self.insert_one(
+                    db,
                     queue,
                     data,
                     &delayed,
@@ -140,9 +167,22 @@ impl PgBoss {
         name: &str,
         jobs: impl IntoIterator<Item = (Option<Value>, SendOptions)>,
     ) -> Result<Vec<Uuid>, Error> {
+        self.insert_on(
+            &mut self.pool(),
+            name,
+            jobs.into_iter().collect(),
+        )
+        .await
+    }
+
+    pub(crate) async fn insert_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        jobs: Vec<(Option<Value>, SendOptions)>,
+    ) -> Result<Vec<Uuid>, Error> {
         let name = QueueName::try_from(name)?;
         let queue = self.queue_cache(&name).await?;
-        let jobs: Vec<(Option<Value>, SendOptions)> = jobs.into_iter().collect();
         jobs.iter()
             .try_for_each(|(_, options)| require_singleton_key(&queue, options))?;
         let payload: Vec<Value> = jobs
@@ -162,7 +202,7 @@ impl PgBoss {
                 |carrier| async move {
                     let mut payload = Value::Array(payload);
                     attach_carrier(&mut payload, carrier.as_ref());
-                    self.run_insert(&queue, payload, dead_letter).await
+                    self.run_insert(db, &queue, payload, dead_letter).await
                 },
             )
             .await?;
@@ -198,9 +238,26 @@ impl PgBoss {
         output: impl Into<Option<Value>>,
         options: CompleteOptions,
     ) -> Result<CommandResponse, Error> {
-        let jobs = jobs.into();
+        self.complete_on(
+            &mut self.pool(),
+            name,
+            jobs.into(),
+            output.into(),
+            options,
+        )
+        .await
+    }
+
+    pub(crate) async fn complete_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        jobs: JobRefs,
+        output: Option<Value>,
+        options: CompleteOptions,
+    ) -> Result<CommandResponse, Error> {
         let queue = self.queue_for(name).await?;
-        let output = output_value(output.into());
+        let output = output_value(output);
         let ids = jobs.ids();
         self.telemetry()
             .settle(
@@ -214,7 +271,7 @@ impl PgBoss {
                         options.include_queued,
                         jobs.fence().is_some(),
                     );
-                    self.settle_command(sql, &queue, &jobs, Some(output))
+                    self.settle_command(db, sql, &queue, &jobs, Some(output))
                 },
             )
             .await
@@ -229,9 +286,24 @@ impl PgBoss {
         jobs: impl Into<JobRefs>,
         output: impl Into<Option<Value>>,
     ) -> Result<CommandResponse, Error> {
-        let jobs = jobs.into();
+        self.fail_on(
+            &mut self.pool(),
+            name,
+            jobs.into(),
+            output.into(),
+        )
+        .await
+    }
+
+    pub(crate) async fn fail_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        jobs: JobRefs,
+        output: Option<Value>,
+    ) -> Result<CommandResponse, Error> {
         let queue = self.queue_for(name).await?;
-        let output = output_value(output.into());
+        let output = output_value(output);
         let ids = jobs.ids();
         self.telemetry()
             .settle(
@@ -244,7 +316,7 @@ impl PgBoss {
                         queue.table(),
                         jobs.fence().is_some(),
                     );
-                    self.settle_command(sql, &queue, &jobs, Some(output))
+                    self.settle_command(db, sql, &queue, &jobs, Some(output))
                 },
             )
             .await
@@ -257,7 +329,15 @@ impl PgBoss {
         name: &str,
         jobs: impl Into<JobRefs>,
     ) -> Result<CommandResponse, Error> {
-        let jobs = jobs.into();
+        self.cancel_on(&mut self.pool(), name, jobs.into()).await
+    }
+
+    pub(crate) async fn cancel_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        jobs: JobRefs,
+    ) -> Result<CommandResponse, Error> {
         let ids = jobs.ids();
         self.telemetry()
             .settle(
@@ -271,7 +351,7 @@ impl PgBoss {
                         queue.table(),
                         jobs.fence().is_some(),
                     );
-                    self.settle_command(sql, &queue, &jobs, None).await
+                    self.settle_command(db, sql, &queue, &jobs, None).await
                 },
             )
             .await
@@ -281,6 +361,7 @@ impl PgBoss {
     /// the attempt fence last.
     pub(crate) async fn settle_command(
         &self,
+        db: &mut impl Db,
         sql: String,
         queue: &Queue,
         jobs: &JobRefs,
@@ -296,7 +377,7 @@ impl PgBoss {
         if let Some(fence) = jobs.fence() {
             query = query.bind(fence);
         }
-        let (affected, settled) = query.fetch_one(self.pool()).await?;
+        let (affected, settled) = query.fetch_one(db.exec()).await?;
         Ok(CommandResponse::settled(
             &ids, affected, settled,
         ))
@@ -304,20 +385,49 @@ impl PgBoss {
 
     /// Moves failed jobs back to retry, granting each one more retry.
     pub async fn retry(&self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
-        self.count_command(name, ids, plan::retry_jobs).await
+        self.count_command(
+            &mut self.pool(),
+            name,
+            ids,
+            plan::retry_jobs,
+        )
+        .await
+    }
+
+    pub(crate) async fn retry_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        ids: &[Uuid],
+    ) -> Result<CommandResponse, Error> {
+        self.count_command(db, name, ids, plan::retry_jobs).await
     }
 
     /// Puts cancelled jobs back in the queue.
     pub async fn resume(&self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+        self.resume_on(&mut self.pool(), name, ids).await
+    }
+
+    /// Resumes through `db`. Inside a caller's transaction the queue's retained count is left
+    /// to the supervisor's recount, as upstream does.
+    pub(crate) async fn resume_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        ids: &[Uuid],
+    ) -> Result<CommandResponse, Error> {
         let queue = self.queue_for(name).await?;
         let (affected, retained) = self
             .counted_with_retained(
+                db,
                 &queue,
                 ids,
                 plan::resume_jobs(self.schema(), queue.table()),
             )
             .await?;
-        self.reduce_retained(&queue, retained, 0).await?;
+        if db.autocommits() {
+            self.reduce_retained(&queue, retained, 0).await?;
+        }
         Ok(CommandResponse::new(ids, affected))
     }
 
@@ -328,7 +438,18 @@ impl PgBoss {
         name: &str,
         jobs: impl Into<JobRefs>,
     ) -> Result<CommandResponse, Error> {
-        let jobs = jobs.into();
+        self.delete_job_on(&mut self.pool(), name, jobs.into())
+            .await
+    }
+
+    /// Deletes through `db`. Inside a caller's transaction the queue's retained count is left
+    /// to the supervisor's recount, as upstream does.
+    pub(crate) async fn delete_job_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        jobs: JobRefs,
+    ) -> Result<CommandResponse, Error> {
         let ids = jobs.ids();
         self.telemetry()
             .settle(
@@ -348,8 +469,10 @@ impl PgBoss {
                     if let Some(fence) = jobs.fence() {
                         query = query.bind(fence);
                     }
-                    let (affected, settled, retained) = query.fetch_one(self.pool()).await?;
-                    self.reduce_retained(&queue, retained, retained).await?;
+                    let (affected, settled, retained) = query.fetch_one(db.exec()).await?;
+                    if db.autocommits() {
+                        self.reduce_retained(&queue, retained, retained).await?;
+                    }
                     Ok(CommandResponse::settled(
                         &ids, affected, settled,
                     ))
@@ -360,6 +483,15 @@ impl PgBoss {
 
     /// Returns a job with every stored field, if it exists.
     pub async fn get_job_by_id(&self, name: &str, id: Uuid) -> Result<Option<JobDetails>, Error> {
+        self.get_job_by_id_on(&mut self.pool(), name, id).await
+    }
+
+    pub(crate) async fn get_job_by_id_on(
+        &self,
+        db: &mut impl Db,
+        name: &str,
+        id: Uuid,
+    ) -> Result<Option<JobDetails>, Error> {
         let queue = self.queue_for(name).await?;
         sqlx::query_as::<_, JobDetailsRow>(safe(plan::get_job(
             self.schema(),
@@ -367,7 +499,7 @@ impl PgBoss {
         )))
         .bind(queue.name().as_str())
         .bind(id)
-        .fetch_optional(self.pool())
+        .fetch_optional(db.exec())
         .await?
         .map(JobDetails::try_from)
         .transpose()
@@ -380,6 +512,7 @@ impl PgBoss {
 
     async fn insert_one(
         &self,
+        db: &mut impl Db,
         queue: &Queue,
         data: Option<&Value>,
         options: &SendOptions,
@@ -391,13 +524,14 @@ impl PgBoss {
         )]);
         attach_carrier(&mut payload, carrier);
         let dead_letter = options.settings.dead_letter.clone();
-        self.run_insert(queue, payload, dead_letter)
+        self.run_insert(db, queue, payload, dead_letter)
             .await
             .map(|ids| ids.into_iter().next())
     }
 
     async fn run_insert(
         &self,
+        db: &mut impl Db,
         queue: &Queue,
         payload: Value,
         dead_letter: Option<QueueName>,
@@ -410,10 +544,10 @@ impl PgBoss {
         );
         let ids: Vec<Uuid> = sqlx::query_scalar(safe(sql))
             .bind(payload.to_string())
-            .fetch_all(self.pool())
+            .fetch_all(db.exec())
             .await
             .map_err(|error| self.insert_error(queue, dead_letter, error))?;
-        if !ids.is_empty() {
+        if !ids.is_empty() && db.autocommits() {
             self.wake_workers(queue.name());
         }
         Ok(ids)
@@ -449,6 +583,7 @@ impl PgBoss {
 
     async fn count_command(
         &self,
+        db: &mut impl Db,
         name: &str,
         ids: &[Uuid],
         plan: fn(&crate::SchemaName, &str) -> String,
@@ -457,13 +592,14 @@ impl PgBoss {
         let affected: i64 = sqlx::query_scalar(safe(plan(self.schema(), queue.table())))
             .bind(queue.name().as_str())
             .bind(ids)
-            .fetch_one(self.pool())
+            .fetch_one(db.exec())
             .await?;
         Ok(CommandResponse::new(ids, affected))
     }
 
     async fn counted_with_retained(
         &self,
+        db: &mut impl Db,
         queue: &Queue,
         ids: &[Uuid],
         sql: String,
@@ -471,7 +607,7 @@ impl PgBoss {
         sqlx::query_as(safe(sql))
             .bind(queue.name().as_str())
             .bind(ids)
-            .fetch_one(self.pool())
+            .fetch_one(db.exec())
             .await
             .map_err(Error::from)
     }

@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
+    claim_timer::{self, Anchor},
     db::safe,
     domain::{Queue, SuperviseOptions, WarningType},
     plans::{
@@ -21,48 +22,74 @@ use crate::{
             claim_monitor, cleanup_dependencies, cleanup_dependencies_lock, deletion, expire_jobs,
             release_maintenance, release_monitor, retained_before, set_retained_count,
         },
+        true_up::{TRUE_UP_HORIZON_SECONDS, true_up_queue_stats},
         warnings::delete_old_warnings,
     },
 };
 
+/// A counted queue: name, queued jobs, its own backlog threshold, and whether jobs committed
+/// after the pass that counted their window, so its recorded throughput needs a true-up.
+type Counted = (String, i32, i32, bool);
+
 /// Opening of the backlog warning, as pg-boss words it.
 const BACKLOG_MESSAGE: &str = "Warning: large queue backlog";
 
-/// Runs a supervision pass now and then every supervise interval, until the client stops. A pass
-/// still running when the next one is due (an explicit one) makes the background skip.
+/// Runs a supervision pass now and then every supervise interval, until the client stops. The
+/// next pass is measured from when this one's monitor and maintenance claims were stamped, not
+/// from when it ended (see [`claim_timer`]). A pass still running when the next one is due (an
+/// explicit one) makes the background skip, and a skipped or failed pass retries an interval
+/// after it ended.
 pub(crate) fn spawn(boss: PgBoss) -> JoinHandle<()> {
-    let mut shutdown = boss.shutdown_signal();
     let every = boss.settings().supervise_interval;
-    tokio::spawn(async move {
-        while !*shutdown.borrow() {
-            if let Some(_serial) = boss.activity().try_supervise() {
-                let queues = boss.get_queues().await;
-                match queues {
-                    Ok(queues) => {
-                        if let Err(error) = supervise(&boss, &queues).await {
-                            boss.event_bus().error("supervise", &error);
-                        }
-                        let tables = tables_of(&queues);
-                        let reindex = crate::nurse::configured_options(&boss);
-                        if let Err(error) =
-                            crate::nurse::run(&boss, reindex, tables.as_deref()).await
-                        {
-                            boss.event_bus().error("reindex", &error);
-                        }
-                    }
-                    Err(error) => boss.event_bus().error("supervise", &error),
-                }
-            }
-            tokio::select! {
-                () = tokio::time::sleep(every) => {}
-                _ = shutdown.changed() => {}
-            }
-        }
-    })
+    claim_timer::spawn(
+        boss,
+        "supervise",
+        every,
+        std::time::Duration::ZERO,
+        move |boss| async move { Ok(background_pass(&boss, every).await) },
+    )
+}
+
+/// The timer's own pass: the only one that re-anchors it. An explicit `supervise()` stamps the
+/// same claims, but may cover a single queue, and anchoring on it would starve the others.
+async fn background_pass(boss: &PgBoss, every: std::time::Duration) -> Option<Anchor> {
+    let _serial = boss.activity().try_supervise()?;
+    let queues = boss
+        .get_queues()
+        .await
+        .inspect_err(|error| boss.event_bus().error("supervise", error))
+        .ok()?;
+    let anchor = supervise_anchored(boss, &queues, every)
+        .await
+        .inspect_err(|error| boss.event_bus().error("supervise", error))
+        .ok()
+        .flatten();
+    let tables = tables_of(&queues);
+    let reindex = crate::nurse::configured_options(boss);
+    if let Err(error) = crate::nurse::run(boss, reindex, tables.as_deref()).await {
+        boss.event_bus().error("reindex", &error);
+    }
+    anchor
 }
 
 /// One pass over these queues: counts, expiry and deletion, for the queues that are due.
 pub(crate) async fn supervise(boss: &PgBoss, queues: &[Queue]) -> Result<(), Error> {
+    supervise_anchored(
+        boss,
+        queues,
+        boss.settings().supervise_interval,
+    )
+    .await
+    .map(drop)
+}
+
+/// A pass that returns, unless it stopped first, the anchor its claims settled on: every monitor
+/// and maintenance claim stamped, before the tail, whose vacuum check and rebuilds can run long.
+async fn supervise_anchored(
+    boss: &PgBoss,
+    queues: &[Queue],
+    every: std::time::Duration,
+) -> Result<Option<Anchor>, Error> {
     let _running = boss.activity().enter(crate::activity::Pass::Maintenance);
     if boss.settings().persist_queue_stats {
         let sql = ensure_queue_stats_partitions(boss.schema());
@@ -77,18 +104,19 @@ pub(crate) async fn supervise(boss: &PgBoss, queues: &[Queue]) -> Result<(), Err
     for (table, names) in by_table(queues) {
         for chunk in names.chunks(QUEUE_CHUNK) {
             if boss.is_stopped() {
-                return Ok(());
+                return Ok(None);
             }
             stats_elapsed += monitor(boss, table, chunk).await?;
             maintain(boss, table, chunk).await?;
         }
     }
+    let anchor = Anchor::now(every);
     if !boss.is_stopped() {
         crate::vacuum::apply_monitor_backoff(boss, stats_elapsed).await?;
         crate::vacuum::check(boss).await?;
         maintain_observability(boss).await?;
     }
-    Ok(())
+    Ok(Some(anchor))
 }
 
 /// The job tables of these queues, for a reindex scoped to them; `None` when there are none,
@@ -185,7 +213,7 @@ async fn monitor(
                 schema,
                 QUEUE_STATS_LOCK,
                 async |connection: &mut PgConnection| {
-                    sqlx::query_as::<_, (String, i32, i32)>(safe(stats_sql))
+                    sqlx::query_as::<_, Counted>(safe(stats_sql))
                         .bind(&queues)
                         .fetch_all(connection)
                         .await
@@ -202,6 +230,7 @@ async fn monitor(
                 }
                 if boss.settings().persist_queue_stats && !rows.is_empty() {
                     record_snapshots(boss, &rows).await?;
+                    scanned += true_up(boss, table, &rows).await?;
                 }
                 warn_on_backlog(boss, &rows).await;
                 warn_on_paused(boss, &rows).await?;
@@ -227,9 +256,9 @@ async fn monitor(
 }
 
 /// Copies the counts this pass wrote into queue_stats, only for the queues it counted.
-async fn record_snapshots(boss: &PgBoss, rows: &[(String, i32, i32)]) -> Result<(), Error> {
+async fn record_snapshots(boss: &PgBoss, rows: &[Counted]) -> Result<(), Error> {
     let schema = boss.schema();
-    let written: Vec<&String> = rows.iter().map(|(name, _, _)| name).collect();
+    let written: Vec<&String> = rows.iter().map(|(name, ..)| name).collect();
     let sql = insert_queue_stats(schema);
     let statement = sql.clone();
     let insert = boss.db().locked(
@@ -247,11 +276,49 @@ async fn record_snapshots(boss: &PgBoss, rows: &[(String, i32, i32)]) -> Result<
     timed(boss, &statement, insert).await
 }
 
+/// Revises the recent snapshots of the queues whose check found late commits: a second scan,
+/// paid only when the check fires. Returns how long it scanned, zero when it did not run here.
+async fn true_up(
+    boss: &PgBoss,
+    table: &str,
+    rows: &[Counted],
+) -> Result<std::time::Duration, Error> {
+    let late: Vec<&String> = rows
+        .iter()
+        .filter(|(.., late)| *late)
+        .map(|(name, ..)| name)
+        .collect();
+    if late.is_empty() || boss.is_stopped() {
+        return Ok(std::time::Duration::ZERO);
+    }
+    let schema = boss.schema();
+    let sql = true_up_queue_stats(schema, table, TRUE_UP_HORIZON_SECONDS);
+    let statement = sql.clone();
+    let began = std::time::Instant::now();
+    let ran = boss
+        .db()
+        .try_locked(
+            schema,
+            QUEUE_STATS_LOCK,
+            async |connection: &mut PgConnection| {
+                sqlx::query_scalar::<_, i32>(safe(sql))
+                    .bind(late)
+                    .fetch_one(connection)
+                    .await
+                    .map_err(Error::from)
+            },
+        )
+        .await?;
+    let elapsed = began.elapsed();
+    warn_if_slow(boss, elapsed, &statement).await;
+    Ok(ran.map_or(std::time::Duration::ZERO, |_| elapsed))
+}
+
 /// Raises a backlog warning for each queue with more waiting jobs than its threshold, or the
 /// client's when the queue has none.
-async fn warn_on_backlog(boss: &PgBoss, rows: &[(String, i32, i32)]) {
+async fn warn_on_backlog(boss: &PgBoss, rows: &[Counted]) {
     let fallback = i64::from(boss.settings().warning_queue_size);
-    for (name, queued, own) in rows {
+    for (name, queued, own, _) in rows {
         let threshold = Some(i64::from(*own))
             .filter(|own| *own > 0)
             .unwrap_or(fallback);
@@ -300,11 +367,11 @@ async fn warn_if_slow(boss: &PgBoss, elapsed: std::time::Duration, sql: &str) {
 }
 
 /// Warns, at most hourly per pause, about a paused queue that holds jobs nothing will fetch.
-async fn warn_on_paused(boss: &PgBoss, rows: &[(String, i32, i32)]) -> Result<(), Error> {
+async fn warn_on_paused(boss: &PgBoss, rows: &[Counted]) -> Result<(), Error> {
     let waiting: BTreeMap<&str, i32> = rows
         .iter()
-        .filter(|(_, queued, _)| *queued > 0)
-        .map(|(name, queued, _)| (name.as_str(), *queued))
+        .filter(|(_, queued, _, _)| *queued > 0)
+        .map(|(name, queued, _, _)| (name.as_str(), *queued))
         .collect();
     if waiting.is_empty() {
         return Ok(());

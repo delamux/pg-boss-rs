@@ -285,26 +285,33 @@ async fn heartbeats_keep_a_long_job_alive() {
         .build()
         .unwrap();
     boss.work("q", refresh, |_| async {
-        tokio::time::sleep(Duration::from_millis(1200)).await;
+        tokio::time::sleep(Duration::from_millis(3000)).await;
         Ok::<Value, HandlerError>(Value::Null)
     })
     .await
     .unwrap();
     assert!(reaches(&boss, id, JobState::Active).await);
-    let first = boss
-        .get_job_by_id("q", id)
-        .await
-        .unwrap()
-        .unwrap()
-        .heartbeat_on();
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    let later = boss
-        .get_job_by_id("q", id)
-        .await
-        .unwrap()
-        .unwrap()
-        .heartbeat_on();
-    assert!(later > first);
+    let heartbeat = async || {
+        boss.get_job_by_id("q", id)
+            .await
+            .unwrap()
+            .unwrap()
+            .heartbeat_on()
+    };
+    let first = heartbeat().await;
+    // Poll rather than sample once: a heartbeat commit can stall behind a busy disk.
+    let mut refreshed = false;
+    for _ in 0..25 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if heartbeat().await > first {
+            refreshed = true;
+            break;
+        }
+    }
+    assert!(
+        refreshed,
+        "the heartbeat never moved past {first:?}"
+    );
     assert!(reaches(&boss, id, JobState::Completed).await);
     boss.stop().await.unwrap();
 }

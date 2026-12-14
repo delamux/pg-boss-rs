@@ -40,6 +40,12 @@ impl fmt::Display for QueueName {
     }
 }
 
+/// Whether every character is one pg-boss allows in an object name: ASCII alphanumerics,
+/// underscores, hyphens, periods and forward slashes.
+pub(crate) fn is_object_name(value: &str) -> bool {
+    value.chars().all(is_allowed)
+}
+
 fn is_allowed(character: char) -> bool {
     character.is_ascii_alphanumeric() || ALLOWED_SYMBOLS.contains(&character)
 }

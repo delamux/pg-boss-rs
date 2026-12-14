@@ -6,13 +6,18 @@ use uuid::Uuid;
 use crate::{
     Error, PgBoss,
     db::safe,
-    domain::{QueueName, Recurrence, Schedule, ScheduleKind, ScheduleOptions, SchedulePrecision},
+    domain::{
+        QueueName, Recurrence, SINGLETON_NEXT_SLOT, Schedule, ScheduleKind, ScheduleOptions,
+        SchedulePrecision,
+    },
     plans::{jobs::job_payload, schedule as plan},
 };
 
 const SCHEDULE_QUEUE_KEY: &str = "schedule_name_fkey";
 /// Keys of the stored options that describe the schedule rather than its jobs.
-const SCHEDULE_ONLY_KEYS: [&str; 5] = ["tz", "key", "missed", "precision", "id"];
+/// Stored options that describe the schedule, never the jobs it sends. `db` is written by
+/// releases before 12.37.
+const SCHEDULE_ONLY_KEYS: [&str; 6] = ["tz", "key", "missed", "precision", "id", "db"];
 
 type ScheduleRow = (
     String,
@@ -43,7 +48,9 @@ impl PgBoss {
         let timezone = options.timezone.unwrap_or(Tz::UTC);
         let recurrence = Recurrence::parse(cron, timezone)?;
         if recurrence.kind() == ScheduleKind::Rrule
-            && recurrence.upcoming(timezone, Utc::now(), 1).is_empty()
+            && recurrence
+                .upcoming(timezone, self.clock().now(), 1)
+                .is_empty()
         {
             return Err(Error::InvalidCron(format!(
                 "{cron}: the rule has no occurrences left"
@@ -157,7 +164,7 @@ impl PgBoss {
             })?;
         Ok(recurrence.upcoming(
             timezone,
-            from.unwrap_or_else(Utc::now),
+            from.unwrap_or_else(|| self.clock().now()),
             count,
         ))
     }
@@ -212,6 +219,13 @@ fn stored_options(options: &ScheduleOptions) -> Value {
         "missed".into(),
         json!(options.missed.as_str()),
     );
+    if options
+        .send
+        .throttle
+        .is_some_and(|throttle| throttle.next_slot)
+    {
+        stored.insert(SINGLETON_NEXT_SLOT.into(), json!(true));
+    }
     if options.precision == SchedulePrecision::Second {
         stored.insert(
             "precision".into(),
@@ -223,9 +237,15 @@ fn stored_options(options: &ScheduleOptions) -> Value {
 
 /// The job payload a schedule sends: its stored job options and its data.
 pub(crate) fn scheduled_job(schedule: &Schedule) -> Value {
-    let mut job: Map<String, Value> = schedule
-        .options
-        .as_ref()
+    job_from_options(
+        schedule.options.as_ref(),
+        schedule.data.as_ref(),
+    )
+}
+
+/// The job payload of stored schedule `options` and `data`, without the schedule's own options.
+pub(crate) fn job_from_options(options: Option<&Value>, data: Option<&Value>) -> Value {
+    let mut job: Map<String, Value> = options
         .and_then(Value::as_object)
         .map(|options| {
             options
@@ -235,7 +255,7 @@ pub(crate) fn scheduled_job(schedule: &Schedule) -> Value {
                 .collect()
         })
         .unwrap_or_default();
-    if let Some(data) = &schedule.data {
+    if let Some(data) = data {
         job.insert("data".into(), data.clone());
     }
     Value::Object(job)

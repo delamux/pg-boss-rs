@@ -268,3 +268,97 @@ async fn operations_are_measured() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_scheduled_job_is_sent_in_a_send_span_without_destination() {
+    let traced = traced("sch_otel_cron", true).await;
+    traced
+        .boss
+        .schedule(
+            "q",
+            "* * * * *",
+            None,
+            pg_boss::ScheduleOptions::default(),
+        )
+        .await
+        .unwrap();
+    let schema = traced.boss.schema();
+    common::execute(
+        traced.boss.pool(),
+        format!("UPDATE {schema}.schedule SET sent_on = now() - interval '90 seconds'; UPDATE {schema}.version SET cron_on = NULL"),
+    )
+    .await;
+    traced.boss.run_cron().await.unwrap();
+
+    let spans = finished(&traced.spans);
+    let send = named(&spans, "send");
+    assert_eq!(send.span_kind, SpanKind::Producer);
+    assert_eq!(
+        attribute(send, "messaging.destination.name"),
+        None
+    );
+    let batch = FetchOptions::builder().batch_size(10).build().unwrap();
+    let jobs = traced.boss.fetch("q", batch).await.unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(
+        attribute(send, "messaging.message.id"),
+        Some(&jobs[0].id().to_string().into())
+    );
+}
+
+#[tokio::test]
+async fn per_job_results_settle_in_spans_of_their_own() {
+    let traced = traced("sch_otel_per_job", true).await;
+    let completed = traced
+        .boss
+        .send(
+            "q",
+            serde_json::json!({"ok": true}),
+            SendOptions::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let failed = traced
+        .boss
+        .send(
+            "q",
+            serde_json::json!({"ok": false}),
+            SendOptions::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let options = WorkOptions::builder().batch_size(2).build().unwrap();
+    traced
+        .boss
+        .work_per_job("q", options, |jobs| async move {
+            Ok(jobs
+                .iter()
+                .map(|job| match job.data()["ok"].as_bool() {
+                    Some(true) => pg_boss::JobResult::completed(job.id(), Value::Null),
+                    _ => pg_boss::JobResult::failed(job.id(), Value::Null),
+                })
+                .collect())
+        })
+        .await
+        .unwrap();
+    wait_for_span(&traced.spans, "fail q").await;
+    traced.boss.stop().await.unwrap();
+
+    let spans = finished(&traced.spans);
+    assert_eq!(
+        attribute(
+            named(&spans, "complete q"),
+            "messaging.message.id"
+        ),
+        Some(&completed.to_string().into())
+    );
+    assert_eq!(
+        attribute(
+            named(&spans, "fail q"),
+            "messaging.message.id"
+        ),
+        Some(&failed.to_string().into())
+    );
+}

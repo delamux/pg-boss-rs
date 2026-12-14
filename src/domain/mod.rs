@@ -20,6 +20,8 @@ mod queue;
 mod queue_name;
 pub(crate) mod queue_options;
 mod queue_policy;
+#[cfg(test)]
+mod properties;
 mod queue_stats;
 mod rate_limit;
 mod recurrence;

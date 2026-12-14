@@ -59,17 +59,18 @@ Telemetry and tests:
 
 ## Phase 2: Rust ergonomics
 
-- [ ] Typed API on top of the `serde_json::Value` one: `send_typed::<T: Serialize>`, `work_typed::<T: DeserializeOwned>`
-- [ ] Middleware around handlers (logging, metrics, idempotency)
-- [ ] `examples/`: basic worker, cron, flows, shutdown on `tokio::signal`, transactional send with sqlx
-- [ ] docs.rs documentation with doctests
+- [x] Typed API on top of the `serde_json::Value` one: `send_typed::<T: Serialize>`, `work_typed::<T: DeserializeOwned>`
+- [x] Middleware around handlers (logging, metrics, idempotency)
+- [x] `examples/`: basic worker, cron, flows, shutdown on `tokio::signal`, transactional send with sqlx
+- [x] docs.rs documentation with doctests
 
 ## Phase 3: production and publishing
 
 - [ ] Throughput and latency benchmarks (criterion), compared with pg-boss on Node.js
 - [ ] `metrics` feature that does not require OpenTelemetry
 - [ ] Per-queue rate limit (jobs per second)
-- [ ] CHANGELOG, semver policy, 0.1.0 on crates.io
+- [x] CHANGELOG and semver policy
+- [ ] 0.1.0 on crates.io (needs the crate name decided)
 
 ## Phase 4: optional
 

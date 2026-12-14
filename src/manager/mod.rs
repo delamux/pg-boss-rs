@@ -9,7 +9,9 @@ mod redrive;
 mod schedule;
 mod stats;
 mod transactional;
+mod typed;
 mod work;
 
 pub(crate) use schedule::scheduled_job;
 pub use transactional::JobTransaction;
+pub use typed::TypedJob;

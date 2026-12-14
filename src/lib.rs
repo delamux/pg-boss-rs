@@ -1,4 +1,46 @@
-//! A PostgreSQL job queue for Rust, inspired by [pg-boss](https://github.com/timgit/pg-boss) and database-compatible with pg-boss 12.42 (schema version 49).
+//! A PostgreSQL job queue for Rust, inspired by [pg-boss](https://github.com/timgit/pg-boss) and
+//! database-compatible with pg-boss 12.42 (schema version 49): Rust and Node.js workers can share
+//! the same queues.
+//!
+//! # Quick start
+//!
+//! ```no_run
+//! use pg_boss::{HandlerError, PgBoss, QueueOptions, SendOptions, WorkOptions};
+//! use serde_json::{Value, json};
+//!
+//! # async fn run() -> Result<(), pg_boss::Error> {
+//! let boss = PgBoss::builder()
+//!     .connection_string("postgres://postgres:postgres@localhost/app")
+//!     .build()?;
+//! boss.start().await?; // installs or migrates the schema, then starts maintenance
+//!
+//! boss.create_queue("emails", QueueOptions::default()).await?;
+//! boss.send("emails", json!({"to": "ana@example.com"}), SendOptions::default()).await?;
+//!
+//! boss.work("emails", WorkOptions::default(), |jobs| async move {
+//!     for job in &jobs {
+//!         println!("sending to {}", job.data()["to"]);
+//!     }
+//!     Ok::<Value, HandlerError>(Value::Null)
+//! })
+//! .await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Where to look
+//!
+//! - Sending: [`PgBoss::send`], [`PgBoss::insert`], [`PgBoss::flow`], [`PgBoss::send_typed`].
+//! - Working: [`PgBoss::work`], [`PgBoss::work_typed`], [`PgBoss::work_per_job`],
+//!   [`PgBoss::work_transactional`], [`PgBoss::fetch`] with [`PgBoss::complete`] and
+//!   [`PgBoss::fail`]. Handlers can watch [`Job::signal`] to stop early.
+//! - Middleware: [`middleware`].
+//! - Queues and policies: [`PgBoss::create_queue`], [`QueueOptions`], [`QueuePolicy`].
+//! - Schedules: [`PgBoss::schedule`] with cron or RRULE recurrences.
+//! - Operations: [`PgBoss::events`], [`PgBoss::stop_with`], [`PgBoss::get_queue_stats`].
+//! - Schema administration and the CLI: [`admin`].
+//!
+//! The `examples/` folder has runnable programs for each of these.
 
 mod activity;
 pub mod admin;
@@ -12,6 +54,7 @@ mod drifter;
 mod error;
 mod events;
 mod manager;
+pub mod middleware;
 mod migrations;
 mod notifier;
 mod nurse;
@@ -53,7 +96,7 @@ pub use domain::{
 pub use drain::DrainResult;
 pub use error::Error;
 pub use events::{Event, WipData, WorkerState};
-pub use manager::JobTransaction;
+pub use manager::{JobTransaction, TypedJob};
 pub use signal::{CancelReason, JobSignal};
 pub use spy::{JobSpy, SpyJob, SpyState};
 #[cfg(feature = "opentelemetry")]

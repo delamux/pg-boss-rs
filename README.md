@@ -17,9 +17,37 @@ This is an independent project, not affiliated with or endorsed by pg-boss. It f
 - **Maintenance**: expiration, retention, queue stats, instances registry, warnings (backlog, paused queue, slow query, clock skew, invalid schedule, handler overrun, vacuum health, index bloat), schema drift detection and reindexing.
 - **Migrations**: from schema 25 up to 49, including the deferred concurrent index builds (BAM), and rollback from 49 down to 25.
 - **Observability**: an event stream (`events()`), work-in-progress data, status flags, test spies, and optional OpenTelemetry traces and metrics.
+- **Rust API**: typed payloads with serde (`send_typed`, `work_typed`), middleware around handlers, per-job cancellation signals, and attempt-fenced commands.
 - **CLI**: `pg-boss` binary with `version`, `doctor`, `create`, `migrate`, `rollback`, `plans` and `reindex`.
 
 Conformance is checked by behaviour against upstream: fresh installs, every migration and every rollback step are compared with what pg-boss itself produces in the same database.
+
+## Quick start
+
+```rust,no_run
+use pg_boss::{HandlerError, PgBoss, QueueOptions, SendOptions, WorkOptions};
+use serde_json::{Value, json};
+
+#[tokio::main]
+async fn main() -> Result<(), pg_boss::Error> {
+    let boss = PgBoss::builder()
+        .connection_string("postgres://postgres:postgres@localhost/app")
+        .build()?;
+    boss.start().await?;
+
+    boss.create_queue("emails", QueueOptions::default()).await?;
+    boss.send("emails", json!({"to": "ana@example.com"}), SendOptions::default()).await?;
+
+    boss.work("emails", WorkOptions::default(), |jobs| async move {
+        println!("sending to {}", jobs[0].data()["to"]);
+        Ok::<Value, HandlerError>(Value::Null)
+    })
+    .await?;
+    Ok(())
+}
+```
+
+More in [`examples/`](examples): `basic`, `typed` (serde and middleware), `flows`, `cron`, `shutdown` (signals and grace period) and `transactional`. Run them with `cargo run --example <name>` after `docker compose up -d`.
 
 ## Cargo features
 
@@ -36,6 +64,10 @@ cargo test --all-features
 ```
 
 Set `PGBOSS_TEST_URL` to use another database.
+
+## Versioning
+
+See [CHANGELOG.md](CHANGELOG.md). Before 1.0 a minor version may break the API; every release states the pg-boss version and schema version it is compatible with. The minimum supported Rust version is 1.94.
 
 ## Differences from upstream
 

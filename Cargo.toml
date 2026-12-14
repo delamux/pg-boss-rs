@@ -26,6 +26,7 @@ opentelemetry = { version = "0.33.1", optional = true, default-features = false,
 tokio-util = "0.7"
 
 [dev-dependencies]
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
 opentelemetry_sdk = { version = "0.33", features = ["testing"] }
 
 [features]

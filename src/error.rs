@@ -117,6 +117,10 @@ pub enum Error {
     /// The database driver failed.
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+
+    /// A typed payload or output did not convert to or from JSON.
+    #[error("invalid job payload: {0}")]
+    Payload(serde_json::Error),
 }
 
 /// SQLSTATEs that say the server dropped the connection: admin_shutdown, crash_shutdown,

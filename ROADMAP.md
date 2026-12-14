@@ -87,10 +87,43 @@ Telemetry and tests:
 - [ ] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
 - [ ] Spy records for `insert` taken from the sent rows, like `send`, instead of a read-back
 
-- [ ] Payload encryption or compression
-- [ ] Admin HTTP API or dashboard as a separate crate
 - [ ] Property tests and fuzzing for the domain parsers (cron, RRULE, options)
 - [ ] Upper-case schema names
+
+## Phase 5: what Rust makes possible
+
+Features a Node library cannot offer, or only with much more effort. Each one sits beside the
+current API, so none of them needs a breaking release.
+
+- [ ] Typed queues: `boss.queue::<Email>("emails")` binds a queue name to its payload type, so
+  `send` and `work` on the handle do not compile with the wrong type; flows with typed child
+  outputs on top of it
+- [ ] Job leases: `fetch` returns a `#[must_use]` `JobLease` that settles nothing by itself but,
+  when dropped unsettled, hands the job back (or fails it) at once instead of waiting for the
+  expiration
+- [ ] CPU-bound handlers: `WorkOptions::blocking()` runs the handler on the blocking pool (or
+  rayon), so heavy jobs use every core without starving the async workers
+- [ ] Bulk insert through `COPY ... FROM STDIN BINARY` for very large batches
+- [ ] Pipelined statements: a second SQL adapter on `tokio-postgres`, which pipelines queries, so
+  settling a job and fetching the next share one round trip
+- [ ] Bindings for other languages from the same core: Python (PyO3), Ruby (magnus) and a C ABI
+
+## Phase 6: beyond pg-boss
+
+- [ ] Job progress: `job.progress(0.4, "step 2")`, stored with the job and emitted as an event
+- [ ] Payload codecs: a `PayloadCodec` trait for encryption (AES-GCM) and compression (zstd),
+  without a schema change
+- [ ] Rate limits shared by every instance, kept in PostgreSQL, as a per-queue cap
+- [ ] Circuit breaker per queue: pause a queue while its failure rate is over a threshold
+- [ ] Permanent errors: a handler returns `Err(Permanent(..))` to fail without spending retries
+- [ ] `pg-boss-server`, one static binary built on axum:
+  - [ ] HTTP API with an OpenAPI spec, method allow and deny lists, basic auth and CORS
+    (upstream's proxy)
+  - [ ] Dashboard embedded in the binary: jobs, queues, metrics, schedules, instances (upstream's
+    dashboard)
+  - [ ] Prometheus `/metrics` endpoint
+- [ ] Database backend profiles: CockroachDB (lock-free fetch, no LISTEN/NOTIFY) and Citus
+- [ ] Embedded PostgreSQL for tests behind a feature, the counterpart of upstream's PGlite
 
 ## Open questions
 

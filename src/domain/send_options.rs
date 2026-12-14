@@ -107,6 +107,16 @@ impl SendOptionsBuilder {
         self
     }
 
+    /// Like [`SendOptionsBuilder::singleton`], but a job its slot refuses is sent for the next
+    /// slot instead of dropped (upstream `singletonNextSlot`).
+    pub fn singleton_next_slot(mut self, slot: Duration) -> Self {
+        self.options.throttle = Some(Throttle {
+            seconds: slot.as_secs(),
+            next_slot: true,
+        });
+        self
+    }
+
     /// Group of the job.
     pub fn group(mut self, group: JobGroup) -> Self {
         self.options.group = Some(group);

@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
+    claim_timer::Anchor,
     db::safe,
     domain::{DependencyRef, Flow, FlowJob, QueueName},
     plans::{
@@ -191,14 +192,18 @@ impl PgBoss {
     }
 
     /// Claims the flow pass for its interval, then resolves; does nothing if another client did.
-    pub(crate) async fn resolve_flow_if_due(&self) -> Result<u64, Error> {
+    /// Returns how many parents it resolved and when the claim returned, which anchors the next
+    /// attempt.
+    pub(crate) async fn resolve_flow_anchored(&self) -> Result<(u64, Anchor), Error> {
+        let interval = self.settings().flow_interval;
         let claimed: Option<i32> = sqlx::query_scalar(safe(plan::claim_flow(self.schema())))
-            .bind(self.settings().flow_interval.as_secs_f64())
+            .bind(interval.as_secs_f64())
             .fetch_optional(self.pool())
             .await?;
+        let anchor = Anchor::now(interval);
         match claimed {
-            Some(_) => self.resolve_flow().await,
-            None => Ok(0),
+            Some(_) => self.resolve_flow().await.map(|resolved| (resolved, anchor)),
+            None => Ok((0, anchor)),
         }
     }
 

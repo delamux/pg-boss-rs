@@ -1,4 +1,5 @@
 mod bam;
+mod claim;
 pub(crate) mod defaults;
 mod drift;
 mod fetch_options;
@@ -34,6 +35,7 @@ mod work_options;
 
 pub(crate) use bam::{BAM_CLAIM_LOCK, BAM_INTERVAL, BAM_LIVENESS_GRACE_SECONDS};
 pub use bam::{BamEntriesQuery, BamEntry, BamStatus, BamStatusSummary, UnknownBamStatus};
+pub(crate) use claim::claim_retry_delay;
 pub(crate) use drift::{
     Catalog, ColumnShape, IndexShape, JOB_STATE_ENUM, compare as compare_catalogs,
 };
@@ -80,7 +82,10 @@ pub use schedule::{
     CronExpression, MissedPolicy, Schedule, ScheduleKind, ScheduleOptions, ScheduleOptionsBuilder,
     SchedulePrecision,
 };
-pub(crate) use schedule::{Recurrence, Sending, due_occurrences, schedule_default_timezone};
+pub(crate) use schedule::{
+    Recurrence, SEND_IT_QUEUE, SINGLETON_NEXT_SLOT, Sending, due_occurrences, next_slot_payload,
+    occurrence_key, schedule_default_timezone, throttle_slot,
+};
 pub use schema_name::SchemaName;
 pub(crate) use send_options::Throttle;
 pub use send_options::{JobGroup, SendOptions, SendOptionsBuilder, StartAfter};

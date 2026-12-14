@@ -10,6 +10,7 @@ use crate::{
         Job, JobDetails, JobRefs, JobResult, OffWorkOptions, QueueName, Settlement, WorkOptions,
     },
     plans::jobs::{self as plan, FailMode},
+    telemetry::Operation,
     worker::{Fetched, Handler, HandlerError, Reply, WorkerHandle},
 };
 
@@ -111,10 +112,12 @@ impl PgBoss {
         let queue = self.queue_cache(name).await?;
         let statements = [
             (
+                Operation::Complete,
                 plan::complete_jobs_with_outputs(self.schema(), queue.table()),
                 settlement.completed,
             ),
             (
+                Operation::Fail,
                 plan::fail_jobs_with_outputs(
                     self.schema(),
                     queue.table(),
@@ -123,6 +126,7 @@ impl PgBoss {
                 settlement.failed,
             ),
             (
+                Operation::Fail,
                 plan::fail_jobs_with_outputs(
                     self.schema(),
                     queue.table(),
@@ -131,14 +135,29 @@ impl PgBoss {
                 settlement.dead_lettered,
             ),
         ];
-        for (sql, entries) in statements
+        for (operation, sql, entries) in statements
             .into_iter()
-            .filter(|(_, entries)| !entries.is_empty())
+            .filter(|(_, _, entries)| !entries.is_empty())
         {
-            sqlx::query(safe(sql))
-                .bind(queue.name().as_str())
-                .bind(Value::Array(entries).to_string())
-                .execute(self.pool())
+            let ids: Vec<Uuid> = entries
+                .iter()
+                .filter_map(|entry| entry.get("id").and_then(Value::as_str))
+                .filter_map(|id| id.parse().ok())
+                .collect();
+            self.telemetry()
+                .settle(
+                    operation,
+                    queue.name().as_str(),
+                    &ids,
+                    || async {
+                        sqlx::query(safe(sql))
+                            .bind(queue.name().as_str())
+                            .bind(Value::Array(entries).to_string())
+                            .execute(self.pool())
+                            .await
+                            .map_err(Error::from)
+                    },
+                )
                 .await?;
         }
         Ok(())

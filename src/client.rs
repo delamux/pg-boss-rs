@@ -152,6 +152,7 @@ struct Inner {
     start_cancelled: AtomicBool,
     start_retry: Notify,
     telemetry: crate::telemetry::Telemetry,
+    clock: Arc<dyn crate::Clock>,
 }
 
 impl PgBoss {
@@ -531,6 +532,11 @@ impl PgBoss {
         &self.inner.telemetry
     }
 
+    /// The wall clock this client reads.
+    pub(crate) fn clock(&self) -> &dyn crate::Clock {
+        self.inner.clock.as_ref()
+    }
+
     pub(crate) fn event_bus(&self) -> &crate::events::EventBus {
         &self.inner.events
     }
@@ -561,9 +567,6 @@ impl PgBoss {
                 .schedule
                 .then(|| crate::timekeeper::spawn(self.clone())),
             (settings.migrate && settings.bam).then(|| crate::bam::spawn(self.clone())),
-            settings
-                .schedule
-                .then(|| crate::timekeeper::spawn_second_tick(self.clone())),
             settings
                 .schedule
                 .then(|| crate::timekeeper::spawn_clock_monitor(self.clone())),
@@ -750,11 +753,17 @@ impl PgBoss {
 
 fn spawn_flow_resolver(boss: PgBoss) -> JoinHandle<()> {
     let every = boss.settings().flow_interval;
-    every_until_shutdown(boss, every, |boss| async move {
-        if let Err(error) = boss.resolve_flow_if_due().await {
-            boss.event_bus().error("flow", &error);
-        }
-    })
+    crate::claim_timer::spawn(
+        boss,
+        "flow",
+        every,
+        every,
+        |boss| async move {
+            boss.resolve_flow_anchored()
+                .await
+                .map(|(_, anchor)| Some(anchor))
+        },
+    )
 }
 
 fn spawn_cache_refresh(boss: PgBoss) -> JoinHandle<()> {
@@ -799,6 +808,7 @@ pub struct PgBossBuilder {
     pub(crate) reindex: crate::nurse::ReindexConfig,
     #[cfg(feature = "opentelemetry")]
     telemetry: crate::telemetry::TelemetryOptions,
+    clock: Option<Arc<dyn crate::Clock>>,
 }
 
 impl PgBossBuilder {
@@ -1023,6 +1033,13 @@ impl PgBossBuilder {
         self
     }
 
+    /// The wall clock the client reads where it uses its own time rather than the database's. See
+    /// [`crate::Clock`]. Defaults to [`crate::SystemClock`].
+    pub fn clock(mut self, clock: Arc<dyn crate::Clock>) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
     /// Validates the configuration and builds the client.
     pub fn build(self) -> Result<PgBoss, Error> {
         validate_intervals(&self.settings)?;
@@ -1086,6 +1103,7 @@ impl PgBossBuilder {
                 start_cancelled: AtomicBool::new(false),
                 start_retry: Notify::new(),
                 telemetry,
+                clock: self.clock.unwrap_or_else(|| Arc::new(crate::SystemClock)),
             }),
         })
     }

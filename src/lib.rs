@@ -45,7 +45,9 @@
 mod activity;
 pub mod admin;
 mod bam;
+mod claim_timer;
 mod client;
+mod clock;
 mod contractor;
 mod db;
 mod domain;
@@ -71,6 +73,7 @@ mod vacuum;
 mod worker;
 
 pub use client::{PgBoss, PgBossBuilder};
+pub use clock::{Clock, SystemClock};
 pub use domain::{
     Backoff, CommandResponse, CompleteOptions, CronExpression, DependencyRef, EventName,
     FetchOptions, FetchOptionsBuilder, FindJobs, FindJobsBuilder, FlowJob, GroupConcurrency, Job,

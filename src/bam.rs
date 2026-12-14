@@ -1,11 +1,14 @@
 //! BAM runner: runs the index builds migrations leave in the `bam` table, one at a time, outside
 //! any transaction, because `CREATE INDEX CONCURRENTLY` cannot run in one.
 
+use std::time::Duration;
+
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
+    claim_timer::{self, Anchor},
     db::{Database, safe},
     domain::{BAM_CLAIM_LOCK, BamStatus, SchemaName},
     events::{BamEvent, Event},
@@ -72,9 +75,9 @@ enum IndexState {
 
 /// Runs the pending BAM commands when this interval's turn to run them is this instance's.
 /// Does nothing for a client that does not migrate.
-pub(crate) async fn run_pending(boss: &PgBoss) -> Result<(), Error> {
+pub(crate) async fn run_pending(boss: &PgBoss) -> Result<Option<Anchor>, Error> {
     if !boss.settings().migrate {
-        return Ok(());
+        return Ok(None);
     }
     let _running = boss.activity().enter(crate::activity::Pass::Bam);
     let turn: Option<DateTime<Utc>> = sqlx::query_scalar(safe(plan::try_set_bam_time(
@@ -83,18 +86,18 @@ pub(crate) async fn run_pending(boss: &PgBoss) -> Result<(), Error> {
     )))
     .fetch_optional(boss.pool())
     .await?;
+    let anchor = Anchor::now(boss.settings().bam_interval);
     match turn {
-        Some(_) => {
-            run_commands(
-                boss.db(),
-                boss.schema(),
-                || boss.is_stopped(),
-                |claim| boss.set_bam_claim(claim),
-                |event| boss.event_bus().emit(Event::Bam(event)),
-            )
-            .await
-        }
-        None => Ok(()),
+        Some(_) => run_commands(
+            boss.db(),
+            boss.schema(),
+            || boss.is_stopped(),
+            |claim| boss.set_bam_claim(claim),
+            |event| boss.event_bus().emit(Event::Bam(event)),
+        )
+        .await
+        .map(|()| Some(anchor)),
+        None => Ok(Some(anchor)),
     }
 }
 
@@ -292,18 +295,14 @@ async fn execute(db: &Database, id: Uuid, command: &str) -> Result<(), Error> {
 
 /// Runs pending BAM commands now and then every interval, until the client stops.
 pub(crate) fn spawn(boss: PgBoss) -> tokio::task::JoinHandle<()> {
-    let mut shutdown = boss.shutdown_signal();
-    tokio::spawn(async move {
-        while !*shutdown.borrow() {
-            if let Err(error) = run_pending(&boss).await {
-                boss.event_bus().error("bam", &error);
-            }
-            tokio::select! {
-                () = tokio::time::sleep(boss.settings().bam_interval) => {}
-                _ = shutdown.changed() => {}
-            }
-        }
-    })
+    let interval = boss.settings().bam_interval;
+    claim_timer::spawn(
+        boss,
+        "bam",
+        interval,
+        Duration::ZERO,
+        |boss| async move { run_pending(&boss).await },
+    )
 }
 
 #[cfg(test)]

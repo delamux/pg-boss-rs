@@ -3,16 +3,63 @@ use std::{str::FromStr, time::Duration};
 use chrono::{DateTime, DurationRound, Utc};
 use chrono_tz::Tz;
 use croner::{Cron, parser::CronParser};
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{QueueName, RecurrenceRule, SendOptions, recurrence::is_rule};
+use super::{
+    QueueName, RecurrenceRule, SendOptions, queue_name::is_object_name, recurrence::is_rule,
+};
 use crate::Error;
 
 /// Timezone schedules use when none is given.
 pub(crate) const DEFAULT_TIMEZONE: &str = "UTC";
 /// How far back a cron pass looks for occurrences it has not sent.
 pub(crate) const OCCURRENCE_WINDOW: Duration = Duration::from_secs(60);
+
+/// The queue releases before 12.40 file schedule occurrences on. Kept, without a worker, so the
+/// cron pass can file completed bridge rows there and drain what older instances queue.
+pub(crate) const SEND_IT_QUEUE: &str = "__pgboss__send-it";
+
+/// The throttle slot an instant falls in, as the UTC wall time `singleton_on` holds: the start
+/// of its [`OCCURRENCE_WINDOW`].
+pub(crate) fn throttle_slot(instant: DateTime<Utc>) -> String {
+    let width = i64::try_from(OCCURRENCE_WINDOW.as_secs()).unwrap_or(i64::MAX);
+    let floored = instant.timestamp().div_euclid(width) * width;
+    DateTime::from_timestamp(floored, 0)
+        .unwrap_or(instant)
+        .format(SLOT_FORMAT)
+        .to_string()
+}
+
+const SLOT_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
+
+/// The singleton key an occurrence is filed under on [`SEND_IT_QUEUE`]. The name's underscores
+/// are escaped, so the first unescaped `__` is the separator and no two (name, key) pairs share
+/// a key; names without underscores keep the key older releases wrote.
+pub(crate) fn occurrence_key(name: &str, key: &str) -> String {
+    format!("{}__{key}", name.replace('_', "\\_"))
+}
+
+/// The payload of a scheduled job a throttle slot refused, sent again for the next slot the way
+/// `send` does with `singleton_next_slot`: it starts then, offset into that slot. `None` for a
+/// job with no throttle.
+pub(crate) fn next_slot_payload(job: &Value, now_millis: i64) -> Option<Value> {
+    let seconds = job.get(SINGLETON_SECONDS).and_then(Value::as_u64)?;
+    let delay = super::debounce_delay_seconds(seconds, now_millis);
+    let mut next = job.as_object()?.clone();
+    next.insert(
+        START_AFTER.into(),
+        json!(format!("{} milliseconds", delay * 1000)),
+    );
+    next.insert(SINGLETON_OFFSET.into(), json!(seconds));
+    Some(Value::Object(next))
+}
+
+const SINGLETON_SECONDS: &str = "singletonSeconds";
+const SINGLETON_OFFSET: &str = "singletonOffset";
+const START_AFTER: &str = "startAfter";
+/// The stored option that asks a refused job to go to the next throttle slot.
+pub(crate) const SINGLETON_NEXT_SLOT: &str = "singletonNextSlot";
 
 /// A validated cron expression, with an optional leading seconds field.
 #[derive(Debug, Clone)]
@@ -339,6 +386,24 @@ impl ScheduleOptionsBuilder {
 
     /// Validates the options.
     pub fn build(self) -> Result<ScheduleOptions, Error> {
+        if !is_object_name(self.key.as_deref().unwrap_or_default()) {
+            return Err(Error::InvalidOption {
+                option: "key",
+                rule: "can only contain alphanumeric characters, underscores, hyphens, periods, or forward slashes",
+            });
+        }
+        // The cron statement files each occurrence once, where send() would try the next slot.
+        if self.precision == SchedulePrecision::Second
+            && self
+                .send
+                .throttle
+                .is_some_and(|throttle| throttle.next_slot)
+        {
+            return Err(Error::InvalidOption {
+                option: "singleton_next_slot",
+                rule: "is not supported with second precision",
+            });
+        }
         let timezone = self
             .timezone
             .map(|name| name.parse::<Tz>().map_err(|_| Error::InvalidTimezone(name)))
@@ -531,6 +596,72 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
+
+    #[test]
+    fn a_throttle_slot_is_the_start_of_its_minute() {
+        let instant = DateTime::parse_from_rfc3339("2026-03-04T05:06:59.900Z")
+            .unwrap()
+            .to_utc();
+        assert_eq!(
+            throttle_slot(instant),
+            "2026-03-04 05:06:00"
+        );
+    }
+
+    #[test]
+    fn occurrence_keys_escape_the_name() {
+        assert_eq!(
+            occurrence_key("report", "daily"),
+            "report__daily"
+        );
+        assert_ne!(
+            occurrence_key("report_", "daily"),
+            occurrence_key("report", "_daily")
+        );
+        assert_eq!(occurrence_key("a_b", ""), "a\\_b__");
+    }
+
+    #[test]
+    fn a_refused_job_moves_to_the_next_slot() {
+        let job = json!({"data": {"x": 1}, "singletonSeconds": 60});
+        let next = next_slot_payload(&job, 30_000).unwrap();
+        assert_eq!(next["singletonOffset"], json!(60));
+        assert_eq!(
+            next["startAfter"],
+            json!("31000 milliseconds")
+        );
+        assert_eq!(next["data"], json!({"x": 1}));
+        assert_eq!(
+            next_slot_payload(&json!({"data": 1}), 0),
+            None
+        );
+    }
+
+    #[test]
+    fn refuses_a_bad_key_and_next_slot_with_seconds() {
+        assert!(ScheduleOptions::builder().key("a b").build().is_err());
+        assert!(
+            ScheduleOptions::builder()
+                .key("daily.v2/x-y_z")
+                .build()
+                .is_ok()
+        );
+        let next_slot = SendOptions::builder()
+            .singleton_next_slot(Duration::from_secs(60))
+            .build()
+            .unwrap();
+        let refused = ScheduleOptions::builder()
+            .precision(SchedulePrecision::Second)
+            .send_options(next_slot.clone())
+            .build();
+        assert!(refused.is_err());
+        assert!(
+            ScheduleOptions::builder()
+                .send_options(next_slot)
+                .build()
+                .is_ok()
+        );
+    }
 
     fn utc(missed: MissedPolicy) -> Sending {
         Sending {

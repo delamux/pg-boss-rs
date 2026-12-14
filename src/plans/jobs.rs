@@ -163,35 +163,47 @@ pub(crate) fn insert_jobs(
     insert_jobs_marked(schema, table, name, notify, false)
 }
 
-/// Like [`insert_jobs`]; `upsert_by_key` marks the rows as upserted by singleton key, which is what
-/// the queue's upsert index keys on.
-pub(crate) fn insert_jobs_marked(
-    schema: &SchemaName,
-    table: &str,
-    name: &QueueName,
-    notify: bool,
-    upsert_by_key: bool,
-) -> String {
-    let queue = literal(name.as_str());
-    let (marker_column, marker_value) = match upsert_by_key {
-        true => (", upsert_by_key", ", true"),
-        false => ("", ""),
-    };
-    let insert = format!(
-        "INSERT INTO {schema}.{table} (
-      id, name, data, priority, start_after, created_on, singleton_key, singleton_on, group_id, group_tier,
-      expire_seconds, deletion_seconds, keep_until, retry_limit, retry_delay, retry_backoff, retry_delay_max,
-      policy, dead_letter, heartbeat_seconds, blocked, blocking, pending_dependencies, trace_context{marker_column}
+/// The columns a JSON job payload is read with, `extra` declared before the group columns.
+pub(crate) fn job_recordset_columns(extra: &str) -> String {
+    format!(
+        "id uuid, data jsonb, priority integer, \"startAfter\" text, \"singletonKey\" text,
+        \"singletonSeconds\" integer, \"singletonOffset\" integer, {extra}\"groupId\" text, \"groupTier\" text,
+        \"expireInSeconds\" integer, \"deleteAfterSeconds\" integer, \"retentionSeconds\" integer,
+        \"retryLimit\" integer, \"retryDelay\" integer, \"retryBackoff\" boolean, \"retryDelayMax\" integer,
+        \"heartbeatSeconds\" integer, \"deadLetter\" text, blocked boolean, blocking boolean,
+        \"pendingDependencies\" integer, \"traceContext\" jsonb"
     )
-    SELECT
-      COALESCE(x.id, gen_random_uuid()),
-      {queue},
+}
+
+/// When a payload row `alias` starts: an absolute instant, or an interval from the job clock.
+pub(crate) fn job_start_after(schema: &SchemaName, alias: &str) -> String {
+    format!(
+        "CASE
+          WHEN right({alias}.\"startAfter\", 1) = 'Z' OR {alias}.\"startAfter\" ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}'
+            THEN {alias}.\"startAfter\"::timestamptz
+          ELSE {schema}.job_now() + COALESCE({alias}.\"startAfter\", '0')::interval
+        END AS start_after"
+    )
+}
+
+/// The columns [`job_insert_values`] fills, in its order.
+pub(crate) const JOB_INSERT_COLUMNS: &str = "id, name, data, priority, start_after, created_on, singleton_key, singleton_on, group_id, group_tier,
+      expire_seconds, deletion_seconds, keep_until, retry_limit, retry_delay, retry_backoff, retry_delay_max,
+      policy, dead_letter, heartbeat_seconds, blocked, blocking, pending_dependencies, trace_context";
+
+/// The values of a job inserted from payload row `x` joined with its queue `q`. `slot` is a `WHEN`
+/// clause that names the throttle slot before the one computed from `singletonSeconds`.
+pub(crate) fn job_insert_values(schema: &SchemaName, name: &str, slot: &str) -> String {
+    format!(
+        "COALESCE(x.id, gen_random_uuid()),
+      {name},
       x.data,
       COALESCE(x.priority, 0),
       x.start_after,
       {schema}.job_now(),
       x.\"singletonKey\",
-      CASE WHEN x.\"singletonSeconds\" IS NOT NULL
+      CASE {slot}
+        WHEN x.\"singletonSeconds\" IS NOT NULL
         THEN 'epoch'::timestamp + '1s'::interval * (x.\"singletonSeconds\"::float8 * floor(
           (date_part('epoch', {schema}.job_now()) + COALESCE(x.\"singletonOffset\", 0)::float8) / x.\"singletonSeconds\"::float8))
       END,
@@ -210,21 +222,38 @@ pub(crate) fn insert_jobs_marked(
       COALESCE(x.blocked, false),
       COALESCE(x.blocking, false),
       COALESCE(x.\"pendingDependencies\", 0),
-      x.\"traceContext\"{marker_value}
+      x.\"traceContext\""
+    )
+}
+
+/// Like [`insert_jobs`]; `upsert_by_key` marks the rows as upserted by singleton key, which is what
+/// the queue's upsert index keys on.
+pub(crate) fn insert_jobs_marked(
+    schema: &SchemaName,
+    table: &str,
+    name: &QueueName,
+    notify: bool,
+    upsert_by_key: bool,
+) -> String {
+    let queue = literal(name.as_str());
+    let (marker_column, marker_value) = match upsert_by_key {
+        true => (", upsert_by_key", ", true"),
+        false => ("", ""),
+    };
+    let values = job_insert_values(schema, &queue, "");
+    let start_after = job_start_after(schema, "r");
+    let columns = job_recordset_columns("");
+    let insert = format!(
+        "INSERT INTO {schema}.{table} (
+      {JOB_INSERT_COLUMNS}{marker_column}
+    )
+    SELECT
+      {values}{marker_value}
     FROM (
       SELECT r.*,
-        CASE
-          WHEN right(r.\"startAfter\", 1) = 'Z' OR r.\"startAfter\" ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}'
-            THEN r.\"startAfter\"::timestamptz
-          ELSE {schema}.job_now() + COALESCE(r.\"startAfter\", '0')::interval
-        END AS start_after
+        {start_after}
       FROM json_to_recordset($1::text::json) AS r (
-        id uuid, data jsonb, priority integer, \"startAfter\" text, \"singletonKey\" text,
-        \"singletonSeconds\" integer, \"singletonOffset\" integer, \"groupId\" text, \"groupTier\" text,
-        \"expireInSeconds\" integer, \"deleteAfterSeconds\" integer, \"retentionSeconds\" integer,
-        \"retryLimit\" integer, \"retryDelay\" integer, \"retryBackoff\" boolean, \"retryDelayMax\" integer,
-        \"heartbeatSeconds\" integer, \"deadLetter\" text, blocked boolean, blocking boolean,
-        \"pendingDependencies\" integer, \"traceContext\" jsonb
+        {columns}
       )
     ) x
     LEFT JOIN {schema}.queue q ON q.name = {queue}

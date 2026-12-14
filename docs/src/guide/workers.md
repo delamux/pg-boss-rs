@@ -22,6 +22,31 @@ let worker_id = boss
   have retries left.
 - `HandlerError` is `Box<dyn Error + Send + Sync>`, so `?` works with most errors.
 
+## Permanent errors
+
+Some failures will not go away on a retry: a malformed payload, a declined card, a deleted
+account. Wrap the error in `Permanent` and the jobs fail for good, skipping the retries they have
+left, and move to their dead letter queue if they have one:
+
+```rust
+use pg_boss::Permanent;
+
+boss.work("charges", WorkOptions::default(), |jobs| async move {
+    let charge: Charge = jobs[0].data_as()?;               // retried if it fails
+    gateway.charge(&charge).await.map_err(|error| match error {
+        GatewayError::Declined(reason) => Permanent::new(reason).into(),
+        other => HandlerError::from(other),                 // retried
+    })?;
+    Ok::<_, HandlerError>(Value::Null)
+})
+.await?;
+```
+
+`Permanent` is found anywhere in the error's `source()` chain, so an error that wraps it stays
+permanent. The output stores the wrapped error's message, as for any failure. Typed workers
+behave the same; a per-job handler can return `JobResult::dead_letter` for the same effect on a
+single job.
+
 ## Work options
 
 ```rust

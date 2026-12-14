@@ -16,6 +16,7 @@ mod job_result;
 mod job_state;
 mod job_update;
 pub(crate) mod lifecycle;
+mod permanent;
 #[cfg(test)]
 mod properties;
 mod queue;
@@ -67,6 +68,8 @@ pub use job_result::{JobOutcome, JobResult};
 pub use job_state::JobState;
 pub use job_update::{JobTarget, JobUpdate, JobUpdateBuilder, KeyMatch, UpsertResult};
 pub use lifecycle::StartOptions;
+pub use permanent::Permanent;
+pub(crate) use permanent::is_permanent;
 pub use queue::{Queue, QueueCounts, QueueDeltas};
 pub use queue_name::QueueName;
 pub(crate) use queue_options::QueueSettings;

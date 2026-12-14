@@ -12,6 +12,9 @@ it is compatible with.
 
 ### Added
 
+- Permanent errors: a handler error wrapped in `Permanent` (anywhere in its `source()` chain)
+  fails the batch's jobs for good, skipping the retries they have left and moving them to their
+  dead letter queue. Plain, typed and transactional workers all honour it.
 - Typed queues: `boss.queue::<T>(name)` returns a `TypedQueue<T>` whose `send` takes only `&T`,
   so a payload of the wrong type does not compile, and whose `fetch` and `work` deserialize into
   `T`. A fetched job whose payload does not deserialize is failed with a `PayloadError` output,

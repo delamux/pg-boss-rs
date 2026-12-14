@@ -12,7 +12,7 @@ use crate::{
     domain::{
         FetchOptions, Job, JobAttempt, JobDetails, JobId, JobRefs, JobResult, LocalGroups,
         QueueName, Settlement, Timestamp, TokenBucket, WarningType, WorkOptions, WorkerId,
-        group_fetch::Claimed,
+        group_fetch::Claimed, is_permanent,
     },
     events::WorkerState,
     rows::{JobDetailsRow, JobRow},
@@ -494,7 +494,9 @@ impl<T: Fetched> Worker<T> {
         });
         let span = self.boss.telemetry().process(self.name.as_str(), &batch);
         let mut running = rt::spawn(span.wrap((self.handler)(claims)));
-        let outcome = match rt::timeout(limit, &mut running).await {
+        let finished = rt::timeout(limit, &mut running).await;
+        let permanent = matches!(&finished, Ok(Ok(Err(error))) if is_permanent(error.as_ref()));
+        let outcome = match finished {
             Ok(Ok(result)) => result.map_err(|error| error_output(&error.to_string())),
             Ok(Err(join_error)) => Err(error_output(&format!(
                 "handler panicked: {join_error}"
@@ -519,6 +521,14 @@ impl<T: Fetched> Worker<T> {
             .and_then(|output| output.get("message"))
             .and_then(Value::as_str)
             .map(String::from);
+        let outcome = match (outcome, permanent) {
+            (Err(output), true) => Ok(Reply::PerJob(
+                ids.iter()
+                    .map(|id| JobResult::dead_letter(*id, output.clone()))
+                    .collect(),
+            )),
+            (outcome, _) => outcome,
+        };
         let single = ids.len() == 1;
         let settling = async {
             match outcome {

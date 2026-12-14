@@ -124,7 +124,8 @@ current API, so none of them needs a breaking release.
   without a schema change
 - [ ] Rate limits shared by every instance, kept in PostgreSQL, as a per-queue cap
 - [ ] Circuit breaker per queue: pause a queue while its failure rate is over a threshold
-- [ ] Permanent errors: a handler returns `Err(Permanent(..))` to fail without spending retries
+- [x] Permanent errors: a handler returns `Err(Permanent::new(..).into())` to fail without spending
+  retries
 - [ ] `pg-boss-server`, one static binary built on axum:
   - [ ] HTTP API with an OpenAPI spec, method allow and deny lists, basic auth and CORS
     (upstream's proxy)

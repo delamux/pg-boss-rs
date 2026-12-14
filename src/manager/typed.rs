@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 
 use crate::{
     Error, PgBoss,
-    domain::{FetchOptions, Job, JobId, JobResult, QueueName, SendOptions, WorkOptions, WorkerId},
+    domain::{
+        FetchOptions, Job, JobId, JobResult, QueueName, SendOptions, WorkOptions, WorkerId,
+        is_permanent,
+    },
     worker::HandlerError,
 };
 
@@ -113,8 +116,12 @@ impl PgBoss {
                         }
                         Err(error) => {
                             let output = json!({"name": "Error", "message": error.to_string()});
+                            let settle = match is_permanent(error.as_ref()) {
+                                true => JobResult::dead_letter,
+                                false => JobResult::failed,
+                            };
                             ids.into_iter()
-                                .map(|id| JobResult::failed(id, Some(output.clone())))
+                                .map(|id| settle(id, Some(output.clone())))
                                 .collect()
                         }
                     },

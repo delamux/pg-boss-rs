@@ -1,5 +1,6 @@
 //! The cron adapter on `croner`: parses cron expressions, five or six fields, and walks their
-//! occurrences in a timezone.
+//! occurrences in a timezone. croner runs on jiff's zoned date-times (its `jiff` feature), the
+//! same library as the time adapter, so no conversion through chrono is needed.
 
 use croner::{Cron, parser::CronParser};
 
@@ -21,7 +22,7 @@ impl CronerSchedule {
     fn after(&self, timezone: TimeZone, after: Timestamp) -> impl Iterator<Item = Timestamp> + '_ {
         self.cron
             .iter_after(time::in_zone(after, timezone.zone()))
-            .map_while(|occurrence| time::from_chrono(&occurrence))
+            .map_while(|occurrence| time::from_jiff(occurrence.timestamp()))
     }
 }
 
@@ -49,7 +50,7 @@ impl Recurrence for CronerSchedule {
                 true,
             )
             .ok()
-            .and_then(|occurrence| time::from_chrono(&occurrence))
+            .and_then(|occurrence| time::from_jiff(occurrence.timestamp()))
             .filter(|occurrence| *occurrence > since)
     }
 

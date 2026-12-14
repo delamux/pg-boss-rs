@@ -1,7 +1,11 @@
 //! The recurrence-rule adapter on `rrule`: evaluates RFC 5545 rules (RRULE with optional
 //! DTSTART, RDATE and EXDATE lines) in a timezone.
+//!
+//! rrule works on chrono and chrono-tz values. This adapter never names chrono: it hands rrule
+//! text, reads back each occurrence's microseconds since the epoch, and does its own calendar
+//! arithmetic on jiff.
 
-use chrono::{DateTime, Datelike, Months, NaiveDateTime, Utc};
+use jiff::{SignedDuration, ToSpan, civil};
 use rrule::{Frequency, RRuleSet};
 
 use super::time;
@@ -63,7 +67,7 @@ impl RruleSchedule {
         let build =
             |dtstart: &str| format!("{dtstart}\n{}", self.lines.join("\n")).parse::<RRuleSet>();
         let set = build(&self.dtstart_line(timezone))?;
-        match near.and_then(|near| reanchored(&set, time::to_chrono(near))) {
+        match near.and_then(|near| reanchored(&set, near)) {
             Some(moved) => build(&moved),
             None => Ok(set),
         }
@@ -81,7 +85,7 @@ impl RruleSchedule {
             .map(|set| {
                 (&set)
                     .into_iter()
-                    .map_while(|occurrence| time::from_chrono(&occurrence))
+                    .map_while(|occurrence| Timestamp::from_unix_micros(occurrence.timestamp_micros()))
                     .skip_while(|occurrence| *occurrence <= after)
                     .take_while(keep)
                     .take(limit)
@@ -123,7 +127,7 @@ impl Recurrence for RruleSchedule {
 /// A DTSTART line whole periods later than the set's, at or before `near`, keeping the rule's
 /// phase. None when moving it could change the occurrences: a COUNT counts from DTSTART, several
 /// rules have no common period, and a month or year step can clamp a day past the 28th.
-fn reanchored(set: &RRuleSet, near: DateTime<Utc>) -> Option<String> {
+fn reanchored(set: &RRuleSet, near: Timestamp) -> Option<String> {
     let [rule] = set.get_rrule().as_slice() else {
         return None;
     };
@@ -131,19 +135,23 @@ fn reanchored(set: &RRuleSet, near: DateTime<Utc>) -> Option<String> {
         return None;
     }
     let start = set.get_dt_start();
-    let timezone = start.timezone();
-    let local_start = start.naive_local();
-    let local_near = near.with_timezone(&timezone).naive_local();
+    let zone = start.timezone();
+    let local_start = wall_time(start.naive_local().and_utc().timestamp_micros())?;
+    let local_near = time::to_jiff(near)
+        .to_zoned_datetime(time::zone_rules(zone.name())?)
+        .datetime();
     if local_near <= local_start {
         return None;
     }
     let interval = i64::from(rule.get_interval().max(1));
     let fixed = |unit_seconds: i64| {
         let period = interval * unit_seconds;
-        let periods = (local_near - local_start).num_seconds() / period;
-        local_start.checked_add_signed(chrono::Duration::seconds(
-            periods.saturating_sub(1).max(0) * period,
-        ))
+        let periods = local_near.duration_since(local_start).as_secs() / period;
+        local_start
+            .checked_add(SignedDuration::from_secs(
+                periods.saturating_sub(1).max(0) * period,
+            ))
+            .ok()
     };
     let calendar = |months_per_step: i64| {
         let step = interval * months_per_step;
@@ -152,11 +160,10 @@ fn reanchored(set: &RRuleSet, near: DateTime<Utc>) -> Option<String> {
             - i64::from(local_start.month());
         let steps = (months / step).saturating_sub(1).max(0);
         (local_start.day() <= 28)
-            .then(|| u32::try_from(steps * step).ok())
+            .then(|| local_start.checked_add((steps * step).months()).ok())
             .flatten()
-            .and_then(|months| local_start.checked_add_months(Months::new(months)))
     };
-    let moved: Option<NaiveDateTime> = match rule.get_freq() {
+    let moved = match rule.get_freq() {
         Frequency::Secondly => fixed(1),
         Frequency::Minutely => fixed(60),
         Frequency::Hourly => fixed(3600),
@@ -168,8 +175,15 @@ fn reanchored(set: &RRuleSet, near: DateTime<Utc>) -> Option<String> {
     moved.filter(|moved| *moved > local_start).map(|moved| {
         format!(
             "DTSTART;TZID={}:{}",
-            timezone.name(),
-            moved.format(ICAL_FORMAT)
+            zone.name(),
+            moved.strftime(ICAL_FORMAT)
         )
     })
+}
+
+/// The wall time that `micros`, read as UTC, shows.
+fn wall_time(micros: i64) -> Option<civil::DateTime> {
+    jiff::Timestamp::from_microsecond(micros)
+        .ok()
+        .map(|instant| instant.to_zoned_datetime(jiff::tz::TimeZone::UTC).datetime())
 }

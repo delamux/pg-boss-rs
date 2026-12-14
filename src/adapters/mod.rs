@@ -6,12 +6,14 @@
 //! the aliases below at it.
 
 pub(crate) mod cron_croner;
+#[cfg(feature = "chrono")]
+pub(crate) mod interop_chrono;
 pub(crate) mod rrule_rrule;
 pub(crate) mod rt_tokio;
 pub(crate) mod sql_sqlx;
 #[cfg(feature = "opentelemetry")]
 pub(crate) mod telemetry_otel;
-pub(crate) mod time_chrono;
+pub(crate) mod time_jiff;
 
 /// The cron engine in use.
 pub(crate) use cron_croner::CronerSchedule as CronEngine;
@@ -22,6 +24,6 @@ pub(crate) use rt_tokio as rt;
 /// The SQL driver in use.
 pub(crate) use sql_sqlx as sql;
 /// The time adapter in use.
-pub(crate) use time_chrono as time;
+pub(crate) use time_jiff as time;
 #[cfg(feature = "chrono")]
-pub use time_chrono::TimestampOutOfRange;
+pub use interop_chrono::TimestampOutOfRange;

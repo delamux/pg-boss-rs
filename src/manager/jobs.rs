@@ -212,7 +212,7 @@ impl PgBoss {
 
     /// Marks active jobs as completed, storing `output` on them.
     ///
-    /// Given [`Job`]s or [`JobAttempt`](crate::JobAttempt)s rather than ids, it only completes
+    /// Given [`Job`](crate::Job)s or [`JobAttempt`](crate::JobAttempt)s rather than ids, it only completes
     /// jobs still active under the attempt that was fetched.
     pub async fn complete(
         &self,
@@ -278,7 +278,7 @@ impl PgBoss {
     }
 
     /// Fails jobs: each is retried while it has retries left, and is otherwise failed and copied
-    /// to its dead letter queue. Given [`Job`]s or attempts, it is fenced like
+    /// to its dead letter queue. Given [`Job`](crate::Job)s or attempts, it is fenced like
     /// [`PgBoss::complete`].
     pub async fn fail(
         &self,
@@ -322,7 +322,7 @@ impl PgBoss {
             .await
     }
 
-    /// Cancels jobs that have not finished. Given [`Job`]s or attempts, it is fenced like
+    /// Cancels jobs that have not finished. Given [`Job`](crate::Job)s or attempts, it is fenced like
     /// [`PgBoss::complete`].
     pub async fn cancel(
         &self,
@@ -431,7 +431,7 @@ impl PgBoss {
         Ok(CommandResponse::new(ids, affected))
     }
 
-    /// Deletes jobs, whatever their state. Given [`Job`]s or attempts, it only deletes jobs
+    /// Deletes jobs, whatever their state. Given [`Job`](crate::Job)s or attempts, it only deletes jobs
     /// still active under the attempt that was fetched.
     pub async fn delete_job(
         &self,

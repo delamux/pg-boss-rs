@@ -21,7 +21,12 @@ async fn a_rate_limited_worker_starts_no_more_than_its_allowance() {
         .unwrap();
     boss.insert(
         "q",
-        (0..40).map(|n| (Some(json!({ "n": n })), SendOptions::default())),
+        (0..40).map(|n| {
+            (
+                Some(json!({ "n": n })),
+                SendOptions::default(),
+            )
+        }),
     )
     .await
     .unwrap();
@@ -48,7 +53,10 @@ async fn a_rate_limited_worker_starts_no_more_than_its_allowance() {
     tokio::time::sleep(Duration::from_millis(2_500)).await;
     let count = started.load(Ordering::SeqCst);
     // A full bucket of 4, then 4 a second: about 14 in 2.5s, never the whole backlog.
-    assert!(count >= 4, "the worker made progress: {count}");
+    assert!(
+        count >= 4,
+        "the worker made progress: {count}"
+    );
     assert!(count <= 16, "the limit held: {count}");
     boss.stop().await.unwrap();
 }

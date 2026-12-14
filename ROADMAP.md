@@ -123,6 +123,12 @@ current API, so none of them needs a breaking release.
 - [ ] Database backend profiles: CockroachDB (lock-free fetch, no LISTEN/NOTIFY) and Citus
 - [ ] Embedded PostgreSQL for tests behind a feature, the counterpart of upstream's PGlite
 
+## Last: interoperability with Node pg-boss
+
+- [ ] CI test with both libraries on one database: jobs sent by Node and worked by Rust and the
+  other way round, schedules created on one side and run by the other, and each accepting the
+  other's migrations
+
 ## Open questions
 
 - chrono and chrono-tz are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0555, ignored in `deny.toml` for now). Since 0.2.0 they sit behind `src/adapters/time_chrono.rs` and no longer appear in the public API (except the opt-in `chrono` feature), so moving to jiff is an internal change; croner and rrule still take chrono values inside their adapters.

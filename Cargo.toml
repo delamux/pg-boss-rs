@@ -11,7 +11,7 @@ documentation = "https://docs.rs/pg-boss-rs"
 readme = "README.md"
 keywords = ["pg-boss", "postgres", "queue", "job", "worker"]
 categories = ["asynchronous", "database"]
-exclude = ["docker-compose.yaml", "benches/node", "docs"]
+exclude = ["docker-compose.yaml", "benches/node", "docs", "fuzz"]
 
 [lib]
 name = "pg_boss"
@@ -38,12 +38,17 @@ opentelemetry_sdk = { version = "0.33", features = ["testing"] }
 criterion = { version = "0.7", features = ["async_tokio"] }
 metrics-util = { version = "0.20", features = ["debugging"] }
 metrics = "0.24"
+proptest = "1"
 
 [features]
 # Conversions between Timestamp and chrono::DateTime<Utc>.
 chrono = []
 opentelemetry = ["dep:opentelemetry"]
 metrics = ["dep:metrics"]
+
+[lints.rust]
+# `cargo fuzz` builds with `--cfg fuzzing`, which exposes the entry points in src/fuzzing.rs.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [[bench]]
 name = "queue"

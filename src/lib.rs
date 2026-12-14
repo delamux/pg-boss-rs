@@ -58,6 +58,9 @@ mod drain;
 mod drifter;
 mod error;
 mod events;
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing;
 mod host_metrics;
 mod manager;
 pub mod middleware;

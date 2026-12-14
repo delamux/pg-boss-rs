@@ -119,8 +119,6 @@ current API, so none of them needs a breaking release.
 - [ ] `pg-boss-server`, one static binary built on axum:
   - [ ] HTTP API with an OpenAPI spec, method allow and deny lists, basic auth and CORS
     (upstream's proxy)
-  - [ ] Dashboard embedded in the binary: jobs, queues, metrics, schedules, instances (upstream's
-    dashboard)
   - [ ] Prometheus `/metrics` endpoint
 - [ ] Database backend profiles: CockroachDB (lock-free fetch, no LISTEN/NOTIFY) and Citus
 - [ ] Embedded PostgreSQL for tests behind a feature, the counterpart of upstream's PGlite

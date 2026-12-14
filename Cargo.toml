@@ -2,6 +2,7 @@
 name = "pg-boss"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.94"
 license = "MIT"
 description = "A PostgreSQL job queue for Rust, inspired by pg-boss and database-compatible with pg-boss 12.42"
 repository = "https://github.com/delamux/pg-boss-rs"

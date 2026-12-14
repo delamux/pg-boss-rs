@@ -6,8 +6,8 @@ pg-boss-rs covers pg-boss 12.42.0 end to end: jobs, queue policies, workers, flo
 
 - [x] Initial commit on `main`
 - [x] Docs present the project as inspired by pg-boss
-- [ ] GitHub Actions CI with a Postgres 18 service: fmt, clippy (default and `--all-features`), tests, MSRV
-- [ ] `cargo-deny` and `cargo-audit` in CI
+- [x] GitHub Actions CI with a Postgres 18 service: fmt, clippy (default and `--all-features`), tests, MSRV
+- [x] `cargo-deny` and `cargo-audit` in CI
 
 ## Phase 1: remaining parity with pg-boss
 

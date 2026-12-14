@@ -168,14 +168,11 @@ impl PgBoss {
     pub fn preview_schedule(
         &self,
         cron: &str,
-        timezone: Option<&str>,
+        timezone: Option<TimeZone>,
         from: Option<Timestamp>,
         count: Option<usize>,
     ) -> Result<Vec<Timestamp>, Error> {
-        let timezone = timezone
-            .map(str::parse::<TimeZone>)
-            .transpose()?
-            .unwrap_or_default();
+        let timezone = timezone.unwrap_or_default();
         let recurrence = ScheduleExpression::parse(cron, timezone)?;
         let count = Some(count.unwrap_or(PREVIEW_DEFAULT_COUNT))
             .filter(|count| (1..=PREVIEW_MAX_COUNT).contains(count))

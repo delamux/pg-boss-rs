@@ -8,7 +8,7 @@ use pg_boss::{MissedPolicy, ScheduleOptions, SchedulePrecision};
 
 // Every weekday at 09:00, Madrid time.
 let options = ScheduleOptions::builder()
-    .timezone("Europe/Madrid")
+    .timezone("Europe/Madrid".parse()?)
     .key("weekday-report")          // several schedules per queue, one per key
     .missed(MissedPolicy::Once)     // after downtime, send one job for the missed runs
     .build()?;
@@ -25,7 +25,7 @@ Scheduling the same queue and key again replaces the schedule.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `timezone` | `UTC` | IANA zone the expression is read in. |
+| `timezone` | `TimeZone::UTC` | Zone the expression is read in, a `TimeZone` parsed from an IANA name. |
 | `key` | `""` | Distinguishes several schedules on one queue. |
 | `missed` | `Skip` | `Skip` sends nothing for occurrences missed while no client ran; `Once` sends one. |
 | `precision` | `Minute` | `Minute`: at most one job a minute. `Second`: cron with seconds, a job per occurrence. |

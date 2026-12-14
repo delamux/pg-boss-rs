@@ -322,7 +322,7 @@ impl ScheduleOptions {
 /// Builder for [`ScheduleOptions`].
 #[derive(Debug, Clone, Default)]
 pub struct ScheduleOptionsBuilder {
-    timezone: Option<String>,
+    timezone: Option<TimeZone>,
     key: Option<String>,
     missed: MissedPolicy,
     precision: SchedulePrecision,
@@ -330,9 +330,9 @@ pub struct ScheduleOptionsBuilder {
 }
 
 impl ScheduleOptionsBuilder {
-    /// IANA timezone the expression is read in, such as `Europe/Madrid`. Defaults to UTC.
-    pub fn timezone(mut self, timezone: impl Into<String>) -> Self {
-        self.timezone = Some(timezone.into());
+    /// Timezone the expression is read in, such as `"Europe/Madrid".parse()?`. Defaults to UTC.
+    pub fn timezone(mut self, timezone: TimeZone) -> Self {
+        self.timezone = Some(timezone);
         self
     }
 
@@ -381,12 +381,8 @@ impl ScheduleOptionsBuilder {
                 rule: "is not supported with second precision",
             });
         }
-        let timezone = self
-            .timezone
-            .map(|name| name.parse::<TimeZone>())
-            .transpose()?;
         Ok(ScheduleOptions {
-            timezone,
+            timezone: self.timezone,
             key: self.key.unwrap_or_default(),
             missed: self.missed,
             precision: self.precision,
@@ -664,9 +660,8 @@ mod tests {
 
     #[test]
     fn rejects_unknown_timezones() {
-        let result = ScheduleOptions::builder().timezone("Mars/Olympus").build();
         assert!(matches!(
-            result,
+            "Mars/Olympus".parse::<TimeZone>(),
             Err(Error::InvalidTimezone(_))
         ));
     }

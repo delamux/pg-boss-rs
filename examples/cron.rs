@@ -19,7 +19,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     let options = ScheduleOptions::builder()
-        .timezone("Europe/Madrid")
+        .timezone("Europe/Madrid".parse()?)
         .build()?;
     boss.schedule(
         "reports",

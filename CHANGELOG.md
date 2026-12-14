@@ -94,8 +94,12 @@ at the edge with `DateTime::<Utc>::from(at)` and `Timestamp::try_from(datetime)?
 `signal.is_cancelled()`. If a library needs a `CancellationToken`, create one and cancel it when
 `cancelled()` resolves.
 
-**Unchanged.** Payloads stay `serde_json::Value` (now also named `Payload`), schedules still
-take the timezone as a name, and the `opentelemetry` and `metrics` features and their builder
+**Timezones.** `ScheduleOptionsBuilder::timezone` and `preview_schedule` take a `TimeZone`
+instead of a name, so an unknown zone fails where it is parsed:
+`.timezone("Europe/Madrid".parse()?)` and `preview_schedule(cron, Some(zone), from, count)`.
+`Schedule::timezone()` still returns the stored name.
+
+**Unchanged.** Payloads stay `serde_json::Value` (now also named `Payload`), and the `opentelemetry` and `metrics` features and their builder
 methods keep their paths.
 
 ## [0.1.0] - 2026-12-14

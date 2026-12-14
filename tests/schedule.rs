@@ -39,7 +39,7 @@ async fn queued(boss: &PgBoss) -> usize {
 async fn stores_and_replaces_a_schedule() {
     let boss = boss_with_queue("schedule_store").await;
     let options = ScheduleOptions::builder()
-        .timezone("Europe/Madrid")
+        .timezone("Europe/Madrid".parse().unwrap())
         .build()
         .unwrap();
     boss.schedule(
@@ -276,7 +276,7 @@ async fn previews_upcoming_occurrences() {
     let next = boss
         .preview_schedule(
             "0 9 * * *",
-            Some("Europe/Madrid"),
+            Some("Europe/Madrid".parse().unwrap()),
             Some(from),
             Some(2),
         )
@@ -331,7 +331,7 @@ async fn sends_a_recurrence_rule() {
     let preview = boss
         .preview_schedule(
             "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0",
-            Some("Europe/Madrid"),
+            Some("Europe/Madrid".parse().unwrap()),
             None,
             Some(3),
         )

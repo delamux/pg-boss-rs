@@ -233,8 +233,13 @@ async fn only_the_claim_holder_sends_every_second() {
             .schedule(true)
             .cron_interval(Duration::from_secs(10))
     };
-    let first = common::fresh_boss_with("sch_lease", configure).await;
-    first
+    // The claim holder reads the second-precision schedules once per lease, as pg-boss does, so
+    // the schedule exists before either client can take the claim.
+    let setup = common::fresh_boss_with("sch_lease", |builder| {
+        builder.schedule(false)
+    })
+    .await;
+    setup
         .create_queue(
             "q",
             QueueOptions::builder().build().unwrap(),
@@ -245,22 +250,24 @@ async fn only_the_claim_holder_sends_every_second() {
         .precision(SchedulePrecision::Second)
         .build()
         .unwrap();
-    first
+    setup
         .schedule("q", "* * * * * *", None, options)
         .await
         .unwrap();
+    let first = common::another_boss("sch_lease", configure).await;
     let second = common::another_boss("sch_lease", configure).await;
 
     tokio::time::sleep(Duration::from_millis(4500)).await;
     second.stop().await.unwrap();
     first.stop().await.unwrap();
-    let schema = first.schema();
+    let schema = setup.schema();
     let (sent, distinct): (i64, i64) = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT count(*), count(DISTINCT date_trunc('second', created_on)) FROM {schema}.job WHERE name = 'q'"
     )))
-    .fetch_one(first.pool())
+    .fetch_one(setup.pool())
     .await
     .unwrap();
+    setup.stop().await.unwrap();
     assert!(sent >= 3, "sent {sent}");
     assert!(sent <= 6, "sent {sent}");
     assert!(distinct >= 3, "distinct {distinct}");

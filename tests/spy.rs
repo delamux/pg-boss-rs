@@ -88,3 +88,67 @@ async fn a_spy_sees_failure_only_once_retries_are_spent() {
     assert_eq!(details.job().retry_count(), 1);
     boss.stop().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_spy_records_inserted_jobs_as_created_from_what_was_sent() {
+    let boss = spied("spy_insert").await;
+    let spy = boss.get_spy("q").unwrap();
+    let taken = pg_boss::JobId::random();
+    boss.send(
+        "q",
+        json!({"n": "first"}),
+        SendOptions::builder().id(taken).build().unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    // A worker already polling may claim the jobs as soon as they land; the created record must
+    // not depend on reading them back before it does.
+    boss.work("q", WorkOptions::default(), |_| async {
+        Ok(Value::Null)
+    })
+    .await
+    .unwrap();
+
+    let ids = boss
+        .insert(
+            "q",
+            [
+                (
+                    Some(json!({"n": "conflict"})),
+                    SendOptions::builder().id(taken).build().unwrap(),
+                ),
+                (
+                    Some(json!({"n": "second"})),
+                    SendOptions::default(),
+                ),
+                (None, SendOptions::default()),
+            ],
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(ids.len(), 2);
+    assert!(!ids.contains(&taken));
+    let second = spy
+        .wait_for_job(
+            |data| data["n"] == "second",
+            SpyState::Created,
+        )
+        .await
+        .unwrap();
+    assert!(ids.contains(&second.id));
+    let empty = ids.iter().find(|id| **id != second.id).copied().unwrap();
+    let without_data = spy
+        .wait_for_job_with_id(empty, SpyState::Created)
+        .await
+        .unwrap();
+    assert_eq!(without_data.data, json!({}));
+    // The skipped job's data is never attributed to the job that already held its id.
+    let first = spy
+        .wait_for_job_with_id(taken, SpyState::Created)
+        .await
+        .unwrap();
+    assert_eq!(first.data, json!({"n": "first"}));
+    boss.stop().await.unwrap();
+}

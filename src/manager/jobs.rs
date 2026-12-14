@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use serde_json::Value;
 
@@ -184,6 +184,32 @@ impl PgBoss {
         let queue = self.queue_cache(&name).await?;
         jobs.iter()
             .try_for_each(|(_, options)| require_singleton_key(&queue, options))?;
+        // A spy records each job from what was sent, matched by id: skipped conflicts shift the
+        // returned ids out of line with the jobs, and reading the jobs back could find a woken
+        // worker already holding one. So every job gets its id here, as the database would.
+        let watched = self.spy(&name).is_some();
+        let jobs: Vec<(Option<Value>, SendOptions)> = match watched {
+            true => jobs
+                .into_iter()
+                .map(|(data, mut options)| {
+                    options.id.get_or_insert_with(JobId::random);
+                    (data, options)
+                })
+                .collect(),
+            false => jobs,
+        };
+        let sent: Option<HashMap<JobId, Option<Value>>> = watched.then(|| {
+            jobs.iter()
+                .filter_map(|(data, options)| {
+                    options.id.map(|id| {
+                        (
+                            id,
+                            data.clone().filter(|value| !value.is_null()),
+                        )
+                    })
+                })
+                .collect()
+        });
         let payload: Vec<Value> = jobs
             .iter()
             .map(|(data, options)| plan::job_payload(data.as_ref(), options, None))
@@ -205,7 +231,11 @@ impl PgBoss {
                 },
             )
             .await?;
-        self.spy_on(&name, &ids).await;
+        if let Some(sent) = sent {
+            ids.iter()
+                .filter_map(|id| sent.get(id).map(|data| (*id, data)))
+                .for_each(|(id, data)| self.spy_created(&name, id, data.as_ref()));
+        }
         Ok(ids)
     }
 

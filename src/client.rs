@@ -7,11 +7,6 @@ use std::{
     time::Duration,
 };
 
-use tokio::{
-    sync::{Notify, watch},
-    task::JoinHandle,
-};
-
 use crate::{
     Error,
     adapters::sql::{self, PgPool},
@@ -24,6 +19,7 @@ use crate::{
     },
     notifier,
     plans::notify,
+    rt::{self, Notify, Task, watch},
     supervisor,
     worker::WorkerHandle,
 };
@@ -135,7 +131,7 @@ struct Inner {
     workers: Mutex<Vec<WorkerHandle>>,
     group_fetch: Mutex<crate::domain::group_fetch::GroupFetchState>,
     handler_batches: Mutex<crate::domain::HandlerBatches>,
-    background: Mutex<Vec<JoinHandle<()>>>,
+    background: Mutex<Vec<Task<()>>>,
     shutdown: watch::Sender<bool>,
     started: AtomicBool,
     stopped: AtomicBool,
@@ -149,7 +145,7 @@ struct Inner {
     bam_claim: Mutex<Option<crate::BamId>>,
     owns_pool: bool,
     /// Held while starting or stopping, so the two never interleave.
-    lifecycle: tokio::sync::Mutex<()>,
+    lifecycle: rt::Mutex<()>,
     /// Set by a stop, so a start waiting between attempts gives up.
     start_cancelled: AtomicBool,
     start_retry: Notify,
@@ -238,13 +234,13 @@ impl PgBoss {
     /// Waits before the next start attempt. False when a stop cancelled the start meanwhile.
     async fn wait_to_retry_start(&self, wait: Duration) -> bool {
         let cancelled = self.inner.start_retry.notified();
-        tokio::pin!(cancelled);
+        let mut cancelled = std::pin::pin!(cancelled);
         cancelled.as_mut().enable();
         if self.inner.start_cancelled.load(Ordering::SeqCst) {
             return false;
         }
-        tokio::select! {
-            () = tokio::time::sleep(wait) => !self.inner.start_cancelled.load(Ordering::SeqCst),
+        rt::select! {
+            () = rt::sleep(wait) => !self.inner.start_cancelled.load(Ordering::SeqCst),
             () = cancelled => false,
         }
     }
@@ -307,7 +303,7 @@ impl PgBoss {
             }
             return Ok(());
         }
-        let deadline = tokio::time::Instant::now() + options.grace();
+        let deadline = rt::Instant::now() + options.grace();
         self.inner.stopped.store(true, Ordering::SeqCst);
         for worker in self.take_workers(|_| true) {
             worker.stop_by(self, Some(deadline)).await;
@@ -326,9 +322,9 @@ impl PgBoss {
                 }
             }
         };
-        if tokio::time::timeout_at(deadline, finished).await.is_err() {
+        if rt::timeout_at(deadline, finished).await.is_err() {
             self.cancel_bam().await;
-            tasks.iter().for_each(JoinHandle::abort);
+            tasks.iter().for_each(Task::abort);
         }
         if self.inner.settings.register_instance {
             crate::registrar::stop(self).await;
@@ -659,7 +655,7 @@ impl PgBoss {
             workers.extend(handles);
         }
         let boss = self.clone();
-        let reaper = tokio::spawn(async move {
+        let reaper = rt::spawn(async move {
             loop {
                 boss.take_workers(|worker| worker.is_stopping() && worker.is_finished());
                 let pending = boss
@@ -671,7 +667,7 @@ impl PgBoss {
                 if !pending {
                     return;
                 }
-                tokio::time::sleep(REAP_EVERY).await;
+                rt::sleep(REAP_EVERY).await;
             }
         });
         if let Ok(mut background) = self.inner.background.lock() {
@@ -788,7 +784,7 @@ impl PgBoss {
     }
 }
 
-fn spawn_flow_resolver(boss: PgBoss) -> JoinHandle<()> {
+fn spawn_flow_resolver(boss: PgBoss) -> Task<()> {
     let every = boss.settings().flow_interval;
     crate::claim_timer::spawn(
         boss,
@@ -803,7 +799,7 @@ fn spawn_flow_resolver(boss: PgBoss) -> JoinHandle<()> {
     )
 }
 
-fn spawn_cache_refresh(boss: PgBoss) -> JoinHandle<()> {
+fn spawn_cache_refresh(boss: PgBoss) -> Task<()> {
     let every = boss.settings().queue_cache_interval;
     every_until_shutdown(boss, every, |boss| async move {
         if let Err(error) = boss.refresh_queue_cache().await {
@@ -813,16 +809,16 @@ fn spawn_cache_refresh(boss: PgBoss) -> JoinHandle<()> {
 }
 
 /// Runs `tick` every `every` until the client stops. The first run waits one interval.
-pub(crate) fn every_until_shutdown<F, Fut>(boss: PgBoss, every: Duration, tick: F) -> JoinHandle<()>
+pub(crate) fn every_until_shutdown<F, Fut>(boss: PgBoss, every: Duration, tick: F) -> Task<()>
 where
     F: Fn(PgBoss) -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send,
 {
     let mut shutdown = boss.shutdown_signal();
-    tokio::spawn(async move {
+    rt::spawn(async move {
         while !*shutdown.borrow() {
-            tokio::select! {
-                () = tokio::time::sleep(every) => tick(boss.clone()).await,
+            rt::select! {
+                () = rt::sleep(every) => tick(boss.clone()).await,
                 _ = shutdown.changed() => {}
             }
         }
@@ -1128,7 +1124,7 @@ impl PgBossBuilder {
                 spies: crate::spy::Spies::default(),
                 bam_claim: Mutex::default(),
                 owns_pool,
-                lifecycle: tokio::sync::Mutex::default(),
+                lifecycle: rt::Mutex::default(),
                 start_cancelled: AtomicBool::new(false),
                 start_retry: Notify::new(),
                 telemetry,
@@ -1260,7 +1256,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn a_bam_interval_under_ten_seconds_is_refused() {
         assert_eq!(
             refused_option(PgBoss::builder().bam_interval(Duration::from_secs(9))),
@@ -1272,7 +1268,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn the_clock_monitor_interval_stays_within_ten_minutes() {
         assert_eq!(
             refused_option(PgBoss::builder().clock_monitor_interval(Duration::from_secs(601))),
@@ -1288,7 +1284,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn listener_heartbeats_need_a_positive_interval() {
         assert_eq!(
             refused_option(PgBoss::builder().notify_heartbeat_interval(Duration::ZERO)),
@@ -1308,7 +1304,7 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn build_rejects_invalid_schema() {
         let result = PgBoss::builder()
             .connection_string("postgres://localhost/db")
@@ -1320,7 +1316,7 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn schema_defaults_to_pgboss() {
         let boss = PgBoss::builder()
             .connection_string("postgres://localhost/db")
@@ -1329,7 +1325,7 @@ mod tests {
         assert_eq!(boss.schema().as_str(), "pgboss");
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn rejects_intervals_out_of_range() {
         let result = PgBoss::builder()
             .connection_string("postgres://localhost/db")

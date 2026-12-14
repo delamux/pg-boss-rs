@@ -28,7 +28,7 @@ async fn echo<T: SqlColumn>(
     .unwrap()
 }
 
-#[tokio::test]
+#[crate::rt::test]
 async fn every_parameter_type_round_trips() {
     let pool = pool().await;
     let at = Timestamp::from_unix_micros(1_700_000_000_123_456).unwrap();
@@ -124,7 +124,7 @@ async fn every_parameter_type_round_trips() {
     );
 }
 
-#[tokio::test]
+#[crate::rt::test]
 async fn a_null_parameter_reads_back_as_none() {
     let pool = pool().await;
     assert_eq!(
@@ -149,7 +149,7 @@ async fn a_null_parameter_reads_back_as_none() {
     );
 }
 
-#[tokio::test]
+#[crate::rt::test]
 async fn reading_null_into_a_required_column_is_an_error() {
     let pool = pool().await;
     let read = Statement::new("SELECT NULL::int4")
@@ -170,7 +170,7 @@ from_row!(Named {
     note[if_present],
 });
 
-#[tokio::test]
+#[crate::rt::test]
 async fn rows_decode_by_name_and_by_position() {
     let pool = pool().await;
     let named: Named = Statement::new("SELECT 1 AS id, 'a' AS type")
@@ -208,7 +208,7 @@ async fn rows_decode_by_name_and_by_position() {
     assert_eq!(all, [1, 2, 3]);
 }
 
-#[tokio::test]
+#[crate::rt::test]
 async fn execute_counts_the_rows_a_statement_touched() {
     let pool = pool().await;
     let mut transaction = sql::begin(&pool).await.unwrap();
@@ -224,7 +224,7 @@ async fn execute_counts_the_rows_a_statement_touched() {
     assert_eq!(inserted, 4);
 }
 
-#[tokio::test]
+#[crate::rt::test]
 async fn server_errors_are_told_apart_through_the_error() {
     let pool = pool().await;
     let error = Statement::new("SELECT 1 / 0")

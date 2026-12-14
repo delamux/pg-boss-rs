@@ -1,7 +1,6 @@
 use std::{collections::HashMap, time::Duration};
 
 use serde_json::{Value, json};
-use tokio::{task::JoinHandle, time::Instant};
 
 use crate::{
     Error, FetchOptions, PgBoss, QueueOptions,
@@ -14,6 +13,7 @@ use crate::{
     },
     manager::{job_from_options, scheduled_job},
     plans::{jobs::insert_jobs, schedule as plan},
+    rt::{self, Instant, Task},
     telemetry::{Attempted, Operation, conventions::attach_carrier},
 };
 
@@ -28,7 +28,7 @@ const SECOND: Duration = Duration::from_secs(1);
 /// client whose claim wins holds the interval: besides the pass, it sends the schedules with
 /// second precision every second until the interval runs out. A refused client retries once the
 /// winner's interval has run out.
-pub(crate) fn spawn(boss: PgBoss) -> JoinHandle<()> {
+pub(crate) fn spawn(boss: PgBoss) -> Task<()> {
     let interval = boss.settings().cron_interval;
     claim_timer::spawn(
         boss,
@@ -75,8 +75,8 @@ async fn hold_lease(boss: &PgBoss, claim: &CronClaim) {
     let mut shutdown = boss.shutdown_signal();
     let mut next = Instant::now() + SECOND;
     while !schedules.is_empty() && next < claim.lease_until() && !*shutdown.borrow() {
-        tokio::select! {
-            () = tokio::time::sleep_until(next) => {}
+        rt::select! {
+            () = rt::sleep_until(next) => {}
             _ = shutdown.changed() => return,
         }
         next += SECOND;
@@ -134,16 +134,16 @@ const INVALID_WARNING_EVERY: Duration = Duration::from_secs(3600);
 
 /// Compares this client's clock with the database's now and then every clock monitor interval,
 /// warning when they drift a minute or more apart.
-pub(crate) fn spawn_clock_monitor(boss: PgBoss) -> JoinHandle<()> {
+pub(crate) fn spawn_clock_monitor(boss: PgBoss) -> Task<()> {
     let mut shutdown = boss.shutdown_signal();
     let every = boss.settings().clock_monitor_interval;
-    tokio::spawn(async move {
+    rt::spawn(async move {
         while !*shutdown.borrow() {
             if let Err(error) = check_clock(&boss).await {
                 boss.event_bus().error("cron", &error);
             }
-            tokio::select! {
-                () = tokio::time::sleep(every) => {}
+            rt::select! {
+                () = rt::sleep(every) => {}
                 _ = shutdown.changed() => {}
             }
         }

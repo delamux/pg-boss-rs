@@ -185,7 +185,7 @@ impl PgBoss {
                 .await?;
             if kept.is_empty() && !given_back.is_empty() && attempt < RACE_RETRIES {
                 attempt += 1;
-                tokio::time::sleep(jitter()).await;
+                crate::rt::sleep(jitter()).await;
                 continue;
             }
             if !given_back.is_empty() {

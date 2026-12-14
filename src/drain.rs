@@ -2,11 +2,10 @@
 
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
-use tokio::{sync::Notify, time::Instant};
-
 use crate::{
     Error, PgBoss,
     domain::{QueueName, WorkerId},
+    rt::{self, Instant, Notify},
 };
 
 /// What a drain saw its workers do.
@@ -128,14 +127,14 @@ impl DrainBoard {
         boss.wake_all_workers();
         let finished = loop {
             let changed = self.changed.notified();
-            tokio::pin!(changed);
+            let mut changed = std::pin::pin!(changed);
             changed.as_mut().enable();
             if self.all_idle(epoch, covers) {
                 break true;
             }
             match deadline {
                 Some(deadline) => {
-                    if tokio::time::timeout_at(deadline, changed).await.is_err() {
+                    if rt::timeout_at(deadline, changed).await.is_err() {
                         break false;
                     }
                 }

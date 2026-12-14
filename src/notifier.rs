@@ -4,7 +4,6 @@
 use std::time::Duration;
 
 use serde_json::json;
-use tokio::{task::JoinHandle, time::Instant};
 
 use crate::{
     Error, PgBoss,
@@ -13,6 +12,7 @@ use crate::{
     domain::{QueueName, WarningType, lifecycle::listen_retry_delay},
     events::Event,
     plans::notify::channel_name,
+    rt::{self, Instant, Task},
 };
 
 const DELAY_SEPARATOR: char = '|';
@@ -38,13 +38,13 @@ struct Session {
 
 /// Listens on the schema's channel and wakes the local workers of each queue it hears about.
 /// A listener that fails is set up again, 1 second later, doubling to at most 30.
-pub(crate) fn spawn(boss: PgBoss) -> JoinHandle<()> {
+pub(crate) fn spawn(boss: PgBoss) -> Task<()> {
     let mut shutdown = boss.shutdown_signal();
-    tokio::spawn(async move {
+    rt::spawn(async move {
         let mut session = Session::default();
         while !*shutdown.borrow() {
             session.attempts += 1;
-            let listened = tokio::select! {
+            let listened = rt::select! {
                 result = listen(&boss, &mut session) => result,
                 _ = shutdown.changed() => Ok(()),
             };
@@ -58,8 +58,8 @@ pub(crate) fn spawn(boss: PgBoss) -> JoinHandle<()> {
             boss.event_bus().error("notify", &error);
             let wait = listen_retry_delay(session.failures);
             session.failures += 1;
-            tokio::select! {
-                () = tokio::time::sleep(wait) => {}
+            rt::select! {
+                () = rt::sleep(wait) => {}
                 _ = shutdown.changed() => {}
             }
         }
@@ -99,9 +99,9 @@ async fn listen(boss: &PgBoss, session: &mut Session) -> Result<(), Error> {
     boss.wake_notify_workers();
     let settings = boss.settings();
     let every = settings.notify_heartbeat_interval;
-    let mut beats = tokio::time::interval_at(Instant::now() + every, every);
+    let mut beats = rt::interval_at(Instant::now() + every, every);
     loop {
-        tokio::select! {
+        rt::select! {
             received = listener.recv() => match received? {
                 Some(payload) => {
                     if let Some((name, delay)) = parse(&payload) {
@@ -123,7 +123,7 @@ async fn heartbeat(
     channel: &str,
     within: Duration,
 ) -> Result<(), Error> {
-    let listening = tokio::time::timeout(
+    let listening = rt::timeout(
         within,
         Statement::new(HEARTBEAT)
             .bind(channel)
@@ -141,8 +141,8 @@ fn wake(boss: &PgBoss, name: QueueName, delay: Option<Duration>) {
         None => boss.wake_workers(&name),
         Some(delay) => {
             let boss = boss.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(delay).await;
+            rt::spawn(async move {
+                rt::sleep(delay).await;
                 boss.wake_workers(&name);
             });
         }

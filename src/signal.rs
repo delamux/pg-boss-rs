@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use tokio_util::sync::CancellationToken;
+use crate::rt::CancellationToken;
 
 /// Why a job's signal was cancelled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -138,7 +138,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn cancelled_resolves_when_tripped() {
         let batch = BatchSignal::default();
         let signal = batch.job();

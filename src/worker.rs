@@ -6,11 +6,6 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use tokio::{
-    sync::{Notify, watch},
-    task::JoinHandle,
-    time::Instant,
-};
 
 use crate::{
     Error, PgBoss,
@@ -21,6 +16,7 @@ use crate::{
     },
     events::WorkerState,
     rows::{JobDetailsRow, JobRow},
+    rt::{self, Instant, Notify, Task, watch},
     signal::{BatchSignal, CancelReason, JobSignal},
 };
 
@@ -91,7 +87,7 @@ pub(crate) struct WorkerHandle {
 struct WorkerLoop {
     id: WorkerId,
     stop: watch::Sender<bool>,
-    task: JoinHandle<()>,
+    task: Task<()>,
     waker: Arc<Notify>,
 }
 
@@ -137,7 +133,7 @@ impl WorkerHandle {
                 WorkerLoop {
                     id: drain_key,
                     stop,
-                    task: tokio::spawn(worker.run(stopped)),
+                    task: rt::spawn(worker.run(stopped)),
                     waker,
                 }
             })
@@ -215,10 +211,9 @@ impl WorkerHandle {
 
     /// Stops the loops and waits for their batches until `deadline`; past it, fails the jobs
     /// still held and ends their handlers.
-    pub(crate) async fn stop_by(self, boss: &PgBoss, deadline: Option<tokio::time::Instant>) {
+    pub(crate) async fn stop_by(self, boss: &PgBoss, deadline: Option<rt::Instant>) {
         self.signal_stop();
-        let mut tasks: Vec<JoinHandle<()>> =
-            self.loops.into_iter().map(|worker| worker.task).collect();
+        let mut tasks: Vec<Task<()>> = self.loops.into_iter().map(|worker| worker.task).collect();
         let finished = async {
             for task in &mut tasks {
                 if let Err(error) = task.await {
@@ -227,7 +222,7 @@ impl WorkerHandle {
             }
         };
         let in_time = match deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline, finished).await.is_ok(),
+            Some(deadline) => rt::timeout_at(deadline, finished).await.is_ok(),
             None => {
                 finished.await;
                 true
@@ -254,7 +249,7 @@ impl WorkerHandle {
                 tracing::error!(%error, queue = %self.name, "failing jobs held at shutdown failed");
             }
         }
-        tasks.iter().for_each(JoinHandle::abort);
+        tasks.iter().for_each(Task::abort);
     }
 }
 
@@ -370,16 +365,16 @@ impl<T: Fetched> Worker<T> {
             let started = Instant::now();
             let epoch = drains.epoch();
             let notified = waker.notified();
-            tokio::pin!(notified);
+            let mut notified = std::pin::pin!(notified);
             notified.as_mut().enable();
             let own_notified = self.own_waker.notified();
-            tokio::pin!(own_notified);
+            let mut own_notified = std::pin::pin!(own_notified);
             own_notified.as_mut().enable();
 
             let allowance = self.allowance();
             if allowance == 0 {
-                tokio::select! {
-                    () = tokio::time::sleep(self.rate_wait().max(MIN_SLEEP)) => {}
+                rt::select! {
+                    () = rt::sleep(self.rate_wait().max(MIN_SLEEP)) => {}
                     _ = stopped.changed() => {}
                 }
                 continue;
@@ -449,8 +444,8 @@ impl<T: Fetched> Worker<T> {
                 false => None,
             };
             let wait = due.map_or(remaining, |due| due.min(remaining));
-            tokio::select! {
-                () = tokio::time::sleep(wait) => {}
+            rt::select! {
+                () = rt::sleep(wait) => {}
                 () = &mut notified => {}
                 () = &mut own_notified => {}
                 _ = stopped.changed() => {}
@@ -498,8 +493,8 @@ impl<T: Fetched> Worker<T> {
             wip.last_job_started_on = Some(Timestamp::now());
         });
         let span = self.boss.telemetry().process(self.name.as_str(), &batch);
-        let mut running = tokio::spawn(span.wrap((self.handler)(claims)));
-        let outcome = match tokio::time::timeout(limit, &mut running).await {
+        let mut running = rt::spawn(span.wrap((self.handler)(claims)));
+        let outcome = match rt::timeout(limit, &mut running).await {
             Ok(Ok(result)) => result.map_err(|error| error_output(&error.to_string())),
             Ok(Err(join_error)) => Err(error_output(&format!(
                 "handler panicked: {join_error}"
@@ -634,7 +629,7 @@ impl<T: Fetched> Worker<T> {
     /// Refreshes the batch's heartbeats, fenced to the attempts fetched. A job the refresh did
     /// not reach is no longer active under this worker's claim, so its signal trips; the rest of
     /// the batch runs on.
-    fn spawn_heartbeat(&self, jobs: &[Job], every: Duration) -> JoinHandle<()> {
+    fn spawn_heartbeat(&self, jobs: &[Job], every: Duration) -> Task<()> {
         let boss = self.boss.clone();
         let name = self.name.clone();
         let every = every.max(MIN_SLEEP);
@@ -642,8 +637,8 @@ impl<T: Fetched> Worker<T> {
             .iter()
             .map(|job| (job.attempt(), job.signal().clone()))
             .collect();
-        tokio::spawn(async move {
-            let mut ticks = tokio::time::interval_at(Instant::now() + every, every);
+        rt::spawn(async move {
+            let mut ticks = rt::interval_at(Instant::now() + every, every);
             loop {
                 ticks.tick().await;
                 let held: Vec<JobAttempt> = claims
@@ -682,7 +677,7 @@ where
     loop {
         match settle().await {
             Err(error) if error.is_connection() => match delays.next() {
-                Some(delay) => tokio::time::sleep(*delay).await,
+                Some(delay) => rt::sleep(*delay).await,
                 None => return Err(error),
             },
             settled => return settled,

@@ -6,10 +6,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::{
+    domain::{BamId, BamStatus, QueueName, Timestamp, WarningType, WorkerId},
+    rt::{Broadcast, RecvError, Subscription},
+};
 use serde_json::Value;
-use tokio::sync::broadcast;
-
-use crate::domain::{BamId, BamStatus, QueueName, Timestamp, WarningType, WorkerId};
 
 /// Events buffered per subscriber; a slower one misses the oldest.
 const CAPACITY: usize = 256;
@@ -121,7 +122,7 @@ pub struct WipData {
 /// oldest and hears about it through [`EventStreamError::Lagged`].
 #[derive(Debug)]
 pub struct EventStream {
-    receiver: broadcast::Receiver<Event>,
+    receiver: Subscription<Event>,
 }
 
 /// Why [`EventStream::recv`] returned no event.
@@ -140,19 +141,17 @@ pub enum EventStreamError {
 impl EventStream {
     /// Waits for the next event.
     pub async fn recv(&mut self) -> Result<Event, EventStreamError> {
-        self.receiver.recv().await.map_err(EventStreamError::from)
+        self.receiver
+            .recv()
+            .await
+            .map_err(EventStreamError::from_recv)
     }
 
     /// The next event if one is buffered, without waiting. `Ok(None)` when there is none yet.
     pub fn try_recv(&mut self) -> Result<Option<Event>, EventStreamError> {
-        match self.receiver.try_recv() {
-            Ok(event) => Ok(Some(event)),
-            Err(broadcast::error::TryRecvError::Empty) => Ok(None),
-            Err(broadcast::error::TryRecvError::Lagged(missed)) => {
-                Err(EventStreamError::Lagged(missed))
-            }
-            Err(broadcast::error::TryRecvError::Closed) => Err(EventStreamError::Closed),
-        }
+        self.receiver
+            .try_recv()
+            .map_err(EventStreamError::from_recv)
     }
 
     /// Another subscription that starts with the events sent from now on.
@@ -163,11 +162,11 @@ impl EventStream {
     }
 }
 
-impl From<broadcast::error::RecvError> for EventStreamError {
-    fn from(error: broadcast::error::RecvError) -> Self {
+impl EventStreamError {
+    pub(crate) fn from_recv(error: RecvError) -> Self {
         match error {
-            broadcast::error::RecvError::Lagged(missed) => EventStreamError::Lagged(missed),
-            broadcast::error::RecvError::Closed => EventStreamError::Closed,
+            RecvError::Lagged(missed) => EventStreamError::Lagged(missed),
+            RecvError::Closed => EventStreamError::Closed,
         }
     }
 }
@@ -175,7 +174,7 @@ impl From<broadcast::error::RecvError> for EventStreamError {
 /// The event channel and the worker progress it reports.
 #[derive(Debug)]
 pub(crate) struct EventBus {
-    sender: broadcast::Sender<Event>,
+    sender: Broadcast<Event>,
     wip: Mutex<HashMap<WorkerId, WipData>>,
     wip_emitted: Mutex<Option<Instant>>,
     warned: Mutex<HashMap<String, Instant>>,
@@ -184,7 +183,7 @@ pub(crate) struct EventBus {
 impl Default for EventBus {
     fn default() -> Self {
         Self {
-            sender: broadcast::channel(CAPACITY).0,
+            sender: Broadcast::new(CAPACITY),
             wip: Mutex::default(),
             wip_emitted: Mutex::default(),
             warned: Mutex::default(),
@@ -201,7 +200,7 @@ impl EventBus {
 
     /// Sends to every subscriber; with none, the event is dropped.
     pub(crate) fn emit(&self, event: Event) {
-        drop(self.sender.send(event));
+        self.sender.send(event);
     }
 
     /// Logs and emits a background failure.

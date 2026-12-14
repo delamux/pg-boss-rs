@@ -8,9 +8,10 @@
 
 use std::{future::Future, time::Duration};
 
-use tokio::{task::JoinHandle, time::Instant};
-
-use crate::{Error, PgBoss};
+use crate::{
+    Error, PgBoss,
+    rt::{self, Instant, Task},
+};
 
 /// When a pass's claim statement returned, and how long after that to claim again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,17 +42,17 @@ pub(crate) fn spawn<F, Fut>(
     interval: Duration,
     first: Duration,
     pass: F,
-) -> JoinHandle<()>
+) -> Task<()>
 where
     F: Fn(PgBoss) -> Fut + Send + 'static,
     Fut: Future<Output = Result<Option<Anchor>, Error>> + Send,
 {
     let mut shutdown = boss.shutdown_signal();
-    tokio::spawn(async move {
+    rt::spawn(async move {
         let mut next = Instant::now() + first;
         while !*shutdown.borrow() {
-            tokio::select! {
-                () = tokio::time::sleep_until(next) => {}
+            rt::select! {
+                () = rt::sleep_until(next) => {}
                 _ = shutdown.changed() => continue,
             }
             let anchor = pass(boss.clone())

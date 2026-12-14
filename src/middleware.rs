@@ -173,7 +173,7 @@ mod tests {
         })
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn runs_layers_in_order_around_the_handler() {
         let log = Arc::new(Mutex::new(Vec::new()));
         let inner = log.clone();
@@ -197,7 +197,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn a_layer_can_short_circuit() {
         let handler = Stack::new()
             .layer(from_fn(|_, _| async {

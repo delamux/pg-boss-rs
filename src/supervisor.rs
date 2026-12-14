@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use tokio::task::JoinHandle;
+use crate::rt::Task;
 
 use crate::{
     Error, PgBoss,
@@ -37,7 +37,7 @@ const BACKLOG_MESSAGE: &str = "Warning: large queue backlog";
 /// from when it ended (see [`claim_timer`]). A pass still running when the next one is due (an
 /// explicit one) makes the background skip, and a skipped or failed pass retries an interval
 /// after it ended.
-pub(crate) fn spawn(boss: PgBoss) -> JoinHandle<()> {
+pub(crate) fn spawn(boss: PgBoss) -> Task<()> {
     let every = boss.settings().supervise_interval;
     claim_timer::spawn(
         boss,

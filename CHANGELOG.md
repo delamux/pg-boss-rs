@@ -10,6 +10,19 @@ it is compatible with.
 
 ## [Unreleased]
 
+### Changed (internal)
+
+- tokio sits behind a runtime port. The crate spawns, sleeps, times out and waits on channels and
+  locks through its own `rt` module (`Task`, `spawn`, `sleep`, `sleep_until`, `interval_at`,
+  `timeout`, `timeout_at`, `Instant`, `Notify`, `Mutex`, `watch`, `oneshot`, and a `Broadcast`
+  with its own errors under `EventStream`); `src/adapters/rt_tokio.rs` implements it on tokio and
+  tokio-util. `select!` is tokio's, re-exported by the adapter, and pinning uses `std::pin::pin!`.
+  `tests/architecture.rs` now confines `tokio` and `tokio_util` to `src/adapters/` too, except
+  in the CLI's `src/bin/`, which keeps `#[tokio::main]`. No behaviour change, and the public API
+  is the same: `JobSignal::token` (deprecated) still returns tokio-util's `CancellationToken`, and
+  `EventStreamError` still converts from tokio's broadcast `RecvError`. Timers still run on
+  tokio's clock, so `tokio::time::pause` keeps driving a client in tests.
+
 ### Fixed
 
 - A transactional worker whose handler settles jobs of its own batch through `boss.on(&mut tx)`

@@ -1,12 +1,17 @@
 //! How the crate's own value types travel through `sqlx`: ids as `uuid`, timestamps as
 //! `timestamptz` (a `timestamp` column, such as `singleton_on`, reads as a UTC wall time).
+//!
+//! PostgreSQL's binary form of both timestamp types is microseconds since 2000-01-01T00:00:00
+//! (UTC for `timestamptz`, the wall time for `timestamp`), the same unit as [`Timestamp`], so
+//! they need only an offset, no date library.
 
-use chrono::{DateTime, NaiveDateTime, Utc};
 use sqlx::{
     Decode, Encode, Postgres, Type,
     encode::IsNull,
     error::BoxDynError,
-    postgres::{PgArgumentBuffer, PgHasArrayType, PgTypeInfo, PgValueRef},
+    postgres::{
+        PgArgumentBuffer, PgHasArrayType, PgTypeInfo, PgValueFormat, PgValueRef, types::Oid,
+    },
 };
 use uuid::Uuid;
 
@@ -53,26 +58,36 @@ uuid_column!(
     JobId, WorkerId, InstanceId, WarningId, BamId
 );
 
+/// `timestamptz`.
+const TIMESTAMPTZ: Oid = Oid(1184);
+/// `timestamptz[]`.
+const TIMESTAMPTZ_ARRAY: Oid = Oid(1185);
+/// `timestamp`.
+const TIMESTAMP: Oid = Oid(1114);
+/// Microseconds from the Unix epoch to PostgreSQL's, 2000-01-01T00:00:00Z.
+const POSTGRES_EPOCH_MICROS: i64 = 946_684_800_000_000;
+
 impl Type<Postgres> for Timestamp {
     fn type_info() -> PgTypeInfo {
-        <DateTime<Utc> as Type<Postgres>>::type_info()
+        PgTypeInfo::with_oid(TIMESTAMPTZ)
     }
 
     fn compatible(ty: &PgTypeInfo) -> bool {
-        <DateTime<Utc> as Type<Postgres>>::compatible(ty)
-            || <NaiveDateTime as Type<Postgres>>::compatible(ty)
+        [TIMESTAMPTZ, TIMESTAMP]
+            .into_iter()
+            .any(|oid| *ty == PgTypeInfo::with_oid(oid))
     }
 }
 
 impl PgHasArrayType for Timestamp {
     fn array_type_info() -> PgTypeInfo {
-        <DateTime<Utc> as PgHasArrayType>::array_type_info()
+        PgTypeInfo::with_oid(TIMESTAMPTZ_ARRAY)
     }
 }
 
 impl Encode<'_, Postgres> for Timestamp {
     fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
-        <DateTime<Utc> as Encode<Postgres>>::encode(time::to_chrono(*self), buf)
+        <i64 as Encode<Postgres>>::encode(self.as_unix_micros() - POSTGRES_EPOCH_MICROS, buf)
     }
 
     fn size_hint(&self) -> usize {
@@ -83,7 +98,22 @@ impl Encode<'_, Postgres> for Timestamp {
 impl<'r> Decode<'r, Postgres> for Timestamp {
     /// Both `timestamptz` and `timestamp` arrive as a UTC wall time.
     fn decode(value: PgValueRef<'r>) -> Result<Self, BoxDynError> {
-        let wall = <NaiveDateTime as Decode<Postgres>>::decode(value)?;
-        time::from_naive_utc(wall).ok_or_else(|| format!("timestamp out of range: {wall}").into())
+        match value.format() {
+            PgValueFormat::Binary => {
+                let since_2000 = <i64 as Decode<Postgres>>::decode(value)?;
+                since_2000
+                    .checked_add(POSTGRES_EPOCH_MICROS)
+                    .and_then(Timestamp::from_unix_micros)
+                    .ok_or_else(|| {
+                        format!("timestamp out of range: {since_2000} microseconds from 2000-01-01")
+                            .into()
+                    })
+            }
+            PgValueFormat::Text => {
+                let text = value.as_str()?;
+                time::parse_sql_text(text)
+                    .ok_or_else(|| format!("timestamp out of range: {text}").into())
+            }
+        }
     }
 }

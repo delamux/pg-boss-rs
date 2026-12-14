@@ -205,3 +205,36 @@ mod tests {
         assert!(RecurrenceRule::parse("FREQ=SOMETIMES", TimeZone::UTC).is_err());
     }
 }
+
+#[cfg(test)]
+mod dst_probe {
+    use super::*;
+    use crate::domain::CronExpression;
+
+    fn at(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn dst_probe() {
+        let madrid: TimeZone = "Europe/Madrid".parse().unwrap();
+        let show = |label: &str, v: Vec<Timestamp>| {
+            println!("{label}: {}", v.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(" "))
+        };
+        for cron in ["30 2 * * *", "0 * * * *", "0 2 * * *", "0 3 * * *", "*/30 * * * *"] {
+            let c = CronExpression::try_from(cron).unwrap();
+            show(&format!("cron {cron} spring"), c.upcoming(madrid, at("2026-03-28T23:00:00Z"), 5));
+            show(&format!("cron {cron} fall"), c.upcoming(madrid, at("2026-10-24T23:00:00Z"), 6));
+            println!("cron {cron} prev spring {:?}", c.previous(madrid, at("2026-03-28T00:00:00Z"), at("2026-03-29T01:59:00Z")));
+            println!("cron {cron} prev fall {:?}", c.previous(madrid, at("2026-10-24T00:00:00Z"), at("2026-10-25T01:45:00Z")));
+            println!("cron {cron} prev fall2 {:?}", c.previous(madrid, at("2026-10-24T00:00:00Z"), at("2026-10-25T00:45:00Z")));
+        }
+        for rule in ["FREQ=DAILY;BYHOUR=2;BYMINUTE=30;BYSECOND=0", "FREQ=HOURLY", "FREQ=MINUTELY;INTERVAL=30", "DTSTART;TZID=Europe/Madrid:20260320T023000\nRRULE:FREQ=DAILY", "FREQ=WEEKLY;BYDAY=SU;BYHOUR=2;BYMINUTE=30;BYSECOND=0"] {
+            let r = RecurrenceRule::parse(rule, madrid).unwrap();
+            show(&format!("rrule {rule:?} spring"), r.upcoming(madrid, at("2026-03-28T23:00:00Z"), 5));
+            show(&format!("rrule {rule:?} fall"), r.upcoming(madrid, at("2026-10-24T23:00:00Z"), 6));
+            println!("rrule {rule:?} prev spring {:?}", r.previous(madrid, at("2026-03-28T00:00:00Z"), at("2026-03-29T01:59:00Z")));
+            println!("rrule {rule:?} prev fall {:?}", r.previous(madrid, at("2026-10-24T00:00:00Z"), at("2026-10-25T01:45:00Z")));
+        }
+    }
+}

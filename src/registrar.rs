@@ -46,6 +46,8 @@ pub(crate) struct Registration {
     name: Option<String>,
     started_on: Mutex<Option<DateTime<Utc>>>,
     sampler: Sampler,
+    /// The `start` attempt this registration comes from, counted from 1.
+    start_attempt: std::sync::atomic::AtomicU32,
 }
 
 impl Registration {
@@ -55,7 +57,25 @@ impl Registration {
             name,
             started_on: Mutex::new(None),
             sampler: Sampler::default(),
+            start_attempt: std::sync::atomic::AtomicU32::new(1),
         }
+    }
+
+    /// Records which `start` attempt registers this client.
+    pub(crate) fn set_start_attempt(&self, attempt: u32) {
+        self.start_attempt.store(
+            attempt,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    /// The attempt worth recording: only one past the first.
+    fn retried_start(&self) -> Option<u32> {
+        Some(
+            self.start_attempt
+                .load(std::sync::atomic::Ordering::Relaxed),
+        )
+        .filter(|attempt| *attempt > 1)
     }
 
     fn started_on(&self) -> Option<DateTime<Utc>> {
@@ -327,6 +347,18 @@ fn group_concurrency(limits: &GroupConcurrency) -> Value {
 
 /// The options this client runs with, named as pg-boss names them, never connection details.
 fn recorded_config(boss: &PgBoss) -> Value {
+    let mut config = configured_options(boss);
+    if let (Some(attempt), Value::Object(map)) = (
+        boss.registration().retried_start(),
+        &mut config,
+    ) {
+        map.insert("startAttempt".into(), json!(attempt));
+    }
+    config
+}
+
+/// The configured options, as pg-boss names them.
+fn configured_options(boss: &PgBoss) -> Value {
     let settings = boss.settings();
     json!({
         "adapter": ADAPTER,

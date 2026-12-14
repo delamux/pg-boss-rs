@@ -198,3 +198,55 @@ async fn old_stats_partitions_are_dropped() {
     let today = chrono::Utc::now().format("queue_stats_%Y%m%d").to_string();
     assert!(partitions.contains(&today));
 }
+
+#[tokio::test]
+async fn a_late_commit_is_trued_up_onto_the_window_that_missed_it() {
+    let schema = "cn_true_up";
+    let boss = common::fresh_boss_with(schema, |builder| {
+        builder.persist_queue_stats(true)
+    })
+    .await;
+    boss.create_queue("q", QueueOptions::default())
+        .await
+        .unwrap();
+    let rearm = format!("UPDATE {schema}.queue SET monitor_on = NULL, monitor_claim_on = NULL");
+    boss.supervise().await.unwrap();
+    sql(
+        &boss,
+        format!(
+            "UPDATE {schema}.queue SET delta_on = now() - interval '20 minutes';
+             UPDATE {schema}.queue_stats SET delta_on = now() - interval '20 minutes';
+             {rearm}"
+        ),
+    )
+    .await;
+    boss.supervise().await.unwrap();
+
+    // Committed after the pass that counted its window, as a long transaction would.
+    let id = boss
+        .send("q", None, SendOptions::default())
+        .await
+        .unwrap()
+        .unwrap();
+    sql(
+        &boss,
+        format!(
+            "UPDATE {schema}.job SET created_on = now() - interval '5 minutes' WHERE id = '{id}';
+             {rearm}"
+        ),
+    )
+    .await;
+    boss.supervise().await.unwrap();
+
+    let history = boss
+        .get_queue_stats("q", QueueStatsOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(history.len(), 3);
+    assert_eq!(
+        history[1].created_delta,
+        Some(1),
+        "the window the job was created in"
+    );
+    assert_eq!(history[0].created_delta, Some(0));
+}

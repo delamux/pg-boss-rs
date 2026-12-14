@@ -55,8 +55,8 @@ mod drain;
 mod drifter;
 mod error;
 mod events;
-mod manager;
 mod host_metrics;
+mod manager;
 pub mod middleware;
 mod migrations;
 mod notifier;
@@ -64,6 +64,7 @@ mod nurse;
 mod plans;
 mod registrar;
 mod rows;
+mod scoped;
 mod signal;
 mod spy;
 mod supervisor;
@@ -80,11 +81,10 @@ pub use domain::{
     JobAttempt, JobDetails, JobGroup, JobOutcome, JobRefs, JobResult, JobSource, JobState,
     JobTarget, JobUpdate, JobUpdateBuilder, KeyMatch, MissedPolicy, OffWorkOptions, Patch, Queue,
     QueueCounts, QueueDeltas, QueueName, QueueOptions, QueueOptionsBuilder, QueuePolicy,
-    RecurrenceRule,
-    RedriveOptions, RedriveOptionsBuilder, RedrivePreview, Schedule, ScheduleKind, ScheduleOptions,
-    ScheduleOptionsBuilder, SchedulePrecision, SchemaName, SendOptions, SendOptionsBuilder,
-    StartAfter, Subscription, UpdateQueueOptions, UpdateQueueOptionsBuilder, UpsertResult,
-    WorkOptions, WorkOptionsBuilder,
+    RecurrenceRule, RedriveOptions, RedriveOptionsBuilder, RedrivePreview, Schedule, ScheduleKind,
+    ScheduleOptions, ScheduleOptionsBuilder, SchedulePrecision, SchemaName, SendOptions,
+    SendOptionsBuilder, StartAfter, Subscription, UpdateQueueOptions, UpdateQueueOptionsBuilder,
+    UpsertResult, WorkOptions, WorkOptionsBuilder,
 };
 pub use domain::{BamEntriesQuery, BamEntry, BamStatus, BamStatusSummary, UnknownBamStatus};
 pub use domain::{
@@ -103,6 +103,7 @@ pub use drain::DrainResult;
 pub use error::Error;
 pub use events::{BamEvent, Event, WipData, WorkerState};
 pub use manager::{JobTransaction, TypedJob};
+pub use scoped::Scoped;
 pub use signal::{CancelReason, JobSignal};
 pub use spy::{JobSpy, SpyJob, SpyState};
 #[cfg(feature = "opentelemetry")]

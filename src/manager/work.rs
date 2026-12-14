@@ -212,7 +212,15 @@ impl PgBoss {
         name: &str,
         jobs: impl Into<JobRefs>,
     ) -> Result<CommandResponse, Error> {
-        let jobs = jobs.into();
+        self.touch_on(&mut self.pool(), name, jobs.into()).await
+    }
+
+    pub(crate) async fn touch_on(
+        &self,
+        db: &mut impl crate::db::Db,
+        name: &str,
+        jobs: JobRefs,
+    ) -> Result<CommandResponse, Error> {
         let name = QueueName::try_from(name)?;
         let queue = self.queue_cache(&name).await?;
         let sql = plan::touch_jobs(
@@ -220,7 +228,7 @@ impl PgBoss {
             queue.table(),
             jobs.fence().is_some(),
         );
-        self.settle_command(sql, &queue, &jobs, None).await
+        self.settle_command(db, sql, &queue, &jobs, None).await
     }
 
     pub(crate) async fn next_deferred_delay(&self, name: &QueueName) -> Option<Duration> {

@@ -122,3 +122,56 @@ async fn long_quiet_rows_are_deleted_and_paging_follows_start_order() {
     );
     assert!(InstancesQuery::new(None, Some(0)).is_err());
 }
+
+#[tokio::test]
+async fn a_start_that_took_retries_records_its_attempt() {
+    let schema = "cn_start_attempt";
+    let pool = common::pool().await;
+    common::drop_schema(&pool, schema).await;
+    let late = pg_boss::PgBoss::builder()
+        .pool(pool)
+        .schema(schema)
+        .migrate(false)
+        .supervise(false)
+        .schedule(false)
+        .listen_notify(false)
+        .build()
+        .unwrap();
+    let mut events = late.events();
+    let starting = tokio::spawn({
+        let late = late.clone();
+        async move {
+            late.start_with(
+                pg_boss::StartOptions::default().attempts(std::num::NonZeroU32::new(3).unwrap()),
+            )
+            .await
+        }
+    });
+    loop {
+        match events.recv().await.unwrap() {
+            pg_boss::Event::Warning { kind, .. } if kind == "start_retry" => break,
+            _ => {}
+        }
+    }
+    let installer = common::another_boss(schema, |builder| builder).await;
+    starting.await.unwrap().unwrap();
+
+    let instances = late.get_instances(InstancesQuery::default()).await.unwrap();
+    let mine = instances
+        .iter()
+        .find(|instance| instance.id == late.instance_id())
+        .unwrap();
+    // The second attempt, unless the install outlasted the first wait.
+    let attempt = mine.config["startAttempt"].as_u64();
+    assert!(
+        attempt.is_some_and(|attempt| attempt >= 2),
+        "{attempt:?}"
+    );
+    let theirs = instances
+        .iter()
+        .find(|instance| instance.id == installer.instance_id())
+        .unwrap();
+    assert!(theirs.config.get("startAttempt").is_none());
+    late.stop().await.unwrap();
+    installer.stop().await.unwrap();
+}

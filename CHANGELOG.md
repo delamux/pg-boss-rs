@@ -28,4 +28,12 @@ Compatible with pg-boss 12.42.0, schema version 49.
 - Examples: basic, typed, flows, cron, shutdown and transactional.
 - `metrics` feature: the messaging metrics through the `metrics` facade.
 - Criterion benchmarks: `cargo bench --bench queue`.
+- Caller-supplied connections: `PgBoss::on(&mut tx)` returns a `Scoped` handle whose `send`,
+  `insert`, `publish`, `fetch`, settles, edits, `flow`, `schedule` and reads join the caller's
+  transaction (upstream `ConnectionOptions.db`).
+- Throughput true-up: with `persist_queue_stats`, jobs that committed after the pass that counted
+  their window are added back onto the recorded snapshots that missed them.
+- The supervisor's next pass is measured from when its claims were stamped, not from when the
+  pass ended.
+- The instance registry records `startAttempt` for a client that started after retries.
 - CI: fmt, clippy, tests on Postgres 18, MSRV 1.94, docs, cargo-deny and cargo-audit.

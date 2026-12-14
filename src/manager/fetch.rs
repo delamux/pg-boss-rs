@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
-    db::safe,
+    db::{Db, safe},
     domain::{
         FetchOptions, GroupConcurrency, Job, JobDetails, JobFilter, Queue, QueuePolicy,
         group_fetch::{
@@ -50,6 +50,56 @@ impl PgBoss {
         self.telemetry()
             .receive(name, || {
                 self.fetch_untraced(name, options)
+            })
+            .await
+    }
+
+    /// A fetch inside a caller's transaction: one claim statement, then, with group limits, the
+    /// recount and give-back on the same connection. No retry after a race, since the jobs given
+    /// back are the caller's own and it would claim them again, and no local wake, since nothing
+    /// has committed.
+    pub(crate) async fn fetch_inline(
+        &self,
+        connection: &mut sqlx::PgConnection,
+        name: &str,
+        options: FetchOptions,
+    ) -> Result<Vec<Job>, Error> {
+        self.telemetry()
+            .receive(name, || async move {
+                let mut db = connection;
+                let queue = self.queue_for(name).await?;
+                let fetch = Fetch {
+                    policy: queue.policy(),
+                    limit: options.batch_size,
+                    details: false,
+                    ignore_start_after: options.ignore_start_after,
+                    group_limited: options.filter.group_concurrency.is_some(),
+                    trace_context: self.telemetry().enabled(),
+                };
+                let sql = fetch_next_jobs(
+                    self.schema(),
+                    queue.table(),
+                    queue.name(),
+                    fetch,
+                );
+                let claimed = self
+                    .claim_rows(
+                        &mut db,
+                        &queue,
+                        sql,
+                        &options.filter,
+                        Vec::new(),
+                    )
+                    .await
+                    .and_then(decode_claims::<JobRow, Job>)?;
+                let Some(limits) = &options.filter.group_concurrency else {
+                    return Ok(claimed);
+                };
+                let (kept, given_back) = self.recount(&mut db, &queue, claimed, limits).await?;
+                if !given_back.is_empty() {
+                    self.announce_given_back(&mut db, &queue).await?;
+                }
+                Ok(kept)
             })
             .await
     }
@@ -114,22 +164,35 @@ impl PgBoss {
                         queue.name(),
                         fetch,
                     );
-                    self.claim_rows(&queue, sql, &options.filter, Vec::new())
-                        .await
-                        .and_then(decode_claims::<R, T>)?
+                    self.claim_rows(
+                        &mut self.pool(),
+                        &queue,
+                        sql,
+                        &options.filter,
+                        Vec::new(),
+                    )
+                    .await
+                    .and_then(decode_claims::<R, T>)?
                 }
             };
             let Some(limits) = &options.filter.group_concurrency else {
                 return Ok(claimed);
             };
-            let (kept, given_back) = self.recount(&queue, claimed, limits).await?;
+            let (kept, given_back) = self
+                .recount(
+                    &mut self.pool(),
+                    &queue,
+                    claimed,
+                    limits,
+                )
+                .await?;
             if kept.is_empty() && !given_back.is_empty() && attempt < RACE_RETRIES {
                 attempt += 1;
                 tokio::time::sleep(jitter()).await;
                 continue;
             }
             if !given_back.is_empty() {
-                self.announce_given_back(&queue).await?;
+                self.announce_given_back(&mut self.pool(), &queue).await?;
             }
             return Ok(kept);
         }
@@ -156,7 +219,13 @@ impl PgBoss {
             window,
         );
         let rows = self
-            .claim_rows(queue, sql, &options.filter, Vec::new())
+            .claim_rows(
+                &mut self.pool(),
+                queue,
+                sql,
+                &options.filter,
+                Vec::new(),
+            )
             .await?;
         let status = rows.first().map(window_status).transpose()?;
         let first = decode_claims::<R, T>(rows)?;
@@ -231,7 +300,13 @@ impl PgBoss {
                     rest_fetch,
                 );
                 let claimed = self
-                    .claim_rows(queue, sql, &filter, Vec::new())
+                    .claim_rows(
+                        &mut self.pool(),
+                        queue,
+                        sql,
+                        &filter,
+                        Vec::new(),
+                    )
                     .await
                     .and_then(decode_claims::<R, T>)?;
                 if claimed.iter().any(|claim| claim.job().group_id().is_none()) {
@@ -269,7 +344,15 @@ impl PgBoss {
                     rest_fetch,
                     &hop,
                 );
-                let rows = self.claim_rows(queue, sql, &filter, params).await?;
+                let rows = self
+                    .claim_rows(
+                        &mut self.pool(),
+                        queue,
+                        sql,
+                        &filter,
+                        params,
+                    )
+                    .await?;
                 let cursor = rows
                     .first()
                     .map(|row| row.try_get::<Option<String>, _>(HOP_CURSOR))
@@ -285,6 +368,7 @@ impl PgBoss {
     /// violation means a concurrent fetch won the same slot, and counts as an empty fetch.
     async fn claim_rows(
         &self,
+        db: &mut impl Db,
         queue: &Queue,
         sql: String,
         filter: &JobFilter,
@@ -301,9 +385,15 @@ impl PgBoss {
             HopParam::Text(text) => query.bind(text),
             HopParam::Int(int) => query.bind(int),
         });
-        match query.fetch_all(self.pool()).await {
+        match query.fetch_all(db.exec()).await {
             Ok(rows) => Ok(rows),
-            Err(error) if sql_state(&error).as_deref() == Some(UNIQUE_VIOLATION) => Ok(Vec::new()),
+            // Inside a caller's transaction the refusal aborted it: report it rather than an
+            // empty fetch the caller could not build on.
+            Err(error)
+                if db.autocommits() && sql_state(&error).as_deref() == Some(UNIQUE_VIOLATION) =>
+            {
+                Ok(Vec::new())
+            }
             Err(error) => Err(self.on_missing_table(queue, error)),
         }
     }
@@ -312,6 +402,7 @@ impl PgBoss {
     /// the claims kept and the ids handed back.
     async fn recount<T: Claimed>(
         &self,
+        db: &mut impl Db,
         queue: &Queue,
         claimed: Vec<T>,
         limits: &GroupConcurrency,
@@ -328,7 +419,7 @@ impl PgBoss {
         ))
         .bind(queue.name().as_str())
         .bind(&groups)
-        .fetch_all(self.pool())
+        .fetch_all(db.exec())
         .await?;
         let running: HashMap<String, u32> = counts
             .into_iter()
@@ -343,7 +434,7 @@ impl PgBoss {
         if excess.is_empty() {
             return Ok((claimed, HashSet::new()));
         }
-        let given_back = self.give_back(queue, &excess).await?;
+        let given_back = self.give_back(db, queue, &excess).await?;
         let kept = claimed
             .into_iter()
             .filter(|claim| !given_back.contains(&claim.job().id()))
@@ -354,24 +445,39 @@ impl PgBoss {
     /// Puts claims back to created. A policy index can refuse one on its way back (a stately key
     /// whose created slot filled since), and one refusal fails the whole statement, so then each
     /// goes back alone and the refused ones stay claimed and run.
-    async fn give_back(&self, queue: &Queue, ids: &[Uuid]) -> Result<HashSet<Uuid>, Error> {
-        let restore = |ids: Vec<Uuid>| async move {
-            sqlx::query(safe(
-                crate::plans::update::restore_jobs(self.schema(), queue.table()),
-            ))
+    async fn give_back(
+        &self,
+        db: &mut impl Db,
+        queue: &Queue,
+        ids: &[Uuid],
+    ) -> Result<HashSet<Uuid>, Error> {
+        let sql = crate::plans::update::restore_jobs(self.schema(), queue.table());
+        let restored = sqlx::query(safe(sql.clone()))
             .bind(queue.name().as_str())
             .bind(ids)
-            .execute(self.pool())
-            .await
-        };
-        match restore(ids.to_vec()).await {
+            .execute(db.exec())
+            .await;
+        match restored {
             Ok(_) => return Ok(ids.iter().copied().collect()),
-            Err(error) if sql_state(&error).as_deref() != Some(UNIQUE_VIOLATION) => {
+            // A caller's transaction is aborted by the refusal: nothing else can run in it.
+            Err(error)
+                if !db.autocommits() || sql_state(&error).as_deref() != Some(UNIQUE_VIOLATION) =>
+            {
                 return Err(error.into());
             }
             Err(_) if ids.len() == 1 => return Ok(HashSet::new()),
             Err(_) => {}
         }
+        let restore = |ids: Vec<Uuid>| {
+            let sql = sql.clone();
+            async move {
+                sqlx::query(safe(sql))
+                    .bind(queue.name().as_str())
+                    .bind(ids)
+                    .execute(self.pool())
+                    .await
+            }
+        };
         let mut given_back = HashSet::new();
         for id in ids {
             match restore(vec![*id]).await {
@@ -390,16 +496,18 @@ impl PgBoss {
 
     /// Claims handed back send no NOTIFY of their own: ask for another round, so the free slot
     /// does not wait out the polling interval.
-    async fn announce_given_back(&self, queue: &Queue) -> Result<(), Error> {
+    async fn announce_given_back(&self, db: &mut impl Db, queue: &Queue) -> Result<(), Error> {
         if queue.notify() && self.settings().listen {
             sqlx::query(safe(notify_queue(
                 self.schema(),
                 queue.name(),
             )))
-            .execute(self.pool())
+            .execute(db.exec())
             .await?;
         }
-        self.wake_workers(queue.name());
+        if db.autocommits() {
+            self.wake_workers(queue.name());
+        }
         Ok(())
     }
 }

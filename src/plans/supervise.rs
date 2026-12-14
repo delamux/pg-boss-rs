@@ -4,6 +4,7 @@ use super::{
     stats::{
         StatsPass, THROUGHPUT_COLUMNS, reading_columns, throughput_assignments, throughput_join,
     },
+    true_up::{TRUE_UP_HORIZON_SECONDS, late_commits_join},
 };
 use crate::domain::SchemaName;
 
@@ -94,8 +95,14 @@ pub(crate) fn cache_queue_stats(schema: &SchemaName, table: &str, pass: StatsPas
     let lagged = format!("({schema}.job_now() - interval '{DELTA_LAG_SECONDS} seconds')");
     let (throughput_columns, throughput_from, throughput_set) = match pass {
         StatsPass::Throughput { reset_seconds } => (
-            format!(",\n        {THROUGHPUT_COLUMNS}"),
-            throughput_join(schema, table, reset_seconds),
+            format!(
+                ",\n        {THROUGHPUT_COLUMNS},\n        COALESCE(true_up.late, false) AS late"
+            ),
+            format!(
+                "{}\n      {}",
+                throughput_join(schema, table, reset_seconds),
+                late_commits_join(schema, table, TRUE_UP_HORIZON_SECONDS),
+            ),
             throughput_assignments().to_string(),
         ),
         StatsPass::Monitor | StatsPass::Refresh => Default::default(),
@@ -120,8 +127,11 @@ pub(crate) fn cache_queue_stats(schema: &SchemaName, table: &str, pass: StatsPas
     };
     let returning = match pass {
         StatsPass::Refresh => reading_columns("queue.monitor_on", "0::float8", "false"),
-        StatsPass::Monitor | StatsPass::Throughput { .. } => {
-            "queue.name, queue.queued_count, queue.warning_queued".to_string()
+        StatsPass::Monitor => {
+            "queue.name, queue.queued_count, queue.warning_queued, false AS late".to_string()
+        }
+        StatsPass::Throughput { .. } => {
+            "queue.name, queue.queued_count, queue.warning_queued, c.late".to_string()
         }
     };
     format!(

@@ -22,7 +22,8 @@ pub(crate) fn literal(value: &str) -> String {
 
 pub(crate) fn advisory_lock_key(schema: &SchemaName, key: Option<&str>) -> String {
     format!(
-        "('x' || encode(sha224((current_database() || '.pgboss.{schema}{key}')::bytea), 'hex'))::bit(64)::bigint",
+        "('x' || encode(sha224((current_database() || '.pgboss.{configured}{key}')::bytea), 'hex'))::bit(64)::bigint",
+        configured = schema.as_str(),
         key = key.unwrap_or_default()
     )
 }
@@ -98,6 +99,14 @@ mod tests {
     fn advisory_lock_key_hashes_schema_and_key() {
         let key = advisory_lock_key(&schema(), Some("create-queue"));
         assert!(key.contains("'.pgboss.pgbosscreate-queue'"));
+    }
+
+    #[test]
+    fn advisory_lock_key_hashes_the_configured_text_like_pg_boss() {
+        let bare = SchemaName::try_from("MySchema").unwrap();
+        let quoted = SchemaName::try_from("\"My Schema\"").unwrap();
+        assert!(advisory_lock_key(&bare, None).contains("'.pgboss.MySchema'"));
+        assert!(advisory_lock_key(&quoted, None).contains("'.pgboss.\"My Schema\"'"));
     }
 
     #[test]

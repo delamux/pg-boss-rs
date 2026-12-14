@@ -42,7 +42,7 @@ pub(crate) async fn start(
 /// installing beside it would leave its jobs out of sight. A probe that cannot run blocks nothing.
 async fn refuse_case_variants(db: &Database, schema: &SchemaName) -> Result<(), Error> {
     let variants: Vec<String> = Statement::new(install::schema_case_variants())
-        .bind(schema.as_str())
+        .bind(schema.resolved())
         .fetch_scalars(&mut db.pool())
         .await
         .unwrap_or_default();

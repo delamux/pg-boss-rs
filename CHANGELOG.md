@@ -10,6 +10,16 @@ it is compatible with.
 
 ## [Unreleased]
 
+### Added
+
+- Schema names as pg-boss reads them. A bare name may hold upper-case letters and is folded to
+  lower case (`MySchema` is the schema `myschema`); a double-quoted name (`"My Schema"`) is used
+  verbatim. `SchemaName::resolved` gives the name in the catalog, and `Display` the identifier
+  as Postgres prints it. The NOTIFY channel and the advisory lock keys still hash the configured
+  text, so they match pg-boss instances on the same schema configured the same way.
+- Property tests for the domain parsers (`proptest`) and cargo-fuzz targets for cron, RRULE,
+  options and timestamps under `fuzz/`, documented in the book.
+
 ### Changed (internal)
 
 - tokio sits behind a runtime port. The crate spawns, sleeps, times out and waits on channels and

@@ -1,6 +1,8 @@
 mod common;
 
-use pg_boss::{FetchOptions, PgBoss, QueueOptions, QueueStatsOptions, SendOptions, StatsBucket};
+use pg_boss::{
+    FetchOptions, PgBoss, QueueOptions, QueueStatsOptions, SendOptions, StatsBucket, Timestamp,
+};
 
 async fn send(boss: &PgBoss, count: usize) {
     for _ in 0..count {
@@ -195,7 +197,10 @@ async fn old_stats_partitions_are_dropped() {
     .await
     .unwrap();
     assert!(!partitions.contains(&"queue_stats_20200101".to_string()));
-    let today = chrono::Utc::now().format("queue_stats_%Y%m%d").to_string();
+    let today = format!(
+        "queue_stats_{}",
+        Timestamp::now().to_rfc3339()[..10].replace('-', "")
+    );
     assert!(partitions.contains(&today));
 }
 

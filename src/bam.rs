@@ -578,7 +578,7 @@ mod tests {
         db.execute_script(format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();
-        db.execute_script(UPSTREAM_V25.replace("mig_template", schema.as_str()))
+        db.execute_script(UPSTREAM_V25.replace("mig_template", &schema.to_string()))
             .await
             .unwrap();
         db.execute_script(format!(

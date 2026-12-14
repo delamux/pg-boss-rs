@@ -2,6 +2,8 @@
 
 use std::ops::RangeInclusive;
 
+use crate::plans::sql::literal;
+
 use crate::domain::{BAM_LIVENESS_GRACE_SECONDS, BamStatus, SchemaName};
 
 const BAM_COLUMNS: &str = "id, name, version, status, queue, table_name, command, error, created_on, started_on, completed_on";
@@ -19,6 +21,7 @@ pub(crate) fn try_set_bam_time(schema: &SchemaName, interval_seconds: u64) -> St
 /// Whether the in-progress row `alias` was abandoned: started long enough ago, and no build holds the
 /// lock a concurrent index build takes on its table.
 fn abandoned(schema: &SchemaName, alias: &str) -> String {
+    let namespace = literal(schema.resolved());
     format!(
         "{alias}.started_on < {schema}.job_now() - interval '{BAM_LIVENESS_GRACE_SECONDS} seconds'
     AND NOT EXISTS (
@@ -27,7 +30,7 @@ fn abandoned(schema: &SchemaName, alias: &str) -> String {
         AND l.granted
         AND l.mode = 'ShareUpdateExclusiveLock'
         AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-        AND l.relation = to_regclass(quote_ident('{schema}') || '.' || quote_ident({alias}.table_name))
+        AND l.relation = to_regclass(quote_ident({namespace}) || '.' || quote_ident({alias}.table_name))
     )"
     )
 }
@@ -143,12 +146,13 @@ pub(crate) fn set_rejected(schema: &SchemaName) -> String {
 
 /// Whether the index named by `$1` is invalid; no row when it does not exist.
 pub(crate) fn index_invalid(schema: &SchemaName) -> String {
+    let namespace = literal(schema.resolved());
     format!(
         "SELECT NOT i.indisvalid AS invalid
     FROM pg_class c
     JOIN pg_index i ON i.indexrelid = c.oid
     JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = '{schema}' AND c.relname = $1"
+    WHERE n.nspname = {namespace} AND c.relname = $1"
     )
 }
 

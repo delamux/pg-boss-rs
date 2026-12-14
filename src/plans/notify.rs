@@ -1,7 +1,10 @@
 use crate::domain::{QueueName, SchemaName};
 
 pub(crate) fn channel(schema: &SchemaName) -> String {
-    format!("('pgboss_' || left(encode(sha224('{schema}'::bytea), 'hex'), 24))")
+    format!(
+        "('pgboss_' || left(encode(sha224('{}'::bytea), 'hex'), 24))",
+        schema.as_str()
+    )
 }
 
 pub(crate) fn channel_name(schema: &SchemaName) -> String {
@@ -33,4 +36,26 @@ pub(crate) fn notify_queue(schema: &SchemaName, name: &QueueName) -> String {
         "SELECT pg_notify({}, '{name}')",
         channel(schema)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hashed_text(raw: &str) -> String {
+        let sql = channel(&SchemaName::try_from(raw).unwrap());
+        let start = sql.find("sha224('").unwrap() + "sha224('".len();
+        sql[start..start + sql[start..].find('\'').unwrap()].to_string()
+    }
+
+    #[test]
+    fn the_channel_hashes_the_configured_text_like_pg_boss() {
+        assert_eq!(hashed_text("pgboss"), "pgboss");
+        assert_eq!(hashed_text("\"pgboss\""), "pgboss");
+        assert_eq!(hashed_text("MySchema"), "MySchema");
+        assert_eq!(
+            hashed_text("\"My Schema\""),
+            "\"My Schema\""
+        );
+    }
 }

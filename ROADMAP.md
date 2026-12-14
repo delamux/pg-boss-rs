@@ -95,8 +95,9 @@ Telemetry and tests:
 - [x] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
 - [x] Spy records for `insert` taken from the sent rows, like `send`, instead of a read-back
 
-- [ ] Property tests and fuzzing for the domain parsers (cron, RRULE, options)
-- [ ] Upper-case schema names
+- [x] Property tests and fuzzing for the domain parsers (cron, RRULE, options)
+- [x] Upper-case schema names: bare names fold to lower case, quoted ones are used verbatim, as in
+  pg-boss
 
 ## Phase 5: what Rust makes possible
 

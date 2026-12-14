@@ -4,24 +4,51 @@ use crate::Error;
 
 const DEFAULT_SCHEMA: &str = "pgboss";
 const MAX_BYTES: usize = 50;
+/// Characters that would end the identifier or a literal early, or be read as a `format()`
+/// specifier, a dollar quote, a schema separator or an escape in the SQL the name goes into.
+const UNSAFE_IN_QUOTES: [char; 6] = ['"', '\'', '%', '$', '.', '\\'];
 
 /// Postgres schema that holds the pg-boss tables. Defaults to `pgboss`.
 ///
-/// Only lower-case bare identifiers (`[a-z_][a-z0-9_]*`, at most 50 bytes) are accepted, so the
-/// name can be written into SQL without quoting and means the same schema to every instance.
+/// Read the way pg-boss reads its `schema` option. A bare name (`[A-Za-z_][A-Za-z0-9_]*`) is
+/// folded to lower case by Postgres, so `MySchema` is the schema `myschema`. A double-quoted name
+/// (`"My Schema"`) is used verbatim; it may not hold `"`, `'`, `%`, `$`, `.`, `\` or control
+/// characters, which would break the SQL it is written into. Either way the schema's own name is
+/// at most 50 bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct SchemaName(String);
+pub struct SchemaName {
+    text: String,
+    resolved: String,
+}
 
 impl SchemaName {
-    /// The name as a string slice.
+    /// The name as configured, with quotes that change nothing dropped. pg-boss derives the
+    /// NOTIFY channel and the advisory lock keys from this text, so instances that share a schema
+    /// must be configured with the same text.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    /// The schema's name in the catalog (`pg_namespace.nspname`): a bare name folded to lower
+    /// case, a quoted one without its quotes.
+    pub fn resolved(&self) -> &str {
+        &self.resolved
+    }
+
+    fn bare(text: &str) -> Self {
+        Self {
+            text: text.to_string(),
+            resolved: text.to_ascii_lowercase(),
+        }
     }
 }
 
 impl Default for SchemaName {
     fn default() -> Self {
-        Self(DEFAULT_SCHEMA.to_string())
+        Self {
+            text: DEFAULT_SCHEMA.to_string(),
+            resolved: DEFAULT_SCHEMA.to_string(),
+        }
     }
 }
 
@@ -29,9 +56,16 @@ impl TryFrom<&str> for SchemaName {
     type Error = Error;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Some(value)
-            .filter(|candidate| candidate.len() <= MAX_BYTES && is_bare_lower_identifier(candidate))
-            .map(|valid| Self(valid.to_string()))
+        let parsed = match unquoted(value) {
+            Some(inner) if is_bare_lower_identifier(inner) => Some(Self::bare(inner)),
+            Some(inner) => is_safe_quoted(inner).then(|| Self {
+                text: value.to_string(),
+                resolved: inner.to_string(),
+            }),
+            None => is_bare_identifier(value).then(|| Self::bare(value)),
+        };
+        parsed
+            .filter(|name| !name.resolved.is_empty() && name.resolved.len() <= MAX_BYTES)
             .ok_or_else(|| Error::InvalidSchemaName(value.to_string()))
     }
 }
@@ -44,18 +78,42 @@ impl TryFrom<String> for SchemaName {
     }
 }
 
+/// The schema as an SQL identifier, the way Postgres prints it: bare when the catalog name is a
+/// lower-case identifier, double-quoted otherwise.
 impl fmt::Display for SchemaName {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
+        match is_bare_lower_identifier(&self.resolved) {
+            true => formatter.write_str(&self.resolved),
+            false => write!(formatter, "\"{}\"", self.resolved),
+        }
     }
 }
 
-fn is_bare_lower_identifier(value: &str) -> bool {
+fn unquoted(value: &str) -> Option<&str> {
+    value
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+}
+
+fn is_bare_identifier(value: &str) -> bool {
     let mut characters = value.chars();
     characters
         .next()
-        .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
-        && characters.all(|rest| rest.is_ascii_lowercase() || rest.is_ascii_digit() || rest == '_')
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && characters.all(|rest| rest.is_ascii_alphanumeric() || rest == '_')
+}
+
+fn is_bare_lower_identifier(value: &str) -> bool {
+    is_bare_identifier(value)
+        && !value
+            .chars()
+            .any(|character| character.is_ascii_uppercase())
+}
+
+fn is_safe_quoted(value: &str) -> bool {
+    !value
+        .chars()
+        .any(|character| UNSAFE_IN_QUOTES.contains(&character) || character.is_control())
 }
 
 #[cfg(test)]
@@ -85,24 +143,86 @@ mod tests {
         ));
     }
 
+    fn schema(raw: &str) -> SchemaName {
+        SchemaName::try_from(raw).unwrap()
+    }
+
+    fn rejected(raw: &str) -> bool {
+        matches!(
+            SchemaName::try_from(raw),
+            Err(Error::InvalidSchemaName(_))
+        )
+    }
+
     #[test]
-    fn rejects_names_that_would_need_quoting() {
-        for raw in [
-            "1abc",
-            "my-schema",
-            "MySchema",
-            "with space",
-            "\"quoted\"",
-            "bad'name",
-        ] {
-            assert!(
-                matches!(
-                    SchemaName::try_from(raw),
-                    Err(Error::InvalidSchemaName(_))
-                ),
-                "expected '{raw}' to be rejected"
+    fn a_bare_name_keeps_its_text_and_resolves_folded_to_lower_case() {
+        let name = schema("PgBoss_Test");
+        assert_eq!(name.as_str(), "PgBoss_Test");
+        assert_eq!(name.to_string(), "pgboss_test");
+        assert_eq!(name.resolved(), "pgboss_test");
+    }
+
+    #[test]
+    fn a_quoted_name_resolves_verbatim() {
+        let name = schema("\"PgBoss Test\"");
+        assert_eq!(name.as_str(), "\"PgBoss Test\"");
+        assert_eq!(name.to_string(), "\"PgBoss Test\"");
+        assert_eq!(name.resolved(), "PgBoss Test");
+    }
+
+    #[test]
+    fn quotes_that_change_nothing_are_dropped() {
+        assert_eq!(schema("\"pgboss\""), schema("pgboss"));
+        assert_eq!(schema("\"pgboss\"").as_str(), "pgboss");
+    }
+
+    #[test]
+    fn its_text_parses_back_to_the_same_name() {
+        for raw in ["pgboss", "PgBoss", "\"PgBoss\"", "\"with space\""] {
+            let name = schema(raw);
+            assert_eq!(schema(name.as_str()), name);
+        }
+    }
+
+    #[test]
+    fn its_identifier_names_the_same_schema() {
+        for raw in ["pgboss", "PgBoss", "\"PgBoss\"", "\"with space\""] {
+            let name = schema(raw);
+            assert_eq!(
+                schema(&name.to_string()).resolved(),
+                name.resolved()
             );
         }
+    }
+
+    #[test]
+    fn rejects_bare_names_that_are_not_identifiers() {
+        for raw in ["1abc", "my-schema", "with space", "bad'name", "\"", "\"\""] {
+            assert!(
+                rejected(raw),
+                "expected {raw:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_quoted_names_with_characters_that_break_the_sql_they_go_into() {
+        for raw in [
+            "\"a\"b\"", "\"a'b\"", "\"a%Ib\"", "\"a$b\"", "\"a.b\"", "\"a\\b\"", "\"a\nb\"",
+        ] {
+            assert!(
+                rejected(raw),
+                "expected {raw:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn measures_the_limit_on_the_resolved_name() {
+        let at_limit = format!("\"{}\"", "A".repeat(MAX_BYTES));
+        let over_limit = format!("\"{}\"", "A".repeat(MAX_BYTES + 1));
+        assert!(SchemaName::try_from(at_limit.as_str()).is_ok());
+        assert!(rejected(&over_limit));
     }
 
     #[test]

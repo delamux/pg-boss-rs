@@ -1,6 +1,9 @@
 //! SQL for vacuum health: the job tables' garbage, the MVCC horizon, and the stats backoff.
 
-use super::job_table::{BASE_JOB_TABLE, COMMON_JOB_TABLE};
+use super::{
+    job_table::{BASE_JOB_TABLE, COMMON_JOB_TABLE},
+    sql::literal,
+};
 use crate::domain::{SchemaName, XminSource};
 
 /// Share of `autovacuum_naptime` the stats aggregate may pin the horizon before the backoff engages.
@@ -14,6 +17,7 @@ const MONITOR_BACKOFF_CAP_SECONDS: u32 = 3600;
 /// per-table reloptions winning over the cluster settings: `name, live, dead, last vacuum (epoch
 /// ms), vacuum age (s), threshold, scale factor, autovacuum enabled`.
 pub(crate) fn job_table_garbage(schema: &SchemaName) -> String {
+    let namespace = literal(schema.resolved());
     format!(
         "SELECT t.relname::text,
       s.n_live_tup,
@@ -31,7 +35,7 @@ pub(crate) fn job_table_garbage(schema: &SchemaName) -> String {
     FROM pg_catalog.pg_class t
     JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
     JOIN pg_catalog.pg_stat_user_tables s ON s.relid = t.oid
-    WHERE n.nspname = '{schema}'
+    WHERE n.nspname = {namespace}
       AND t.relkind = 'r'
       AND t.relname IN (SELECT table_name FROM {schema}.queue UNION SELECT '{BASE_JOB_TABLE}' UNION SELECT '{COMMON_JOB_TABLE}')"
     )
@@ -152,7 +156,7 @@ mod tests {
     fn garbage_is_read_from_the_schema_job_tables() {
         let schema = SchemaName::try_from("vac").unwrap();
         let sql = job_table_garbage(&schema);
-        assert!(sql.contains("n.nspname = 'vac'") && sql.contains("FROM vac.queue"));
+        assert!(sql.contains("n.nspname = E'vac'") && sql.contains("FROM vac.queue"));
     }
 
     #[test]

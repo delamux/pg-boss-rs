@@ -215,7 +215,7 @@ impl SchemaAdmin {
         let body: Option<String> = Statement::new(
             "SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.proname = $2",
         )
-        .bind(self.schema.as_str())
+        .bind(self.schema.resolved())
         .bind(CLOCK_FUNCTION)
         .fetch_optional_scalar(&mut self.db.pool())
         .await?;

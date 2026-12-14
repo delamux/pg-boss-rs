@@ -33,12 +33,12 @@ pub(crate) async fn detect(boss: &PgBoss) -> Result<SchemaDriftReport, Error> {
     let building: BTreeSet<String> = incomplete_index_builds(boss).await;
 
     let mut connection = sql::acquire(boss.pool()).await?;
-    let live = read_catalog(&mut connection, live_schema.as_str()).await?;
+    let live = read_catalog(&mut connection, live_schema.resolved()).await?;
     let (scratch, reference) = reference_catalog(&mut connection, &queues).await?;
     let expected = rename(
         reference,
-        scratch.as_str(),
-        live_schema.as_str(),
+        &scratch.to_string(),
+        &live_schema.to_string(),
     );
     Ok(compare_catalogs(
         &expected, &live, &building,
@@ -98,7 +98,7 @@ async fn reference_catalog(
                 ))
                 .await?;
         }
-        read_catalog(transaction, scratch.as_str()).await
+        read_catalog(transaction, scratch.resolved()).await
     })
     .await?;
     Ok((scratch, catalog))

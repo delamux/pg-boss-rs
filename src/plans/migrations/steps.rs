@@ -2,6 +2,7 @@
 //! so each step keeps the DDL of its own version, even where a later version reshapes the object.
 
 use super::{AsyncCommand, AsyncTarget, Migration, rollbacks, snapshots};
+use crate::plans::sql::literal;
 use crate::{
     domain::{QueuePolicy, SchemaName},
     plans::{
@@ -369,6 +370,7 @@ fn v34(schema: &SchemaName) -> Vec<String> {
 }
 
 fn v35(schema: &SchemaName) -> Vec<String> {
+    let namespace = literal(schema.resolved());
     vec![
         format!(
             "CREATE TABLE {schema}.queue_stats (
@@ -401,7 +403,7 @@ fn v35(schema: &SchemaName) -> Vec<String> {
         IF NOT EXISTS (
           SELECT 1 FROM pg_class c
           JOIN pg_namespace n ON n.oid = c.relnamespace
-          WHERE n.nspname = '{schema}' AND c.relname = part_name
+          WHERE n.nspname = {namespace} AND c.relname = part_name
         ) THEN
           EXECUTE format(
             'CREATE TABLE {schema}.%I PARTITION OF {schema}.queue_stats FOR VALUES FROM (%L) TO (%L)',

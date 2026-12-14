@@ -12,9 +12,10 @@ pub enum Error {
     )]
     InvalidQueueName(String),
 
-    /// The schema name is not a lower-case bare Postgres identifier of at most 50 bytes.
+    /// The schema name is neither a bare identifier nor a safe double-quoted name of at most 50
+    /// bytes.
     #[error(
-        "invalid schema name '{0}': it must be a lower-case bare identifier ([a-z_][a-z0-9_]*) of at most 50 bytes"
+        "invalid schema name '{0}': use a bare identifier ([A-Za-z_][A-Za-z0-9_]*, folded to lower case) or a double-quoted name without \", ', %, $, ., \\ or control characters, of at most 50 bytes"
     )]
     InvalidSchemaName(String),
 

@@ -1,7 +1,10 @@
 //! Job-index bloat detection and rebuild statements. Detection reads only pg_class and pg_stats, so
 //! it needs no extension: a bloated index and a healthy one differ by orders of magnitude there.
 
-use super::job_table::{BASE_JOB_TABLE, COMMON_JOB_TABLE};
+use super::{
+    job_table::{BASE_JOB_TABLE, COMMON_JOB_TABLE},
+    sql::literal,
+};
 use crate::domain::SchemaName;
 
 /// The job tables in scope: `$1` when given, otherwise every queue's table plus the two shared ones,
@@ -31,6 +34,7 @@ fn leaf_indexes_from() -> &'static str {
 /// indexes that are sparse and several times larger than their live entries need, largest first.
 /// A never-analyzed index (reltuples -1) means "unknown", so it is skipped.
 pub(crate) fn bloated_indexes(schema: &SchemaName) -> String {
+    let namespace = literal(schema.resolved());
     format!(
         "SELECT {columns}
     {from}
@@ -42,7 +46,7 @@ pub(crate) fn bloated_indexes(schema: &SchemaName) -> String {
       LEFT JOIN pg_attribute ia ON ia.attrelid = i.oid AND ia.attnum = k.pos::int2
       LEFT JOIN pg_stats xs ON xs.schemaname = n.nspname AND xs.tablename = i.relname AND xs.attname = ia.attname
     ) w ON true
-    WHERE n.nspname = '{schema}'
+    WHERE n.nspname = {namespace}
       AND i.relkind = 'i'
       AND x.indisvalid
       AND {scope}
@@ -59,10 +63,11 @@ pub(crate) fn bloated_indexes(schema: &SchemaName) -> String {
 
 /// `$1` table scope. Every valid leaf job index, largest first: the targets of a forced pass.
 pub(crate) fn job_indexes(schema: &SchemaName) -> String {
+    let namespace = literal(schema.resolved());
     format!(
         "SELECT {columns}
     {from}
-    WHERE n.nspname = '{schema}'
+    WHERE n.nspname = {namespace}
       AND i.relkind = 'i'
       AND x.indisvalid
       AND {scope}
@@ -77,6 +82,7 @@ pub(crate) fn job_indexes(schema: &SchemaName) -> String {
 /// tables no build is running on. `any_owner` keeps the ones this role cannot drop, for a command
 /// list an operator may run as another role.
 pub(crate) fn reindex_leftovers(schema: &SchemaName, any_owner: bool) -> String {
+    let namespace = literal(schema.resolved());
     let owner = match any_owner {
         true => "",
         false => "AND pg_has_role(current_user, i.relowner, 'USAGE')",
@@ -84,7 +90,7 @@ pub(crate) fn reindex_leftovers(schema: &SchemaName, any_owner: bool) -> String 
     format!(
         "SELECT i.relname
     {from}
-    WHERE n.nspname = '{schema}'
+    WHERE n.nspname = {namespace}
       AND i.relkind = 'i'
       AND NOT x.indisvalid
       AND i.relname ~ '_ccnew[0-9]*$'

@@ -418,7 +418,7 @@ pub(crate) fn ensure_queue_stats_partitions(schema: &SchemaName) -> String {
       END LOOP;
     END;
     $$",
-        schema_literal = literal(schema.as_str())
+        schema_literal = literal(schema.resolved())
     )
 }
 

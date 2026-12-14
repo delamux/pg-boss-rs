@@ -306,7 +306,7 @@ pub(crate) fn queue_stats_history_bucketed(
 
 /// Creates the queue_stats day partitions for today and tomorrow (UTC) that are missing.
 pub(crate) fn ensure_queue_stats_partitions(schema: &SchemaName) -> String {
-    let namespace = literal(schema.as_str());
+    let namespace = literal(schema.resolved());
     let ahead = PARTITIONS_AHEAD - 1;
     format!(
         "DO $$
@@ -339,7 +339,7 @@ pub(crate) fn ensure_queue_stats_partitions(schema: &SchemaName) -> String {
 
 /// Drops the queue_stats day partitions older than `days` (UTC).
 pub(crate) fn drop_old_queue_stats_partitions(schema: &SchemaName, days: u32) -> String {
-    let namespace = literal(schema.as_str());
+    let namespace = literal(schema.resolved());
     format!(
         "DO $$
     DECLARE

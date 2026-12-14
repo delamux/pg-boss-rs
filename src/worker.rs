@@ -18,7 +18,7 @@ use crate::{
     Error, PgBoss,
     domain::{
         FetchOptions, Job, JobAttempt, JobDetails, JobRefs, JobResult, LocalGroups, QueueName,
-        Settlement, WarningType, WorkOptions, group_fetch::Claimed,
+        Settlement, TokenBucket, WarningType, WorkOptions, group_fetch::Claimed,
     },
     events::WorkerState,
     rows::{JobDetailsRow, JobRow},
@@ -112,6 +112,12 @@ impl WorkerHandle {
         let groups = Arc::new(Mutex::new(LocalGroups::default()));
         let in_flight = InFlight::default();
         let id = Uuid::new_v4();
+        let rate = options.rate_limit.map(|limit| {
+            Arc::new(Mutex::new(TokenBucket::new(
+                limit,
+                Instant::now().into_std(),
+            )))
+        });
         let loops = (0..options.local_concurrency)
             .map(|_| {
                 let (stop, stopped) = watch::channel(false);
@@ -127,6 +133,7 @@ impl WorkerHandle {
                     drain_key,
                     in_flight: in_flight.clone(),
                     own_waker: waker.clone(),
+                    rate: rate.clone(),
                 };
                 WorkerLoop {
                     id: drain_key,
@@ -261,11 +268,46 @@ struct Worker<T: Fetched> {
     drain_key: Uuid,
     in_flight: InFlight,
     own_waker: Arc<Notify>,
+    rate: Option<Rate>,
 }
 
+/// The token bucket the loops of one `work` call share.
+type Rate = Arc<Mutex<TokenBucket>>;
+
 impl<T: Fetched> Worker<T> {
+    /// Jobs the next fetch may ask for: the batch size, capped by the rate limit's tokens.
+    fn allowance(&self) -> u32 {
+        self.rate.as_ref().and_then(|rate| rate.lock().ok()).map_or(
+            self.options.batch_size,
+            |mut bucket| {
+                bucket.take(
+                    self.options.batch_size,
+                    Instant::now().into_std(),
+                )
+            },
+        )
+    }
+
+    /// Gives back the tokens of jobs a fetch asked for but did not get.
+    fn return_unused(&self, asked: u32, got: usize) {
+        let unused = asked.saturating_sub(u32::try_from(got).unwrap_or(u32::MAX));
+        if let Some(mut bucket) = self.rate.as_ref().and_then(|rate| rate.lock().ok()) {
+            bucket.give_back(unused);
+        }
+    }
+
+    /// How long until the rate limit allows another job.
+    fn rate_wait(&self) -> Duration {
+        self.rate
+            .as_ref()
+            .and_then(|rate| rate.lock().ok())
+            .map_or(Duration::ZERO, |mut bucket| {
+                bucket.until_next(Instant::now().into_std())
+            })
+    }
+
     /// The next fetch: the worker's filter, minus groups at this handle's local limit.
-    fn fetch_options(&self) -> FetchOptions {
+    fn fetch_options(&self, batch_size: u32) -> FetchOptions {
         let mut filter = self.options.filter.clone();
         if let Some(limits) = &self.options.local_group_concurrency {
             let full = self
@@ -276,7 +318,7 @@ impl<T: Fetched> Worker<T> {
             filter.ignore_groups.extend(full);
         }
         FetchOptions {
-            batch_size: self.options.batch_size,
+            batch_size,
             ignore_start_after: false,
             filter,
         }
@@ -335,11 +377,19 @@ impl<T: Fetched> Worker<T> {
             tokio::pin!(own_notified);
             own_notified.as_mut().enable();
 
+            let allowance = self.allowance();
+            if allowance == 0 {
+                tokio::select! {
+                    () = tokio::time::sleep(self.rate_wait().max(MIN_SLEEP)) => {}
+                    _ = stopped.changed() => {}
+                }
+                continue;
+            }
             let fetch = self
                 .boss
                 .claim::<T::Row, T>(
                     self.name.as_str(),
-                    &self.fetch_options(),
+                    &self.fetch_options(allowance),
                     T::DETAILS,
                     self.local_snapshot(),
                 )
@@ -347,6 +397,10 @@ impl<T: Fetched> Worker<T> {
             events.progress(key, |wip| {
                 wip.last_fetched_on = Some(Utc::now())
             });
+            self.return_unused(
+                allowance,
+                fetch.as_ref().map_or(0, Vec::len),
+            );
             let fetched = match fetch {
                 Ok(jobs) if jobs.is_empty() => 0,
                 Ok(jobs) => {

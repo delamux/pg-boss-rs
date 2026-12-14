@@ -20,42 +20,42 @@ Correctness and interoperability:
 - [x] Settle retries on connection errors (250 ms, then 1 s)
 - [x] `complete_with` and `CompleteOptions::include_queued`
 - [ ] Caller-supplied connection or transaction for send, insert, fetch, complete, fail, cancel, update, upsert, flows and schedules (upstream `ConnectionOptions.db`)
-- [ ] Clean up `job_dependency` rows whose jobs were deleted
-- [ ] Group concurrency re-checked after fetch, the excess handed back, and the window/hop fetch for large backlogs
-- [ ] Scheduled jobs: throttle slot pinned to the occurrence time, `singleton_next_slot`, send-it bridge rows and drain for Node instances older than 12.40, `schedule()` checks
-- [ ] `update()` sends NOTIFY
-- [ ] `upsert()` in one transaction with retries on serialization failure
+- [x] Clean up `job_dependency` rows whose jobs were deleted
+- [x] Group concurrency re-checked after fetch, the excess handed back, and the window/hop fetch for large backlogs
+- [x] Scheduled jobs: throttle slot pinned to the occurrence time, `singleton_next_slot`, send-it bridge rows and drain for Node instances older than 12.40, `schedule()` checks
+- [x] `update()` sends NOTIFY
+- [x] `upsert()` in one transaction with retries on serialization failure
 
 Lifecycle, LISTEN and events:
 
-- [ ] LISTEN/NOTIFY: exponential backoff, `listen_notify_unavailable` warning, forced fetch after reconnect, heartbeat, `Listening { attempts }`
-- [ ] Start retries (`StartOptions.attempts`), `start_retry` and `schema_newer` warnings, serialized start/stop, stop guarded when already stopped
-- [ ] `Event::Bam`
-- [ ] `Event::Warning` carries its data
+- [x] LISTEN/NOTIFY: exponential backoff, `listen_notify_unavailable` warning, forced fetch after reconnect, heartbeat, `Listening { attempts }`
+- [x] Start retries (`StartOptions.attempts`), `start_retry` and `schema_newer` warnings, serialized start/stop, stop guarded when already stopped
+- [x] `Event::Bam`
+- [x] `Event::Warning` carries its data
 
 API options and methods:
 
-- [ ] `work` with job details (`include_metadata`)
-- [ ] `burst_when_ready_exceeds`
+- [x] `work` with job details (`include_metadata`)
+- [x] `burst_when_ready_exceeds`
 - [x] `supervise(name, reindex options)`
 - [x] `delete_all_jobs()` with no name, and truncation for partitioned queues
 - [x] Instance registry: crash recount, worker fold, metrics, config labels
 - [x] Queue fields: deltas, wait and run bins, `ready_oldest_seconds`, `singletons_active`, `table`
 - [x] Job details: `blocked`, `blocking`, `pending_dependencies`
-- [ ] `get_queues(names)`, `off_work` without waiting, `notify_worker` by worker id, schedule key filters
+- [x] `get_queues(names)`, `off_work` without waiting, `notify_worker` by worker id, schedule key filters
 
 Behaviour and validation:
 
 - [x] `slow_query` warnings around every maintenance statement
-- [ ] Only the cron claim holder ticks second-precision schedules
-- [ ] Claim timers anchored to the claim, and monitor `trueUp`
-- [ ] Option checks: `bam_interval` at least 10 s, `clock_monitor_interval` 1 to 600 s, fractional percentiles
+- [x] Only the cron claim holder ticks second-precision schedules
+- [ ] Claim timers anchored to the claim (cron, bam and flow done; supervisor and monitor `trueUp` pending)
+- [x] Option checks: `bam_interval` at least 10 s, `clock_monitor_interval` 1 to 600 s, fractional percentiles
 
 Telemetry and tests:
 
-- [ ] `send` span for jobs created by the scheduler, and per-job settle spans
+- [x] `send` span for jobs created by the scheduler, and per-job settle spans
 - [x] Integration test for the `IndexBloat` warning
-- [ ] Injectable `Clock` for time-dependent tests
+- [x] Injectable `Clock` for time-dependent tests
 
 ## Phase 2: Rust ergonomics
 
@@ -67,9 +67,9 @@ Telemetry and tests:
 ## Phase 3: production and publishing
 
 - [x] Throughput and latency benchmarks (criterion)
-- [ ] The same benchmarks against pg-boss on Node.js
+- [ ] The same benchmarks against pg-boss on Node.js (`benches/node`, written; results pending)
 - [x] `metrics` feature that does not require OpenTelemetry
-- [ ] Per-queue rate limit (jobs per second)
+- [x] Per-worker rate limit (`WorkOptions::rate_limit`, a token bucket shared by the worker's loops)
 - [x] CHANGELOG and semver policy
 - [ ] 0.1.0 on crates.io (needs the crate name decided)
 

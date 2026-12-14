@@ -19,6 +19,7 @@ mod queue_name;
 pub(crate) mod queue_options;
 mod queue_policy;
 mod queue_stats;
+mod rate_limit;
 mod recurrence;
 mod redrive;
 mod reindex;
@@ -73,6 +74,8 @@ pub use queue_stats::{
     LatencyPercentile, QueueStats, QueueStatsOptions, QueueStatsOptionsBuilder, StatsAggregate,
     StatsBucket, add_bins, percentile,
 };
+pub use rate_limit::RateLimit;
+pub(crate) use rate_limit::TokenBucket;
 pub use recurrence::RecurrenceRule;
 pub use redrive::{RedriveOptions, RedriveOptionsBuilder, RedrivePreview};
 pub use reindex::{IndexBloat, ReindexOptions, ReindexOptionsBuilder, ReindexReport};

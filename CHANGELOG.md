@@ -12,6 +12,11 @@ it is compatible with.
 
 Compatible with pg-boss 12.42.0, schema version 49.
 
+### Changed
+
+- `delete_all_jobs` returns `Option<u64>`: `None` when a partitioned queue was truncated.
+- `LatencyPercentile::p` is an `f64`, so fractional percentiles such as 99.9 are accepted.
+
 ### Added
 
 - Job queue on PostgreSQL inspired by pg-boss: jobs, queue policies, workers, flows, cron and
@@ -28,4 +33,17 @@ Compatible with pg-boss 12.42.0, schema version 49.
 - Examples: basic, typed, flows, cron, shutdown and transactional.
 - `metrics` feature: the messaging metrics through the `metrics` facade.
 - Criterion benchmarks: `cargo bench --bench queue`.
+- Group concurrency re-checked after fetch, with window and hop fetch for large backlogs;
+  `work_detailed`, `burst_when_ready_exceeds`, `off_work_with`, `notify_worker_by_id` and
+  `get_queues_by_name`.
+- Scheduler: the 12.40 cron statement with send-it bridge rows for older Node instances,
+  `singleton_next_slot`, second-precision ticks only on the claim holder, claim timers, and an
+  injectable `Clock`.
+- Lifecycle: `start_with(StartOptions)` with retries, serialized start and stop, LISTEN backoff
+  and heartbeat, `Event::Bam`, `Event::Warning` with data, NOTIFY from `update()` and an atomic
+  `upsert()`.
+- Maintenance: `supervise_with(SuperviseOptions)`, `delete_every_job`, dependency cleanup,
+  `slow_query` warnings, queue deltas, job dependency fields and a fuller instance registry.
+- `WorkOptions::rate_limit(RateLimit)`: at most so many jobs per period for one worker.
+- A Node.js comparison benchmark in `benches/node`.
 - CI: fmt, clippy, tests on Postgres 18, MSRV 1.94, docs, cargo-deny and cargo-audit.

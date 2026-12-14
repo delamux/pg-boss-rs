@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{GroupConcurrency, JobFilter};
+use super::{GroupConcurrency, JobFilter, RateLimit};
 use crate::Error;
 
 const MIN_POLLING_INTERVAL: Duration = Duration::from_millis(500);
@@ -22,6 +22,7 @@ pub struct WorkOptions {
     pub(crate) filter: JobFilter,
     pub(crate) local_group_concurrency: Option<GroupConcurrency>,
     pub(crate) transaction_timeout: Option<Duration>,
+    pub(crate) rate_limit: Option<RateLimit>,
 }
 
 impl Default for WorkOptions {
@@ -37,6 +38,7 @@ impl Default for WorkOptions {
             filter: JobFilter::default(),
             local_group_concurrency: None,
             transaction_timeout: None,
+            rate_limit: None,
         }
     }
 }
@@ -97,9 +99,16 @@ pub struct WorkOptionsBuilder {
     filter: JobFilter,
     local_group_concurrency: Option<GroupConcurrency>,
     transaction_timeout: Option<Duration>,
+    rate_limit: Option<RateLimit>,
 }
 
 impl WorkOptionsBuilder {
+    /// Starts at most so many jobs per period, across this worker's loops. See [`RateLimit`].
+    pub fn rate_limit(mut self, limit: RateLimit) -> Self {
+        self.rate_limit = Some(limit);
+        self
+    }
+
     /// How often to fetch when no notification arrives. At least 500ms; defaults to 2s.
     pub fn polling_interval(mut self, interval: Duration) -> Self {
         self.polling_interval = Some(interval);
@@ -245,6 +254,7 @@ impl WorkOptionsBuilder {
             filter: self.filter,
             local_group_concurrency: self.local_group_concurrency,
             transaction_timeout: self.transaction_timeout,
+            rate_limit: self.rate_limit,
         })
     }
 }

@@ -27,7 +27,6 @@ mod vacuum;
 mod worker;
 
 pub use client::{PgBoss, PgBossBuilder};
-pub use domain::StopOptions;
 pub use domain::{
     Backoff, CommandResponse, CompleteOptions, CronExpression, DependencyRef, EventName,
     FetchOptions, FetchOptionsBuilder, FindJobs, FindJobsBuilder, FlowJob, GroupConcurrency, Job,
@@ -50,9 +49,10 @@ pub use domain::{
     QueueStatsOptionsBuilder, StatsAggregate, StatsBucket, WarningType, WarningsQuery,
     WarningsQueryBuilder, add_bins, percentile,
 };
+pub use domain::{StartOptions, StopOptions};
 pub use drain::DrainResult;
 pub use error::Error;
-pub use events::{Event, WipData, WorkerState};
+pub use events::{BamEvent, Event, WipData, WorkerState};
 pub use manager::JobTransaction;
 pub use signal::{CancelReason, JobSignal};
 pub use spy::{JobSpy, SpyJob, SpyState};

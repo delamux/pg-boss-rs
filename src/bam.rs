@@ -8,8 +8,24 @@ use crate::{
     Error, PgBoss,
     db::{Database, safe},
     domain::{BAM_CLAIM_LOCK, BamStatus, SchemaName},
+    events::{BamEvent, Event},
     plans::migrations::{self, bam as plan},
 };
+
+impl Claim {
+    /// The event reporting this command at `status`.
+    fn event(&self, status: BamStatus) -> BamEvent {
+        BamEvent {
+            id: self.id,
+            name: self.name.clone(),
+            status,
+            queue: self.queue.clone(),
+            table: self.table_name.clone(),
+            error: None,
+            command_sha256: None,
+        }
+    }
+}
 
 /// A command this instance claimed, with what it needs to run it or give it back.
 #[derive(Debug, sqlx::FromRow)]
@@ -18,6 +34,7 @@ struct Claim {
     name: String,
     version: i32,
     table_name: String,
+    queue: Option<String>,
     command: String,
     /// When this claim started it.
     started_on: DateTime<Utc>,
@@ -73,6 +90,7 @@ pub(crate) async fn run_pending(boss: &PgBoss) -> Result<(), Error> {
                 boss.schema(),
                 || boss.is_stopped(),
                 |claim| boss.set_bam_claim(claim),
+                |event| boss.event_bus().emit(Event::Bam(event)),
             )
             .await
         }
@@ -87,6 +105,7 @@ async fn run_commands(
     schema: &SchemaName,
     stopped: impl Fn() -> bool,
     track: impl Fn(Option<Uuid>),
+    report: impl Fn(BamEvent),
 ) -> Result<(), Error> {
     let mut pending_only = false;
     while !stopped() {
@@ -97,7 +116,7 @@ async fn run_commands(
             return release(db, schema, &claim).await;
         }
         track(Some(claim.id));
-        let ran = run(db, schema, &claim).await;
+        let ran = run(db, schema, &claim, &report).await;
         track(None);
         ran?;
         pending_only = true;
@@ -140,7 +159,12 @@ async fn release(db: &Database, schema: &SchemaName, claim: &Claim) -> Result<()
         .map_err(Error::from)
 }
 
-async fn run(db: &Database, schema: &SchemaName, claim: &Claim) -> Result<(), Error> {
+async fn run(
+    db: &Database,
+    schema: &SchemaName,
+    claim: &Claim,
+    report: &impl Fn(BamEvent),
+) -> Result<(), Error> {
     if !migrations::is_known_command(
         schema,
         claim.version,
@@ -148,9 +172,10 @@ async fn run(db: &Database, schema: &SchemaName, claim: &Claim) -> Result<(), Er
         &claim.table_name,
         &claim.command,
     ) {
-        return reject(db, schema, claim).await;
+        return reject(db, schema, claim, report).await;
     }
     tracing::info!(id = %claim.id, name = %claim.name, table = %claim.table_name, status = %BamStatus::InProgress, "bam");
+    report(claim.event(BamStatus::InProgress));
     match build(db, schema, claim).await {
         Ok(()) => {
             sqlx::query(safe(plan::set_completed(schema)))
@@ -158,6 +183,7 @@ async fn run(db: &Database, schema: &SchemaName, claim: &Claim) -> Result<(), Er
                 .execute(db.pool())
                 .await?;
             tracing::info!(id = %claim.id, name = %claim.name, table = %claim.table_name, status = %BamStatus::Completed, "bam");
+            report(claim.event(BamStatus::Completed));
         }
         Err(failure) => {
             tracing::error!(id = %claim.id, name = %claim.name, table = %claim.table_name, status = %BamStatus::Failed, error = %failure, "bam");
@@ -166,18 +192,36 @@ async fn run(db: &Database, schema: &SchemaName, claim: &Claim) -> Result<(), Er
                 .bind(failure.to_string())
                 .execute(db.pool())
                 .await?;
+            report(BamEvent {
+                error: Some(failure.to_string()),
+                ..claim.event(BamStatus::Failed)
+            });
         }
     }
     Ok(())
 }
 
 /// Records a command that matches no migration as rejected, without running it.
-async fn reject(db: &Database, schema: &SchemaName, claim: &Claim) -> Result<(), Error> {
-    let error: Option<Option<String>> = sqlx::query_scalar(safe(plan::set_rejected(schema)))
-        .bind(claim.id)
-        .fetch_optional(db.pool())
-        .await?;
-    tracing::error!(id = %claim.id, name = %claim.name, table = %claim.table_name, status = %BamStatus::Rejected, error = error.flatten().unwrap_or_default(), "bam");
+async fn reject(
+    db: &Database,
+    schema: &SchemaName,
+    claim: &Claim,
+    report: &impl Fn(BamEvent),
+) -> Result<(), Error> {
+    let rejected: Option<(Option<String>, String)> =
+        sqlx::query_as(safe(plan::set_rejected(schema)))
+            .bind(claim.id)
+            .fetch_optional(db.pool())
+            .await?;
+    let (error, sha256) = rejected.map_or((None, None), |(error, sha256)| {
+        (error, Some(sha256))
+    });
+    tracing::error!(id = %claim.id, name = %claim.name, table = %claim.table_name, status = %BamStatus::Rejected, error = error.clone().unwrap_or_default(), "bam");
+    report(BamEvent {
+        error,
+        command_sha256: sha256,
+        ..claim.event(BamStatus::Rejected)
+    });
     Ok(())
 }
 
@@ -359,11 +403,40 @@ mod tests {
         )
         .await;
 
-        run_commands(&db, &schema, || false, |_| ()).await.unwrap();
+        let events = std::cell::RefCell::new(Vec::new());
+        run_commands(
+            &db,
+            &schema,
+            || false,
+            |_| (),
+            |event| events.borrow_mut().push(event),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(
             status_of(&db, &schema, id).await.0,
             BamStatus::Completed.as_str()
+        );
+        let reported: Vec<(Uuid, BamStatus, String)> = events
+            .into_inner()
+            .into_iter()
+            .map(|event| (event.id, event.status, event.table))
+            .collect();
+        assert_eq!(
+            reported,
+            vec![
+                (
+                    id,
+                    BamStatus::InProgress,
+                    "job_common".to_string()
+                ),
+                (
+                    id,
+                    BamStatus::Completed,
+                    "job_common".to_string()
+                ),
+            ]
         );
         assert!(index_exists(&db, &schema, "job_common_i18").await);
     }
@@ -381,10 +454,25 @@ mod tests {
         )
         .await;
 
-        run_commands(&db, &schema, || false, |_| ()).await.unwrap();
+        let events = std::cell::RefCell::new(Vec::new());
+        run_commands(
+            &db,
+            &schema,
+            || false,
+            |_| (),
+            |event| events.borrow_mut().push(event),
+        )
+        .await
+        .unwrap();
 
         let (status, error, _) = status_of(&db, &schema, id).await;
         assert_eq!(status, BamStatus::Rejected.as_str());
+        let reported = events.into_inner();
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0].status, BamStatus::Rejected);
+        let sha256 = reported[0].command_sha256.clone().unwrap();
+        assert_eq!(sha256.len(), 64);
+        assert!(reported[0].error.as_deref().unwrap().contains(&sha256));
         assert!(
             error
                 .unwrap()
@@ -412,7 +500,9 @@ mod tests {
         )
         .await;
 
-        run_commands(&db, &schema, || false, |_| ()).await.unwrap();
+        run_commands(&db, &schema, || false, |_| (), |_| ())
+            .await
+            .unwrap();
 
         assert_eq!(
             status_of(&db, &schema, id).await.0,
@@ -443,7 +533,9 @@ mod tests {
         )
         .await;
 
-        run_commands(&db, &schema, || false, |_| ()).await.unwrap();
+        run_commands(&db, &schema, || false, |_| (), |_| ())
+            .await
+            .unwrap();
 
         let (status, error, _) = status_of(&db, &schema, id).await;
         assert_eq!(status, BamStatus::Failed.as_str());
@@ -471,6 +563,7 @@ mod tests {
                 checks.set(checks.get() + 1);
                 checks.get() > 1
             },
+            |_| (),
             |_| (),
         )
         .await
@@ -503,7 +596,9 @@ mod tests {
         .unwrap();
         crate::migrations::migrate(&db, &schema, 25).await.unwrap();
 
-        run_commands(&db, &schema, || false, |_| ()).await.unwrap();
+        run_commands(&db, &schema, || false, |_| (), |_| ())
+            .await
+            .unwrap();
 
         let statuses: Vec<String> = sqlx::query_scalar(safe(format!(
             "SELECT DISTINCT status FROM {schema}.bam"

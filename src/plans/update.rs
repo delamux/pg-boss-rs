@@ -12,12 +12,15 @@ fn new_start_after(schema: &SchemaName) -> String {
     )
 }
 
-/// `$1` the update payload. Edits the waiting jobs `target` names and returns their ids.
+/// `$1` the update payload. Edits the waiting jobs `target` names and returns their ids. With
+/// `notify`, sends one NOTIFY when an edited job can run now, or when the edit set `startAfter`
+/// and the job is due within the notify cutoff.
 pub(crate) fn update_jobs(
     schema: &SchemaName,
     table: &str,
     name: &QueueName,
     target: &JobTarget,
+    notify: bool,
 ) -> String {
     let queue = literal(name.as_str());
     let (predicate, ordering) = match target {
@@ -36,6 +39,22 @@ pub(crate) fn update_jobs(
         ),
     };
     let start_after = new_start_after(schema);
+    let tail = match notify {
+        true => format!(
+            ",
+    notified AS (
+      SELECT pg_notify({channel}, {payload})
+      FROM upd, o
+      WHERE upd.start_after <= {schema}.job_now() OR (o.data -> 'startAfter') IS NOT NULL
+      HAVING {due}
+    )
+    SELECT id FROM upd WHERE (SELECT count(*) FROM notified) >= 0",
+            channel = super::notify::channel(schema),
+            payload = super::notify::notify_payload(schema, &queue, "upd.start_after"),
+            due = super::notify::notify_due(schema, "upd.start_after"),
+        ),
+        false => "\n    SELECT id FROM upd".to_string(),
+    };
     let set_if_present = |column: &str, key: &str, cast: &str| {
         format!(
             "{column} = CASE WHEN (o.data -> '{key}') IS NOT NULL THEN (o.data->>'{key}'){cast} ELSE job.{column} END"
@@ -75,13 +94,15 @@ pub(crate) fn update_jobs(
         AND job.state < 'active'
         AND {predicate}
       {ordering}
-    )
-    UPDATE {schema}.{table} job
-    SET {assignments}
-    FROM o
-    WHERE job.id IN (SELECT id FROM target)
-      AND job.state < 'active'
-    RETURNING job.id"
+    ),
+    upd AS (
+      UPDATE {schema}.{table} job
+      SET {assignments}
+      FROM o
+      WHERE job.id IN (SELECT id FROM target)
+        AND job.state < 'active'
+      RETURNING job.id, job.start_after
+    ){tail}"
     )
 }
 

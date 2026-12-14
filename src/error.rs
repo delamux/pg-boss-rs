@@ -114,6 +114,11 @@ pub enum Error {
     #[error("schema drift check failed: {0}")]
     DriftCheck(&'static str),
 
+    /// The LISTEN/NOTIFY listener stopped receiving: its heartbeat timed out, or the session
+    /// no longer listens on the channel. The listener reconnects.
+    #[error("LISTEN/NOTIFY {0}")]
+    ListenerLost(&'static str),
+
     /// The database driver failed.
     #[error(transparent)]
     Database(#[from] sqlx::Error),
@@ -125,6 +130,19 @@ const CONNECTION_SQLSTATES: [&str; 3] = ["57P01", "57P02", "57P03"];
 const CONNECTION_EXCEPTION_CLASS: &str = "08";
 
 impl Error {
+    /// Whether the error is a configuration pg-boss refuses, which fails the same way every time
+    /// and so is not worth another start attempt.
+    pub fn is_configuration(&self) -> bool {
+        matches!(
+            self,
+            Self::InvalidOption { .. }
+                | Self::InvalidSchemaName(_)
+                | Self::InvalidQueueName(_)
+                | Self::MissingConnection
+                | Self::UnsupportedSchemaVersion { .. }
+        )
+    }
+
     /// Whether the error says the connection went away, so the statement can run again on
     /// another connection.
     pub fn is_connection(&self) -> bool {

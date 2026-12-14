@@ -438,10 +438,11 @@ impl Worker {
                     )
                     .await
             }
-            false => self.boss.event_bus().emit(crate::events::Event::Warning {
-                kind: WarningType::HandlerOverrun.as_str().to_string(),
+            false => self.boss.event_bus().warning(
+                &WarningType::HandlerOverrun,
                 message,
-            }),
+                data,
+            ),
         }
     }
 

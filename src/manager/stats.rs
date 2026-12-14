@@ -61,7 +61,7 @@ fn bins(stored: Option<Vec<Option<i32>>>) -> Option<Vec<i64>> {
 impl ReadingRow {
     /// The reading as callers see it. Only `counted` readings, recorded snapshots, carry the
     /// throughput and latency of an interval; the live cache serves gauges alone.
-    fn into_stats(self, counted: bool, percents: Option<&[u8]>) -> QueueStats {
+    fn into_stats(self, counted: bool, percents: Option<&[f64]>) -> QueueStats {
         let when = |value| if counted { value } else { None };
         let wait_bins = if counted { bins(self.wait_bins) } else { None };
         let run_bins = if counted { bins(self.run_bins) } else { None };
@@ -241,11 +241,8 @@ impl PgBoss {
     /// Logs a warning, and writes it to the warning table when `persist_warnings` is on. A failed
     /// write is logged, never returned.
     pub(crate) async fn raise_warning(&self, kind: WarningType, message: &str, data: Value) {
-        tracing::warn!(kind = kind.as_str(), %data, "{message}");
-        self.event_bus().emit(crate::events::Event::Warning {
-            kind: kind.as_str().to_string(),
-            message: message.to_string(),
-        });
+        self.event_bus()
+            .warning(&kind, message.to_string(), data.clone());
         if !self.settings().persist_warnings {
             return;
         }

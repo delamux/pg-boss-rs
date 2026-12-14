@@ -7,10 +7,11 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
+use serde_json::Value;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-use crate::domain::QueueName;
+use crate::domain::{BamStatus, QueueName, WarningType};
 
 /// Events buffered per subscriber; a slower one misses the oldest.
 const CAPACITY: usize = 256;
@@ -34,11 +35,18 @@ pub enum Event {
         kind: String,
         /// What it is about.
         message: String,
+        /// What it is about, for programs: the same data a persisted warning keeps.
+        data: Value,
     },
     /// The workers that have jobs in hand, at most every two seconds.
     Wip(Vec<WipData>),
     /// LISTEN/NOTIFY is connected and wakes workers.
-    Listening,
+    Listening {
+        /// Attempts since `start` it took to establish the listener; 1 when the first did.
+        attempts: u32,
+    },
+    /// A deferred migration command started, finished, failed or was rejected.
+    Bam(BamEvent),
     /// The flow resolver released jobs whose dependencies completed.
     Flow {
         /// Job table the batch was in.
@@ -48,6 +56,25 @@ pub enum Event {
     },
     /// The client stopped.
     Stopped,
+}
+
+/// A deferred migration command changing state, as the `bam` event reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BamEvent {
+    /// The command's row id.
+    pub id: Uuid,
+    /// The command's name.
+    pub name: String,
+    /// What happened to it: in progress, completed, failed or rejected.
+    pub status: BamStatus,
+    /// The queue it builds for, when it is queue specific.
+    pub queue: Option<String>,
+    /// The table it builds on.
+    pub table: String,
+    /// Why it failed or was rejected.
+    pub error: Option<String>,
+    /// SHA-256 of a rejected command's text, in hex.
+    pub command_sha256: Option<String>,
 }
 
 /// Where a worker loop is in its life.
@@ -126,6 +153,16 @@ impl EventBus {
         self.emit(Event::Error {
             source,
             message: error.to_string(),
+        });
+    }
+
+    /// Logs and emits a warning without persisting it.
+    pub(crate) fn warning(&self, kind: &WarningType, message: String, data: Value) {
+        tracing::warn!(kind = kind.as_str(), %data, "{message}");
+        self.emit(Event::Warning {
+            kind: kind.as_str().to_string(),
+            message,
+            data,
         });
     }
 

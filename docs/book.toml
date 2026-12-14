@@ -1,0 +1,20 @@
+[book]
+title = "pg-boss-rs"
+authors = ["Luis del Amo"]
+description = "A PostgreSQL job queue for Rust, inspired by pg-boss"
+language = "en"
+src = "src"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/delamux/pg-boss-rs"
+edit-url-template = "https://github.com/delamux/pg-boss-rs/edit/main/docs/{path}"
+site-url = "/pg-boss-rs/"
+
+[output.html.playground]
+runnable = false
+
+[output.html.fold]
+enable = true
+level = 1

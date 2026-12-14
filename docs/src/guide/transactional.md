@@ -1,0 +1,30 @@
+# Transactional workers
+
+`work_transactional` gives the handler a database transaction. The handler's writes and the
+completion of its jobs commit together, or roll back together.
+
+```rust
+boss.work_transactional("payments", WorkOptions::default(), |jobs, mut tx| async move {
+    let order = jobs[0].data()["order"].as_i64().unwrap_or_default();
+    sqlx::query("INSERT INTO payments VALUES ($1) ON CONFLICT DO NOTHING")
+        .bind(order)
+        .execute(&mut *tx)
+        .await?;
+    // Handing the transaction back commits the insert and the completion as one.
+    Ok((tx, json!({ "paid": order })))
+})
+.await?;
+```
+
+- Returning `Err`, or dropping the transaction, rolls back the handler's writes and fails the
+  jobs as usual.
+- The completion is [fenced](commands.md): if the job's claim was lost while the handler ran
+  (it expired and another worker took it), the transaction rolls back instead of committing a
+  duplicate.
+- The transaction is bounded in time so that a stuck handler cannot hold locks forever: by
+  `transaction_timeout` from the work options, or else by the jobs' `expire_in` plus a margin.
+  It is applied with PostgreSQL's `transaction_timeout` (17+) or, on older servers,
+  `idle_in_transaction_session_timeout`. Jobs that expire after more than 24 hours require an
+  explicit `transaction_timeout`.
+- Each loop holds a pool connection while its handler runs. With many loops, size the pool
+  accordingly; the client warns (`transactional_pool_headroom`) when it looks too small.

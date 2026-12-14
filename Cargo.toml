@@ -8,7 +8,7 @@ description = "A PostgreSQL job queue for Rust, inspired by pg-boss and database
 repository = "https://github.com/delamux/pg-boss-rs"
 keywords = ["pg-boss", "postgres", "queue", "job", "worker"]
 categories = ["asynchronous", "database"]
-exclude = ["docker-compose.yaml", "benches/node"]
+exclude = ["docker-compose.yaml", "benches/node", "docs"]
 
 [dependencies]
 chrono = { version = "0.4.46", features = ["serde"] }

@@ -6,6 +6,8 @@ This is an independent project, not affiliated with or endorsed by pg-boss. It f
 
 > Work in progress. Not yet published on crates.io. See [ROADMAP.md](ROADMAP.md) for what is planned.
 
+**Documentation:** https://delamux.github.io/pg-boss-rs/
+
 ## Features
 
 - **Jobs**: send (delayed, throttled, debounced, singleton, grouped), insert, fetch, complete, fail, cancel, retry, resume, delete, update, upsert, restore, find.

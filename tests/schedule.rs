@@ -236,8 +236,10 @@ async fn deleting_the_queue_drops_its_schedules() {
 
 #[tokio::test]
 async fn second_precision_sends_every_occurrence_from_the_tick() {
+    // The schedule must exist before a claim holder starts: it reads second-precision schedules
+    // once per lease.
     let boss = common::fresh_boss_with("schedule_seconds", |builder| {
-        builder.schedule(true)
+        builder.schedule(false)
     })
     .await;
     boss.create_queue(
@@ -263,9 +265,14 @@ async fn second_precision_sends_every_occurrence_from_the_tick() {
         json!("second")
     );
 
+    let ticker = common::another_boss("schedule_seconds", |builder| {
+        builder.schedule(true)
+    })
+    .await;
     tokio::time::sleep(std::time::Duration::from_millis(3500)).await;
-    boss.stop().await.unwrap();
+    ticker.stop().await.unwrap();
     let sent = queued(&boss).await;
+    boss.stop().await.unwrap();
     assert!(sent >= 2, "sent {sent}");
 }
 

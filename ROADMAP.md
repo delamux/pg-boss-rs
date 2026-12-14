@@ -104,9 +104,9 @@ Telemetry and tests:
 Features a Node library cannot offer, or only with much more effort. Each one sits beside the
 current API, so none of them needs a breaking release.
 
-- [ ] Typed queues: `boss.queue::<Email>("emails")` binds a queue name to its payload type, so
-  `send` and `work` on the handle do not compile with the wrong type; flows with typed child
-  outputs on top of it
+- [x] Typed queues: `boss.queue::<Email>("emails")` binds a queue name to its payload type, so
+  `send` and `work` on the handle do not compile with the wrong type
+- [ ] Typed flows: child outputs typed on top of typed queues
 - [ ] Job leases: `fetch` returns a `#[must_use]` `JobLease` that settles nothing by itself but,
   when dropped unsettled, hands the job back (or fails it) at once instead of waiting for the
   expiration

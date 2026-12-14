@@ -15,4 +15,4 @@ mod work;
 
 pub(crate) use schedule::{job_from_options, scheduled_job};
 pub use transactional::JobTransaction;
-pub use typed::TypedJob;
+pub use typed::{TypedJob, TypedQueue};

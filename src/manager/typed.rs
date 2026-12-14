@@ -1,13 +1,13 @@
 //! A typed layer over the JSON API: payloads and outputs go through serde.
 
-use std::{future::Future, sync::Arc};
+use std::{fmt, future::Future, marker::PhantomData, sync::Arc};
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
     Error, PgBoss,
-    domain::{Job, JobId, JobResult, SendOptions, WorkOptions, WorkerId},
+    domain::{FetchOptions, Job, JobId, JobResult, QueueName, SendOptions, WorkOptions, WorkerId},
     worker::HandlerError,
 };
 
@@ -54,6 +54,16 @@ impl Job {
 }
 
 impl PgBoss {
+    /// The queue `name` bound to the payload type `T`; see [`TypedQueue`]. Checks the name only,
+    /// so the queue need not exist yet.
+    pub fn queue<T>(&self, name: &str) -> Result<TypedQueue<T>, Error> {
+        Ok(TypedQueue {
+            boss: self.clone(),
+            name: QueueName::try_from(name)?,
+            payload: PhantomData,
+        })
+    }
+
     /// Sends a job whose payload is `data` serialized to JSON. See [`PgBoss::send`].
     pub async fn send_typed<T: Serialize + ?Sized>(
         &self,
@@ -109,6 +119,9 @@ impl PgBoss {
                         }
                     },
                 };
+                let rejected = rejected
+                    .into_iter()
+                    .map(|(id, output)| JobResult::failed(id, Some(output)));
                 Ok(accepted.into_iter().chain(rejected).collect())
             }
         })
@@ -116,17 +129,105 @@ impl PgBoss {
     }
 }
 
-/// Jobs whose payload deserializes, and failures for the rest.
-fn partition<T: DeserializeOwned>(jobs: Vec<Job>) -> (Vec<TypedJob<T>>, Vec<JobResult>) {
+/// A queue bound to its payload type, from [`PgBoss::queue`]: sending anything but a `T` does
+/// not compile, and fetched or worked jobs arrive with their payload deserialized into `T`.
+///
+/// ```no_run
+/// # async fn example(boss: pg_boss::PgBoss) -> Result<(), pg_boss::Error> {
+/// #[derive(serde::Serialize, serde::Deserialize)]
+/// struct Email { to: String }
+///
+/// let emails = boss.queue::<Email>("emails")?;
+/// emails.send(&Email { to: "ana@example.com".into() }, Default::default()).await?;
+/// # Ok(()) }
+/// ```
+///
+/// ```compile_fail
+/// # async fn example(boss: pg_boss::PgBoss) -> Result<(), pg_boss::Error> {
+/// # #[derive(serde::Serialize, serde::Deserialize)]
+/// # struct Email { to: String }
+/// #[derive(serde::Serialize)]
+/// struct Sms { to: String }
+///
+/// let emails = boss.queue::<Email>("emails")?;
+/// emails.send(&Sms { to: "+34600000000".into() }, Default::default()).await?;
+/// # Ok(()) }
+/// ```
+pub struct TypedQueue<T> {
+    boss: PgBoss,
+    name: QueueName,
+    payload: PhantomData<fn() -> T>,
+}
+
+impl<T> TypedQueue<T> {
+    /// The queue's name.
+    pub fn name(&self) -> &QueueName {
+        &self.name
+    }
+}
+
+impl<T: Serialize> TypedQueue<T> {
+    /// Sends a job carrying `data`. See [`PgBoss::send`].
+    pub async fn send(&self, data: &T, options: SendOptions) -> Result<Option<JobId>, Error> {
+        self.boss
+            .send_typed(self.name.as_str(), data, options)
+            .await
+    }
+}
+
+impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
+    /// Fetches jobs like [`PgBoss::fetch`]. A fetched job whose payload does not deserialize into
+    /// `T` is failed with a `PayloadError` output and left out, as a typed worker does.
+    pub async fn fetch(&self, options: FetchOptions) -> Result<Vec<TypedJob<T>>, Error> {
+        let jobs = self.boss.fetch(self.name.as_str(), options).await?;
+        let (typed, rejected) = partition(jobs);
+        for (id, output) in rejected {
+            self.boss.fail(self.name.as_str(), id, Some(output)).await?;
+        }
+        Ok(typed)
+    }
+
+    /// Works the queue like [`PgBoss::work_typed`].
+    pub async fn work<R, H, Fut>(&self, options: WorkOptions, handler: H) -> Result<WorkerId, Error>
+    where
+        R: Serialize + Send + 'static,
+        H: Fn(Vec<TypedJob<T>>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<R, HandlerError>> + Send + 'static,
+    {
+        self.boss
+            .work_typed(self.name.as_str(), options, handler)
+            .await
+    }
+}
+
+impl<T> Clone for TypedQueue<T> {
+    fn clone(&self) -> Self {
+        Self {
+            boss: self.boss.clone(),
+            name: self.name.clone(),
+            payload: PhantomData,
+        }
+    }
+}
+
+impl<T> fmt::Debug for TypedQueue<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TypedQueue")
+            .field("name", &self.name)
+            .field("payload", &std::any::type_name::<T>())
+            .finish()
+    }
+}
+
+/// Jobs whose payload deserializes, and the failure output for each of the rest.
+fn partition<T: DeserializeOwned>(jobs: Vec<Job>) -> (Vec<TypedJob<T>>, Vec<(JobId, Value)>) {
     jobs.into_iter().fold(
         (Vec::new(), Vec::new()),
         |(mut typed, mut rejected), job| {
             match job.data_as::<T>() {
                 Ok(data) => typed.push(TypedJob { job, data }),
-                Err(error) => rejected.push(JobResult::failed(
-                    job.id(),
-                    Some(payload_error(&error)),
-                )),
+                Err(error) => rejected.push((job.id(), payload_error(&error))),
             }
             (typed, rejected)
         },
@@ -140,8 +241,6 @@ fn payload_error(error: &Error) -> Value {
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
-
-    use crate::domain::JobOutcome;
 
     use super::*;
 
@@ -174,11 +273,8 @@ mod tests {
         assert_eq!(typed.len(), 1);
         assert_eq!(typed[0].data().to, "a@example.com");
         assert_eq!(rejected.len(), 1);
-        assert_eq!(rejected[0].id, bad_id);
-        assert!(matches!(
-            &rejected[0].outcome,
-            JobOutcome::Failed(Some(output)) if output["name"] == PAYLOAD_ERROR
-        ));
+        assert_eq!(rejected[0].0, bad_id);
+        assert_eq!(rejected[0].1["name"], PAYLOAD_ERROR);
     }
 
     #[test]

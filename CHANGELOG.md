@@ -12,6 +12,10 @@ it is compatible with.
 
 ### Added
 
+- Typed queues: `boss.queue::<T>(name)` returns a `TypedQueue<T>` whose `send` takes only `&T`,
+  so a payload of the wrong type does not compile, and whose `fetch` and `work` deserialize into
+  `T`. A fetched job whose payload does not deserialize is failed with a `PayloadError` output,
+  as typed workers already do.
 - Schema names as pg-boss reads them. A bare name may hold upper-case letters and is folded to
   lower case (`MySchema` is the schema `myschema`); a double-quoted name (`"My Schema"`) is used
   verbatim. `SchemaName::resolved` gives the name in the catalog, and `Display` the identifier

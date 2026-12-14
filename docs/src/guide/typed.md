@@ -3,6 +3,38 @@
 The core API speaks `serde_json::Value`, like pg-boss. On top of it, the typed API serializes
 and deserializes your own types.
 
+## Typed queues
+
+`boss.queue::<T>(name)` binds a queue name to its payload type once. The handle's `send` takes
+only a `&T`, so sending the wrong type to a queue is a compile error rather than a failed job,
+and `fetch` and `work` hand back `TypedJob<T>`. With the `Invoice` and `Charged` types of the
+example under [Per call](#per-call):
+
+```rust
+let invoices = boss.queue::<Invoice>("invoices")?;
+
+invoices.send(&Invoice { customer: "acme".into(), cents: 4_200 }, SendOptions::default())
+    .await?;
+
+invoices.work(WorkOptions::default(), |jobs| async move {
+    let invoice = jobs[0].data();              // &Invoice, inferred from the handle
+    let receipt = charge(&invoice.customer, invoice.cents).await?;
+    Ok::<_, HandlerError>(Charged { receipt })
+})
+.await?;
+
+for job in invoices.fetch(FetchOptions::default()).await? {
+    // job.data() is &Invoice
+}
+```
+
+`boss.queue` checks the name only; create the queue with `create_queue` as usual. The handle is
+cheap to clone and can be stored in your application state. A fetched job whose payload does not
+deserialize is failed with a `PayloadError` output and left out of the result, as in a typed
+worker.
+
+## Per call
+
 ```rust
 use pg_boss::{HandlerError, SendOptions, TypedJob, WorkOptions};
 use serde::{Deserialize, Serialize};

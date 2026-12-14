@@ -9,10 +9,11 @@ use std::{
 };
 
 /// Paths that may only appear under `src/adapters/`, each as a crate path (`name::`) or a `use`.
-const CONFINED: [&str; 8] = [
+const CONFINED: [&str; 9] = [
     "chrono",
     "chrono_tz",
     "croner",
+    "jiff",
     "rrule",
     "opentelemetry",
     "sqlx",

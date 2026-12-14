@@ -86,7 +86,12 @@ Telemetry and tests:
   (`src/rt.rs`), tokio and tokio-util confined to `src/adapters/rt_tokio.rs` (the CLI in
   `src/bin/` excepted), no public API change; the two public tokio types (`JobSignal::token`'s
   `CancellationToken` and `EventStreamError`'s `From` tokio's broadcast `RecvError`) are kept
-- [ ] Time adapter on jiff instead of chrono and chrono-tz (a new `src/adapters/time_*.rs`)
+- [x] Time adapter on jiff instead of chrono and chrono-tz (`src/adapters/time_jiff.rs`); croner
+  works on jiff directly, rrule still pulls chrono and chrono-tz inside its adapter
+- [ ] RRULE engine without chrono, so chrono and chrono-tz leave the dependency tree and the two
+  RUSTSEC ignores go
+- [ ] Hourly and sub-hourly RRULEs skip the repeated hour of a fall-back transition (rrule walks
+  wall-clock time); cron already runs every real hour
 - [x] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
 - [x] Spy records for `insert` taken from the sent rows, like `send`, instead of a read-back
 
@@ -134,6 +139,6 @@ current API, so none of them needs a breaking release.
 
 ## Open questions
 
-- chrono and chrono-tz are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0555, ignored in `deny.toml` for now). Since 0.2.0 they sit behind `src/adapters/time_chrono.rs` and no longer appear in the public API (except the opt-in `chrono` feature), so moving to jiff is an internal change; croner and rrule still take chrono values inside their adapters.
+- chrono and chrono-tz are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0555, ignored in `deny.toml`). Time is on jiff now; they remain only because rrule needs them, and for the opt-in `chrono` interop feature.
 - Whether the typed API replaces or sits beside the `Value` API (proposal: beside it).
 - The xmin horizon test assumes its transaction is the oldest on the server, so CI needs a dedicated database.

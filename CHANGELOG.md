@@ -22,8 +22,16 @@ it is compatible with.
   is the same: `JobSignal::token` (deprecated) still returns tokio-util's `CancellationToken`, and
   `EventStreamError` still converts from tokio's broadcast `RecvError`. Timers still run on
   tokio's clock, so `tokio::time::pause` keeps driving a client in tests.
+- Time runs on jiff instead of chrono and chrono-tz: `src/adapters/time_jiff.rs` replaces
+  `time_chrono.rs`, croner works on jiff values directly, and `tests/architecture.rs` confines
+  `jiff` to `src/adapters/`. Timestamp text and serde output are unchanged across the whole range
+  up to `Timestamp::MAX`, and cron and RRULE keep their daylight-saving behaviour, now pinned by
+  tests for both transitions. chrono and chrono-tz stay in the tree only through rrule, and as
+  an optional dependency for the `chrono` feature, which keeps its conversions.
 
 ### Fixed
+
+- An hourly or sub-hourly RRULE no longer yields the end of a spring-forward gap twice.
 
 - A transactional worker whose handler settles jobs of its own batch through `boss.on(&mut tx)`
   (`complete`, `fail`, `cancel` or `delete_job`) now recognises them, as pg-boss does: those

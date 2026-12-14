@@ -10,7 +10,12 @@ use crate::{
 };
 
 /// The zones a fuzzed schedule is read in, picked by a byte of the input.
-const ZONES: [&str; 4] = ["UTC", "Europe/Madrid", "Australia/Lord_Howe", "America/Santiago"];
+const ZONES: [&str; 4] = [
+    "UTC",
+    "Europe/Madrid",
+    "Australia/Lord_Howe",
+    "America/Santiago",
+];
 
 /// Parses `text` as a schedule expression (cron or a recurrence rule, the way `schedule()` tells
 /// them apart) and walks its occurrences, checking they come in order after the start.
@@ -22,18 +27,31 @@ pub fn schedule(text: &str, zone: u8, start_seconds: i64) {
         return;
     };
     let upcoming = expression.upcoming(timezone, from, 4);
-    assert!(upcoming.iter().all(|at| *at > from), "{text}: {upcoming:?}");
-    assert!(upcoming.windows(2).all(|pair| pair[0] < pair[1]), "{text}: {upcoming:?}");
+    assert!(
+        upcoming.iter().all(|at| *at > from),
+        "{text}: {upcoming:?}"
+    );
+    assert!(
+        upcoming.windows(2).all(|pair| pair[0] < pair[1]),
+        "{text}: {upcoming:?}"
+    );
     let until = from.saturating_add(Duration::from_secs(120));
     let window = expression.occurrences(timezone, from, until);
-    assert!(window.iter().all(|at| *at > from && *at <= until), "{text}: {window:?}");
+    assert!(
+        window.iter().all(|at| *at > from && *at <= until),
+        "{text}: {window:?}"
+    );
     let _ = expression.previous(timezone, Timestamp::MIN, from);
 }
 
 /// Parses `text` as a timestamp and, when it is one, checks the round trip through its display.
 pub fn timestamp(text: &str) {
     if let Ok(instant) = Timestamp::from_str(text) {
-        assert_eq!(instant.to_string().parse::<Timestamp>(), Ok(instant), "{text}");
+        assert_eq!(
+            instant.to_string().parse::<Timestamp>(),
+            Ok(instant),
+            "{text}"
+        );
     }
     let _ = text.parse::<TimeZone>();
 }

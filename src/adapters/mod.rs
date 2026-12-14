@@ -17,6 +17,8 @@ pub(crate) mod time_jiff;
 
 /// The cron engine in use.
 pub(crate) use cron_croner::CronerSchedule as CronEngine;
+#[cfg(feature = "chrono")]
+pub use interop_chrono::TimestampOutOfRange;
 /// The recurrence-rule engine in use.
 pub(crate) use rrule_rrule::RruleSchedule as RuleEngine;
 /// The async runtime in use.
@@ -25,5 +27,3 @@ pub(crate) use rt_tokio as rt;
 pub(crate) use sql_sqlx as sql;
 /// The time adapter in use.
 pub(crate) use time_jiff as time;
-#[cfg(feature = "chrono")]
-pub use interop_chrono::TimestampOutOfRange;

@@ -204,37 +204,94 @@ mod tests {
         assert!(RecurrenceRule::parse("RDATE:20260101T090000Z", TimeZone::UTC).is_err());
         assert!(RecurrenceRule::parse("FREQ=SOMETIMES", TimeZone::UTC).is_err());
     }
-}
 
-#[cfg(test)]
-mod dst_probe {
-    use super::*;
-    use crate::domain::CronExpression;
+    // Europe/Madrid springs forward on 2026-03-29 (02:00 to 03:00, UTC+1 to UTC+2) and falls
+    // back on 2026-10-25 (03:00 to 02:00).
+    const SPRING_EVE: &str = "2026-03-28T23:00:00Z";
+    const FALL_EVE: &str = "2026-10-24T23:00:00Z";
 
-    fn at(text: &str) -> Timestamp {
-        text.parse().unwrap()
+    fn cron_upcoming(expression: &str, from: &str, count: usize) -> Vec<Timestamp> {
+        crate::domain::CronExpression::try_from(expression)
+            .unwrap()
+            .upcoming(madrid(), at(from), count)
+    }
+
+    fn rule_upcoming(rule: &str, from: &str, count: usize) -> Vec<Timestamp> {
+        RecurrenceRule::parse(rule, madrid())
+            .unwrap()
+            .upcoming(madrid(), at(from), count)
     }
 
     #[test]
-    fn dst_probe() {
-        let madrid: TimeZone = "Europe/Madrid".parse().unwrap();
-        let show = |label: &str, v: Vec<Timestamp>| {
-            println!("{label}: {}", v.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(" "))
-        };
-        for cron in ["30 2 * * *", "0 * * * *", "0 2 * * *", "0 3 * * *", "*/30 * * * *"] {
-            let c = CronExpression::try_from(cron).unwrap();
-            show(&format!("cron {cron} spring"), c.upcoming(madrid, at("2026-03-28T23:00:00Z"), 5));
-            show(&format!("cron {cron} fall"), c.upcoming(madrid, at("2026-10-24T23:00:00Z"), 6));
-            println!("cron {cron} prev spring {:?}", c.previous(madrid, at("2026-03-28T00:00:00Z"), at("2026-03-29T01:59:00Z")));
-            println!("cron {cron} prev fall {:?}", c.previous(madrid, at("2026-10-24T00:00:00Z"), at("2026-10-25T01:45:00Z")));
-            println!("cron {cron} prev fall2 {:?}", c.previous(madrid, at("2026-10-24T00:00:00Z"), at("2026-10-25T00:45:00Z")));
-        }
-        for rule in ["FREQ=DAILY;BYHOUR=2;BYMINUTE=30;BYSECOND=0", "FREQ=HOURLY", "FREQ=MINUTELY;INTERVAL=30", "DTSTART;TZID=Europe/Madrid:20260320T023000\nRRULE:FREQ=DAILY", "FREQ=WEEKLY;BYDAY=SU;BYHOUR=2;BYMINUTE=30;BYSECOND=0"] {
-            let r = RecurrenceRule::parse(rule, madrid).unwrap();
-            show(&format!("rrule {rule:?} spring"), r.upcoming(madrid, at("2026-03-28T23:00:00Z"), 5));
-            show(&format!("rrule {rule:?} fall"), r.upcoming(madrid, at("2026-10-24T23:00:00Z"), 6));
-            println!("rrule {rule:?} prev spring {:?}", r.previous(madrid, at("2026-03-28T00:00:00Z"), at("2026-03-29T01:59:00Z")));
-            println!("rrule {rule:?} prev fall {:?}", r.previous(madrid, at("2026-10-24T00:00:00Z"), at("2026-10-25T01:45:00Z")));
-        }
+    fn a_cron_time_lost_in_the_spring_gap_runs_once_when_the_gap_ends() {
+        assert_eq!(
+            cron_upcoming("30 2 * * *", SPRING_EVE, 2),
+            vec![at("2026-03-29T01:00:00Z"), at("2026-03-30T00:30:00Z")]
+        );
+    }
+
+    #[test]
+    fn a_cron_time_repeated_in_the_fall_overlap_runs_once_at_its_first_occurrence() {
+        assert_eq!(
+            cron_upcoming("30 2 * * *", FALL_EVE, 2),
+            vec![at("2026-10-25T00:30:00Z"), at("2026-10-26T01:30:00Z")]
+        );
+    }
+
+    #[test]
+    fn an_hourly_cron_runs_every_real_hour_across_both_transitions() {
+        assert_eq!(
+            cron_upcoming("0 * * * *", SPRING_EVE, 3),
+            vec![
+                at("2026-03-29T00:00:00Z"),
+                at("2026-03-29T01:00:00Z"),
+                at("2026-03-29T02:00:00Z")
+            ]
+        );
+        assert_eq!(
+            cron_upcoming("0 * * * *", FALL_EVE, 3),
+            vec![
+                at("2026-10-25T00:00:00Z"),
+                at("2026-10-25T01:00:00Z"),
+                at("2026-10-25T02:00:00Z")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rule_time_lost_in_the_spring_gap_moves_forward_by_the_gap() {
+        assert_eq!(
+            rule_upcoming(
+                "FREQ=DAILY;BYHOUR=2;BYMINUTE=30;BYSECOND=0",
+                SPRING_EVE,
+                2
+            ),
+            vec![at("2026-03-29T01:30:00Z"), at("2026-03-30T00:30:00Z")]
+        );
+    }
+
+    #[test]
+    fn a_rule_time_repeated_in_the_fall_overlap_runs_once_at_its_first_occurrence() {
+        assert_eq!(
+            rule_upcoming(
+                "FREQ=DAILY;BYHOUR=2;BYMINUTE=30;BYSECOND=0",
+                FALL_EVE,
+                2
+            ),
+            vec![at("2026-10-25T00:30:00Z"), at("2026-10-26T01:30:00Z")]
+        );
+    }
+
+    #[test]
+    fn an_hourly_rule_never_repeats_an_occurrence_in_the_spring_gap() {
+        assert_eq!(
+            rule_upcoming("FREQ=HOURLY", SPRING_EVE, 4),
+            vec![
+                at("2026-03-29T00:00:00Z"),
+                at("2026-03-29T01:00:00Z"),
+                at("2026-03-29T02:00:00Z"),
+                at("2026-03-29T03:00:00Z")
+            ]
+        );
     }
 }

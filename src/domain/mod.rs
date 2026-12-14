@@ -16,12 +16,12 @@ mod job_result;
 mod job_state;
 mod job_update;
 pub(crate) mod lifecycle;
+#[cfg(test)]
+mod properties;
 mod queue;
 mod queue_name;
 pub(crate) mod queue_options;
 mod queue_policy;
-#[cfg(test)]
-mod properties;
 mod queue_stats;
 mod rate_limit;
 mod recurrence;

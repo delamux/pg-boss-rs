@@ -9,8 +9,8 @@ yanked = "deny"
 # chrono and chrono-tz are flagged unmaintained. They are part of the public API (job timestamps)
 # and of croner and rrule, which build on them. Moving to jiff is tracked in ROADMAP.md.
 ignore = [
-    { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, migration to jiff tracked in ROADMAP.md" },
-    { id = "RUSTSEC-2026-0555", reason = "chrono-tz: unmaintained, migration to jiff tracked in ROADMAP.md" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, still pulled by rrule; time itself is on jiff" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz: unmaintained, still pulled by rrule; time itself is on jiff" },
 ]
 
 [licenses]

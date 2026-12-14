@@ -41,4 +41,5 @@
 
 - [Compatibility with pg-boss](project/compatibility.md)
 - [Benchmarks](project/benchmarks.md)
+- [Property tests and fuzzing](project/fuzzing.md)
 - [Roadmap and changelog](project/roadmap.md)

@@ -10,7 +10,7 @@ use std::{
     sync::{Mutex, OnceLock, PoisonError},
 };
 
-use jiff::{ZonedDateTime, civil, tz};
+use jiff::{SignedDuration, ZonedDateTime, civil, tz};
 
 use crate::domain::Timestamp;
 
@@ -37,17 +37,33 @@ const MICROS_PER_MILLI: i64 = 1_000;
 const MICROS_PER_SECOND: i64 = 1_000_000;
 const MILLI_DIGITS: usize = 3;
 const MICRO_DIGITS: usize = 6;
-/// The most fractional digits jiff reads; RFC 3339 allows more, and the rest are dropped.
-const MAX_FRACTION_DIGITS: usize = 9;
+const SECONDS_PER_MINUTE: i64 = 60;
+const SECONDS_PER_HOUR: i64 = 3_600;
+const UNIX_EPOCH_WALL: civil::DateTime = civil::date(1970, 1, 1).at(0, 0, 0, 0);
 
-/// The instant as a jiff timestamp; every [`Timestamp`] is in jiff's range.
+/// The instant as a jiff timestamp. jiff keeps about a day of headroom below year 10000 so any
+/// instant fits in any zone; ours runs to the end of 9999, so the last hours saturate there.
 pub(crate) fn to_jiff(instant: Timestamp) -> jiff::Timestamp {
-    jiff::Timestamp::from_microsecond(instant.as_unix_micros()).unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+    jiff::Timestamp::from_microsecond(instant.as_unix_micros()).unwrap_or(jiff::Timestamp::MAX)
 }
 
 /// The jiff timestamp as an instant, when it is in range. Drops anything below a microsecond.
 pub(crate) fn from_jiff(instant: jiff::Timestamp) -> Option<Timestamp> {
     Timestamp::from_unix_micros(instant.as_microsecond())
+}
+
+/// The UTC wall clock goes through `civil` rather than `jiff::Timestamp`, whose narrower range
+/// would cut off the end of year 9999.
+fn utc_wall(instant: Timestamp) -> civil::DateTime {
+    UNIX_EPOCH_WALL.saturating_add(SignedDuration::from_micros(
+        instant.as_unix_micros(),
+    ))
+}
+
+fn from_utc_wall(wall: civil::DateTime) -> Option<Timestamp> {
+    i64::try_from(wall.duration_since(UNIX_EPOCH_WALL).as_micros())
+        .ok()
+        .and_then(Timestamp::from_unix_micros)
 }
 
 pub(crate) fn rfc3339(instant: Timestamp, fraction: Fraction) -> String {
@@ -56,7 +72,7 @@ pub(crate) fn rfc3339(instant: Timestamp, fraction: Fraction) -> String {
         Fraction::Millis => MILLI_DIGITS,
         Fraction::Micros => MICRO_DIGITS,
     };
-    format!("{:.digits$}", to_jiff(instant))
+    format!("{:.digits$}Z", utc_wall(instant))
 }
 
 /// None, 3 or 6 digits: the fewest of those that show the value exactly.
@@ -72,17 +88,17 @@ fn auto_digits(micros: i64) -> usize {
 }
 
 /// Reads RFC 3339: `YYYY-MM-DD`, `T`, `t` or a space, `hh:mm:ss`, an optional fraction, and `Z`,
-/// `z` or `±hh:mm`. jiff's own parser also takes ISO 8601 shapes RFC 3339 does not, such as a
-/// missing seconds field or a bracketed zone, so the shape is checked first.
+/// `z` or `±hh:mm`. Digits below a microsecond are dropped.
 pub(crate) fn parse_rfc3339(text: &str) -> Option<Timestamp> {
-    let text = text.trim();
-    rfc3339_shape(text)
-        .and_then(|shape| shape.parse::<jiff::Timestamp>().ok())
-        .and_then(from_jiff)
+    let (wall, offset) = rfc3339_parts(text.trim())?;
+    wall.parse::<civil::DateTime>()
+        .ok()
+        .and_then(|wall| wall.checked_sub(offset).ok())
+        .and_then(from_utc_wall)
 }
 
-/// `text` when it has the RFC 3339 shape, with a fraction longer than jiff reads cut short.
-fn rfc3339_shape(text: &str) -> Option<String> {
+/// The wall clock, cut to microseconds, and the offset of `text` when it has the RFC 3339 shape.
+fn rfc3339_parts(text: &str) -> Option<(String, SignedDuration)> {
     let bytes = text.as_bytes();
     let digits_at = |range: std::ops::Range<usize>| {
         bytes
@@ -90,6 +106,10 @@ fn rfc3339_shape(text: &str) -> Option<String> {
             .is_some_and(|part| part.iter().all(u8::is_ascii_digit))
     };
     let byte_is = |at: usize, allowed: &[u8]| bytes.get(at).is_some_and(|b| allowed.contains(b));
+    let number_at = |at: usize| {
+        text.get(at..at + 2)
+            .and_then(|part| part.parse::<i64>().ok())
+    };
     let date_time = digits_at(0..4)
         && byte_is(4, b"-")
         && digits_at(5..7)
@@ -102,7 +122,8 @@ fn rfc3339_shape(text: &str) -> Option<String> {
         && byte_is(16, b":")
         && digits_at(17..19);
     let seconds_end = 19;
-    let fraction_digits = match byte_is(seconds_end, b".") {
+    let has_fraction = byte_is(seconds_end, b".");
+    let fraction_digits = match has_fraction {
         true => bytes[seconds_end + 1..]
             .iter()
             .take_while(|b| b.is_ascii_digit())
@@ -113,21 +134,44 @@ fn rfc3339_shape(text: &str) -> Option<String> {
         0 => seconds_end,
         digits => seconds_end + 1 + digits,
     };
-    let offset = &text.get(fraction_end..)?;
-    let offset_ok = matches!(*offset, "Z" | "z")
-        || (offset.len() == 6
-            && byte_is(fraction_end, b"+-")
-            && digits_at(fraction_end + 1..fraction_end + 3)
-            && byte_is(fraction_end + 3, b":")
-            && digits_at(fraction_end + 4..fraction_end + 6));
-    let fraction_ok = !byte_is(seconds_end, b".") || fraction_digits > 0;
-    (date_time && fraction_ok && offset_ok).then(|| {
-        let kept = seconds_end + 1 + fraction_digits.min(MAX_FRACTION_DIGITS);
-        match fraction_digits > MAX_FRACTION_DIGITS {
-            true => format!("{}{offset}", &text[..kept]),
-            false => text.to_string(),
-        }
-    })
+    let offset_text = text.get(fraction_end..)?;
+    let numeric_offset = offset_text.len() == 6
+        && byte_is(fraction_end, b"+-")
+        && digits_at(fraction_end + 1..fraction_end + 3)
+        && byte_is(fraction_end + 3, b":")
+        && digits_at(fraction_end + 4..fraction_end + 6);
+    let offset_seconds = match (
+        matches!(offset_text, "Z" | "z"),
+        numeric_offset,
+    ) {
+        (true, _) => Some(0),
+        (false, true) => number_at(fraction_end + 1)
+            .zip(number_at(fraction_end + 4))
+            .filter(|&(hours, minutes)| hours < 24 && minutes < SECONDS_PER_MINUTE)
+            .map(|(hours, minutes)| hours * SECONDS_PER_HOUR + minutes * SECONDS_PER_MINUTE)
+            .map(
+                |seconds| match byte_is(fraction_end, b"-") {
+                    true => -seconds,
+                    false => seconds,
+                },
+            ),
+        (false, false) => None,
+    };
+    let fraction_ok = !has_fraction || fraction_digits > 0;
+    let kept_end = match fraction_digits {
+        0 => seconds_end,
+        digits => seconds_end + 1 + digits.min(MICRO_DIGITS),
+    };
+    offset_seconds
+        .filter(|_| date_time && fraction_ok)
+        .map(|seconds| {
+            let wall = format!(
+                "{}T{}",
+                &text[..10],
+                &text[11..kept_end]
+            );
+            (wall, SignedDuration::from_secs(seconds))
+        })
 }
 
 /// A value PostgreSQL sent as text: a `timestamptz` (with its offset) or a `timestamp` (a wall
@@ -145,7 +189,7 @@ pub(crate) fn parse_sql_text(text: &str) -> Option<Timestamp> {
 }
 
 pub(crate) fn utc_wall_seconds(instant: Timestamp) -> String {
-    to_jiff(instant).strftime(WALL_SECONDS).to_string()
+    utc_wall(instant).strftime(WALL_SECONDS).to_string()
 }
 
 /// The zone named exactly `name` (the case counts), as an interned name.
@@ -200,31 +244,91 @@ mod tests {
     #[test]
     fn round_trips_through_jiff() {
         let instant = Timestamp::from_unix_micros(1_772_442_000_123_456).unwrap();
-        assert_eq!(from_jiff(to_jiff(instant)), Some(instant));
-        assert_eq!(from_jiff(to_jiff(Timestamp::MIN)), Some(Timestamp::MIN));
-        assert_eq!(from_jiff(to_jiff(Timestamp::MAX)), Some(Timestamp::MAX));
+        assert_eq!(
+            from_jiff(to_jiff(instant)),
+            Some(instant)
+        );
+        assert_eq!(
+            from_jiff(to_jiff(Timestamp::MIN)),
+            Some(Timestamp::MIN)
+        );
+    }
+
+    #[test]
+    fn saturates_past_the_range_jiff_can_place_in_a_zone() {
+        assert_eq!(
+            to_jiff(Timestamp::MAX),
+            jiff::Timestamp::MAX
+        );
+    }
+
+    #[test]
+    fn formats_the_whole_range() {
+        assert_eq!(
+            rfc3339(Timestamp::MAX, Fraction::Auto),
+            "9999-12-31T23:59:59.999999Z"
+        );
+        assert_eq!(
+            rfc3339(Timestamp::MIN, Fraction::Auto),
+            "0001-01-01T00:00:00Z"
+        );
+        assert_eq!(
+            utc_wall_seconds(Timestamp::MAX),
+            "9999-12-31 23:59:59"
+        );
+    }
+
+    #[test]
+    fn reads_the_whole_range() {
+        assert_eq!(
+            parse_rfc3339("9999-12-31T23:59:59.999999Z"),
+            Some(Timestamp::MAX)
+        );
+        assert_eq!(
+            parse_rfc3339("9999-12-31T23:59:59.999999-01:00"),
+            None
+        );
+        assert_eq!(
+            parse_rfc3339("0001-01-01T00:30:00+01:00"),
+            None
+        );
     }
 
     #[test]
     fn prints_as_many_fraction_digits_as_needed() {
         assert_eq!(
-            rfc3339(at("2026-03-02T09:00:00Z"), Fraction::Auto),
+            rfc3339(
+                at("2026-03-02T09:00:00Z"),
+                Fraction::Auto
+            ),
             "2026-03-02T09:00:00Z"
         );
         assert_eq!(
-            rfc3339(at("2026-03-02T09:00:00.25Z"), Fraction::Auto),
+            rfc3339(
+                at("2026-03-02T09:00:00.25Z"),
+                Fraction::Auto
+            ),
             "2026-03-02T09:00:00.250Z"
         );
         assert_eq!(
-            rfc3339(at("2026-03-02T09:00:00.0001Z"), Fraction::Auto),
+            rfc3339(
+                at("2026-03-02T09:00:00.0001Z"),
+                Fraction::Auto
+            ),
             "2026-03-02T09:00:00.000100Z"
         );
         assert_eq!(
-            rfc3339(at("1969-12-31T23:59:59.5Z"), Fraction::Auto),
+            rfc3339(
+                at("1969-12-31T23:59:59.5Z"),
+                Fraction::Auto
+            ),
             "1969-12-31T23:59:59.500Z"
         );
         assert_eq!(
-            rfc3339(at("0001-01-01T00:00:00Z"), Fraction::Millis),
+            rfc3339(
+                at("0001-01-01T00:00:00Z"),
+                Fraction::Millis
+            ),
             "0001-01-01T00:00:00.000Z"
         );
     }
@@ -250,7 +354,11 @@ mod tests {
             "0000-12-31T23:59:59Z",
             "yesterday",
         ] {
-            assert_eq!(parse_rfc3339(refused), None, "{refused}");
+            assert_eq!(
+                parse_rfc3339(refused),
+                None,
+                "{refused}"
+            );
         }
     }
 
@@ -269,7 +377,10 @@ mod tests {
 
     #[test]
     fn validates_zone_names_exactly() {
-        assert_eq!(parse_zone("Europe/Madrid"), Some("Europe/Madrid"));
+        assert_eq!(
+            parse_zone("Europe/Madrid"),
+            Some("Europe/Madrid")
+        );
         assert_eq!(parse_zone("UTC"), Some(UTC));
         assert_eq!(parse_zone("europe/madrid"), None);
         assert_eq!(parse_zone("Mars/Olympus"), None);

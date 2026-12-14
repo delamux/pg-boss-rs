@@ -85,8 +85,11 @@ impl RruleSchedule {
             .map(|set| {
                 (&set)
                     .into_iter()
-                    .map_while(|occurrence| Timestamp::from_unix_micros(occurrence.timestamp_micros()))
+                    .map_while(|occurrence| {
+                        Timestamp::from_unix_micros(occurrence.timestamp_micros())
+                    })
                     .skip_while(|occurrence| *occurrence <= after)
+                    .filter(not_repeated())
                     .take_while(keep)
                     .take(limit)
                     .collect()
@@ -122,6 +125,13 @@ impl Recurrence for RruleSchedule {
     fn upcoming(&self, timezone: TimeZone, from: Timestamp, count: usize) -> Vec<Timestamp> {
         self.after(timezone, from, count, |_| true)
     }
+}
+
+/// rrule yields the end of a spring-forward gap twice for sub-daily rules, once for the wall time
+/// lost in the gap and once for its own; occurrences come in order, so a repeat is a neighbour.
+fn not_repeated() -> impl FnMut(&Timestamp) -> bool {
+    let mut last = None;
+    move |occurrence| last.replace(*occurrence) != Some(*occurrence)
 }
 
 /// A DTSTART line whole periods later than the set's, at or before `near`, keeping the rule's
@@ -185,5 +195,9 @@ fn reanchored(set: &RRuleSet, near: Timestamp) -> Option<String> {
 fn wall_time(micros: i64) -> Option<civil::DateTime> {
     jiff::Timestamp::from_microsecond(micros)
         .ok()
-        .map(|instant| instant.to_zoned_datetime(jiff::tz::TimeZone::UTC).datetime())
+        .map(|instant| {
+            instant
+                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                .datetime()
+        })
 }

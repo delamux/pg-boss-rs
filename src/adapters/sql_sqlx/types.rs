@@ -87,7 +87,10 @@ impl PgHasArrayType for Timestamp {
 
 impl Encode<'_, Postgres> for Timestamp {
     fn encode_by_ref(&self, buf: &mut PgArgumentBuffer) -> Result<IsNull, BoxDynError> {
-        <i64 as Encode<Postgres>>::encode(self.as_unix_micros() - POSTGRES_EPOCH_MICROS, buf)
+        <i64 as Encode<Postgres>>::encode(
+            self.as_unix_micros() - POSTGRES_EPOCH_MICROS,
+            buf,
+        )
     }
 
     fn size_hint(&self) -> usize {

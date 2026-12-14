@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, str::FromStr, time::Duration};
 use proptest::prelude::*;
 
 use super::{
-    BamStatus, Backoff, CronExpression, GroupConcurrency, InstanceId, JobId, JobState,
+    Backoff, BamStatus, CronExpression, GroupConcurrency, InstanceId, JobId, JobState,
     MissedPolicy, QueueName, QueueOptions, QueuePolicy, RateLimit, Recurrence, RecurrenceRule,
     ScheduleOptions, SchedulePrecision, SchemaName, SendOptions, TimeZone, Timestamp,
     UpdateQueueOptions, WorkOptions, schedule::ScheduleExpression,
@@ -43,7 +43,10 @@ fn timestamp() -> impl Strategy<Value = Timestamp> {
 
 /// An instant between 1990 and 2090, where schedules start from.
 fn recent_timestamp() -> impl Strategy<Value = Timestamp> {
-    (631_152_000i64..3_786_825_600i64, 0i64..1_000_000)
+    (
+        631_152_000i64..3_786_825_600i64,
+        0i64..1_000_000,
+    )
         .prop_map(|(seconds, micros)| {
             Timestamp::from_unix_micros(seconds * 1_000_000 + micros).unwrap()
         })
@@ -72,13 +75,15 @@ fn cron_expression() -> impl Strategy<Value = String> {
         cron_field(1, 12),
         cron_field(0, 6),
     )
-        .prop_map(|(seconds, minute, hour, day, month, weekday)| {
-            seconds
-                .into_iter()
-                .chain([minute, hour, day, month, weekday])
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
+        .prop_map(
+            |(seconds, minute, hour, day, month, weekday)| {
+                seconds
+                    .into_iter()
+                    .chain([minute, hour, day, month, weekday])
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            },
+        )
 }
 
 /// Text built from the characters cron and recurrence rules use, so arbitrary inputs reach deep

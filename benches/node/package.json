@@ -1,0 +1,12 @@
+{
+  "name": "pg-boss-rs-node-bench",
+  "private": true,
+  "type": "module",
+  "description": "The queue benchmarks of pg-boss-rs, run against pg-boss on Node.js for comparison",
+  "scripts": {
+    "bench": "node bench.mjs"
+  },
+  "dependencies": {
+    "pg-boss": "12.42.0"
+  }
+}

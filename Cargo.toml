@@ -1,14 +1,20 @@
 [package]
-name = "pg-boss"
+name = "pg-boss-rs"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
 description = "A PostgreSQL job queue for Rust, inspired by pg-boss and database-compatible with pg-boss 12.42"
 repository = "https://github.com/delamux/pg-boss-rs"
+homepage = "https://delamux.github.io/pg-boss-rs/"
+documentation = "https://docs.rs/pg-boss-rs"
+readme = "README.md"
 keywords = ["pg-boss", "postgres", "queue", "job", "worker"]
 categories = ["asynchronous", "database"]
 exclude = ["docker-compose.yaml", "benches/node", "docs"]
+
+[lib]
+name = "pg_boss"
 
 [dependencies]
 chrono = { version = "0.4.46", features = ["serde"] }

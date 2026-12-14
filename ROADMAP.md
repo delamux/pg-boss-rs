@@ -71,7 +71,7 @@ Telemetry and tests:
 - [x] `metrics` feature that does not require OpenTelemetry
 - [x] Per-worker rate limit (`WorkOptions::rate_limit`, a token bucket shared by the worker's loops)
 - [x] CHANGELOG and semver policy
-- [ ] 0.1.0 on crates.io (needs the crate name decided)
+- [x] 0.1.0 on crates.io as `pg-boss-rs`
 
 ## Phase 4: optional
 
@@ -87,5 +87,4 @@ Telemetry and tests:
 
 - chrono and chrono-tz are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0555, ignored in `deny.toml` for now). Moving to jiff changes the public timestamp types and needs croner and rrule alternatives.
 - Whether the typed API replaces or sits beside the `Value` API (proposal: beside it).
-- The crate name on crates.io: `pg-boss` may clash with the original project's name.
 - The xmin horizon test assumes its transaction is the oldest on the server, so CI needs a dedicated database.

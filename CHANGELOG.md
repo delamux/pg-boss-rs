@@ -10,6 +10,8 @@ it is compatible with.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-14
+
 Compatible with pg-boss 12.42.0, schema version 49.
 
 ### Changed

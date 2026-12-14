@@ -34,5 +34,5 @@ send to and work the same queues.
   [Quick start](getting-started/quick-start.md).
 - Want the mental model first: [How it works](getting-started/how-it-works.md).
 - Looking for an option: [Configuration reference](operations/configuration.md).
-- The API reference lives on [docs.rs](https://docs.rs/pg-boss) once published; until then run
+- The API reference lives on [docs.rs](https://docs.rs/pg-boss-rs); offline, run
   `cargo doc --open`.

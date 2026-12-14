@@ -20,7 +20,7 @@ busy tables, so — like pg-boss — they are recorded as *BAM* commands and bui
 The crate ships a `pg-boss` binary:
 
 ```bash
-cargo install --git https://github.com/delamux/pg-boss-rs pg-boss
+cargo install pg-boss-rs   # installs the `pg-boss` binary
 ```
 
 | Command | Does |

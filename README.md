@@ -4,7 +4,12 @@ A PostgreSQL job queue for Rust, **inspired by [pg-boss](https://github.com/timg
 
 This is an independent project, not affiliated with or endorsed by pg-boss. It follows pg-boss's design and is database-compatible with **pg-boss 12.42.0 (schema version 49)**, so Rust and Node.js workers can share the same queues. The API is idiomatic Rust rather than a line-by-line copy: options are typed, nullable values are `Option`s, and domain rules live in pure, separately tested modules.
 
-> Work in progress. Not yet published on crates.io. See [ROADMAP.md](ROADMAP.md) for what is planned.
+```toml
+[dependencies]
+pg-boss-rs = "0.1"
+```
+
+The package is `pg-boss-rs`; the library is imported as `pg_boss`. See [ROADMAP.md](ROADMAP.md) for what is planned.
 
 **Documentation:** https://delamux.github.io/pg-boss-rs/
 

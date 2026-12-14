@@ -8,16 +8,16 @@
 
 ## Adding the crate
 
-The crate is not on crates.io yet. Depend on the repository:
+Add the crate from crates.io:
 
 ```toml
 [dependencies]
-pg-boss = { git = "https://github.com/delamux/pg-boss-rs" }
+pg-boss-rs = "0.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 serde_json = "1"
 ```
 
-The library is imported as `pg_boss`.
+The package is `pg-boss-rs`; the library is imported as `pg_boss`.
 
 ## Cargo features
 

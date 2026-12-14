@@ -84,8 +84,8 @@ Telemetry and tests:
   `JobTransaction`, `Error::Database`) is left for 0.3.0
 - [ ] Internal tokio port: timers, tasks and channels behind the crate's own runtime traits
 - [ ] Time adapter on jiff instead of chrono and chrono-tz (a new `src/adapters/time_*.rs`)
-- [ ] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
-- [ ] Spy records for `insert` taken from the sent rows, like `send`, instead of a read-back
+- [x] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
+- [x] Spy records for `insert` taken from the sent rows, like `send`, instead of a read-back
 
 - [ ] Property tests and fuzzing for the domain parsers (cron, RRULE, options)
 - [ ] Upper-case schema names

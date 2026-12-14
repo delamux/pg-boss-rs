@@ -10,6 +10,23 @@ it is compatible with.
 
 ## [Unreleased]
 
+### Fixed
+
+- A transactional worker whose handler settles jobs of its own batch through `boss.on(&mut tx)`
+  (`complete`, `fail`, `cancel` or `delete_job`) now recognises them, as pg-boss does: those
+  jobs keep the state and output the handler gave them, the rest of the batch completes, and the
+  transaction commits. It used to read them as lost claims and roll the batch back. The worker
+  tells them apart by the database session the settle ran on, so a settle from any other
+  connection still counts as a lost claim, and so does a handler settling with SQL of its own.
+  Such a handler settle by plain ids is fenced to the attempts the batch was fetched at, so a
+  stale handler cannot settle a newer attempt of its job. The rollback message now names both
+  readings. A transactional batch runs one extra statement only when it has no transaction
+  bound to apply; otherwise the session is read with the bound.
+- A spy's created record for `insert` comes from the jobs sent, like `send`, instead of reading
+  the jobs back: a worker woken by the insert could already hold a job, and its created state
+  never showed. While a spy watches the queue, every inserted job gets its id before the insert,
+  so the data stays matched to its job when conflicts skip some of them.
+
 ## [0.2.1] - 2026-12-14
 
 Compatible with pg-boss 12.42.0, schema version 49. No database change and no breaking change:

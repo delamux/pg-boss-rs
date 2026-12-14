@@ -7,16 +7,21 @@ use std::{
 
 use chrono::Utc;
 use serde_json::{Value, json};
-use tokio::{sync::watch, task::JoinHandle, time::Instant};
+use tokio::{
+    sync::{Notify, watch},
+    task::JoinHandle,
+    time::Instant,
+};
 use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
     domain::{
-        FetchOptions, Job, JobAttempt, JobRefs, JobResult, LocalGroups, QueueName, Settlement,
-        WarningType, WorkOptions,
+        FetchOptions, Job, JobAttempt, JobDetails, JobRefs, JobResult, LocalGroups, QueueName,
+        Settlement, WarningType, WorkOptions, group_fetch::Claimed,
     },
     events::WorkerState,
+    rows::{JobDetailsRow, JobRow},
     signal::{BatchSignal, CancelReason, JobSignal},
 };
 
@@ -33,8 +38,34 @@ const ERROR_NAME: &str = "Error";
 pub type HandlerError = Box<dyn std::error::Error + Send + Sync>;
 
 pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
-pub(crate) type Handler =
-    Arc<dyn Fn(Vec<Job>) -> BoxFuture<Result<Reply, HandlerError>> + Send + Sync>;
+pub(crate) type Handler<T = Job> =
+    Arc<dyn Fn(Vec<T>) -> BoxFuture<Result<Reply, HandlerError>> + Send + Sync>;
+
+/// What a worker hands its handler: jobs, or jobs with every stored field.
+pub(crate) trait Fetched:
+    Claimed + TryFrom<Self::Row, Error = Error> + Send + Sync + 'static
+{
+    type Row: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin;
+    /// Whether the fetch reads every stored field.
+    const DETAILS: bool;
+    fn job_mut(&mut self) -> &mut Job;
+}
+
+impl Fetched for Job {
+    type Row = JobRow;
+    const DETAILS: bool = false;
+    fn job_mut(&mut self) -> &mut Job {
+        self
+    }
+}
+
+impl Fetched for JobDetails {
+    type Row = JobDetailsRow;
+    const DETAILS: bool = true;
+    fn job_mut(&mut self) -> &mut Job {
+        &mut self.job
+    }
+}
 
 /// What a handler returned for its batch.
 pub(crate) enum Reply {
@@ -46,15 +77,23 @@ pub(crate) enum Reply {
     Committed,
 }
 
-/// The tasks started by one `work` call.
+/// The loops started by one `work` call.
 #[derive(Debug)]
 pub(crate) struct WorkerHandle {
     pub(crate) id: Uuid,
     pub(crate) name: QueueName,
     pub(crate) options: WorkOptions,
-    stop: watch::Sender<bool>,
-    tasks: Vec<JoinHandle<()>>,
+    loops: Vec<WorkerLoop>,
     in_flight: InFlight,
+}
+
+/// One fetch loop of a `work` call, with its own stop signal and waker.
+#[derive(Debug)]
+struct WorkerLoop {
+    id: Uuid,
+    stop: watch::Sender<bool>,
+    task: JoinHandle<()>,
+    waker: Arc<Notify>,
 }
 
 /// The jobs a handle's loops hold and their signals, for a stop past its deadline to fail.
@@ -64,18 +103,19 @@ type InFlight = Arc<Mutex<std::collections::HashMap<JobAttempt, JobSignal>>>;
 const SHUTDOWN_MESSAGE: &str = "pg-boss shut down while active";
 
 impl WorkerHandle {
-    pub(crate) fn spawn(
+    pub(crate) fn spawn<T: Fetched>(
         boss: &PgBoss,
         name: QueueName,
         options: WorkOptions,
-        handler: Handler,
+        handler: Handler<T>,
     ) -> Self {
-        let (stop, stopped) = watch::channel(false);
         let groups = Arc::new(Mutex::new(LocalGroups::default()));
         let in_flight = InFlight::default();
         let id = Uuid::new_v4();
-        let tasks = (0..options.local_concurrency)
+        let loops = (0..options.local_concurrency)
             .map(|_| {
+                let (stop, stopped) = watch::channel(false);
+                let waker = Arc::new(Notify::new());
                 let drain_key = boss.drains().join(&name);
                 boss.event_bus().join(drain_key, id, &name);
                 let worker = Worker {
@@ -86,18 +126,80 @@ impl WorkerHandle {
                     groups: groups.clone(),
                     drain_key,
                     in_flight: in_flight.clone(),
+                    own_waker: waker.clone(),
                 };
-                tokio::spawn(worker.run(stopped.clone()))
+                WorkerLoop {
+                    id: drain_key,
+                    stop,
+                    task: tokio::spawn(worker.run(stopped)),
+                    waker,
+                }
             })
             .collect();
         Self {
             id,
             name,
             options,
-            stop,
-            tasks,
+            loops,
             in_flight,
         }
+    }
+
+    /// Whether `id` names this `work` call or one of its loops.
+    pub(crate) fn answers_to(&self, id: Uuid) -> bool {
+        self.id == id || self.loops.iter().any(|worker| worker.id == id)
+    }
+
+    /// Takes out the loops `id` names: every loop when it names the `work` call. Returns them as a
+    /// handle of their own, sharing this one's jobs in hand.
+    pub(crate) fn split_off(&mut self, id: Uuid) -> Option<Self> {
+        let taken: Vec<WorkerLoop> = match self.id == id {
+            true => std::mem::take(&mut self.loops),
+            false => {
+                let (taken, kept) = std::mem::take(&mut self.loops)
+                    .into_iter()
+                    .partition(|worker| worker.id == id);
+                self.loops = kept;
+                taken
+            }
+        };
+        (!taken.is_empty()).then(|| Self {
+            id: self.id,
+            name: self.name.clone(),
+            options: self.options.clone(),
+            loops: taken,
+            in_flight: self.in_flight.clone(),
+        })
+    }
+
+    /// Whether every loop has been taken out.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.loops.is_empty()
+    }
+
+    /// Whether every loop has been told to stop.
+    pub(crate) fn is_stopping(&self) -> bool {
+        self.loops.iter().all(|worker| *worker.stop.borrow())
+    }
+
+    /// Whether every loop has ended.
+    pub(crate) fn is_finished(&self) -> bool {
+        self.loops.iter().all(|worker| worker.task.is_finished())
+    }
+
+    /// Tells every loop to stop after its current batch, without waiting.
+    pub(crate) fn signal_stop(&self) {
+        self.loops.iter().for_each(|worker| {
+            worker.stop.send_replace(true);
+        });
+    }
+
+    /// Wakes the loops `id` names, so they fetch now; every loop when it names the `work` call.
+    pub(crate) fn wake(&self, id: Uuid) {
+        self.loops
+            .iter()
+            .filter(|worker| self.id == id || worker.id == id)
+            .for_each(|worker| worker.waker.notify_waiters());
     }
 
     /// Stops the loops and waits for their current batches to settle.
@@ -108,8 +210,9 @@ impl WorkerHandle {
     /// Stops the loops and waits for their batches until `deadline`; past it, fails the jobs
     /// still held and ends their handlers.
     pub(crate) async fn stop_by(self, boss: &PgBoss, deadline: Option<tokio::time::Instant>) {
-        self.stop.send_replace(true);
-        let mut tasks = self.tasks;
+        self.signal_stop();
+        let mut tasks: Vec<JoinHandle<()>> =
+            self.loops.into_iter().map(|worker| worker.task).collect();
         let finished = async {
             for task in &mut tasks {
                 if let Err(error) = task.await {
@@ -149,17 +252,18 @@ impl WorkerHandle {
     }
 }
 
-struct Worker {
+struct Worker<T: Fetched> {
     boss: PgBoss,
     name: QueueName,
     options: WorkOptions,
-    handler: Handler,
+    handler: Handler<T>,
     groups: Arc<Mutex<LocalGroups>>,
     drain_key: Uuid,
     in_flight: InFlight,
+    own_waker: Arc<Notify>,
 }
 
-impl Worker {
+impl<T: Fetched> Worker<T> {
     /// The next fetch: the worker's filter, minus groups at this handle's local limit.
     fn fetch_options(&self) -> FetchOptions {
         let mut filter = self.options.filter.clone();
@@ -179,7 +283,7 @@ impl Worker {
     }
 
     /// Keeps the jobs within the local group limit and hands the rest back to the queue.
-    async fn admit(&self, jobs: Vec<Job>) -> Vec<Job> {
+    async fn admit(&self, jobs: Vec<T>) -> Vec<T> {
         let Some(limits) = &self.options.local_group_concurrency else {
             return jobs;
         };
@@ -188,12 +292,21 @@ impl Worker {
             Err(_) => (jobs, Vec::new()),
         };
         if !excess.is_empty() {
-            let ids: Vec<Uuid> = excess.iter().map(Job::id).collect();
+            let ids: Vec<Uuid> = excess.iter().map(|claim| claim.job().id()).collect();
             if let Err(error) = self.boss.restore(self.name.as_str(), &ids).await {
                 tracing::error!(%error, queue = %self.name, "handing back jobs over the group limit failed");
             }
         }
         allowed
+    }
+
+    /// What this handle's loops hold per group, for the group hop to leave room by.
+    fn local_snapshot(&self) -> Option<crate::domain::group_fetch::LocalSnapshot> {
+        let limits = self.options.local_group_concurrency.as_ref()?;
+        self.groups
+            .lock()
+            .ok()
+            .map(|groups| groups.snapshot(limits))
     }
 
     fn release(&self, jobs: &[Job]) {
@@ -218,10 +331,18 @@ impl Worker {
             let notified = waker.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
+            let own_notified = self.own_waker.notified();
+            tokio::pin!(own_notified);
+            own_notified.as_mut().enable();
 
             let fetch = self
                 .boss
-                .fetch_untraced(self.name.as_str(), self.fetch_options())
+                .claim::<T::Row, T>(
+                    self.name.as_str(),
+                    &self.fetch_options(),
+                    T::DETAILS,
+                    self.local_snapshot(),
+                )
                 .await;
             events.progress(key, |wip| {
                 wip.last_fetched_on = Some(Utc::now())
@@ -237,6 +358,7 @@ impl Worker {
                     if !allowed.is_empty() {
                         let groups: Vec<Job> = allowed
                             .iter()
+                            .map(Claimed::job)
                             .filter(|job| job.group_id().is_some())
                             .cloned()
                             .collect();
@@ -258,9 +380,13 @@ impl Worker {
             }
 
             let notify_active = self.boss.notify_active(&self.name);
+            let ready = self
+                .boss
+                .cached_queue(&self.name)
+                .map_or(0, |queue| queue.counts().ready);
             let remaining = self
                 .options
-                .next_delay(fetched, notify_active)
+                .next_delay(fetched, notify_active, ready)
                 .saturating_sub(started.elapsed());
             if remaining <= MIN_SLEEP || *stopped.borrow() {
                 continue;
@@ -273,6 +399,7 @@ impl Worker {
             tokio::select! {
                 () = tokio::time::sleep(wait) => {}
                 () = &mut notified => {}
+                () = &mut own_notified => {}
                 _ = stopped.changed() => {}
             }
         }
@@ -283,9 +410,12 @@ impl Worker {
         events.leave(key);
     }
 
-    async fn process(&self, mut jobs: Vec<Job>) {
+    async fn process(&self, mut claims: Vec<T>) {
         let signal = BatchSignal::default();
-        jobs.iter_mut().for_each(|job| job.signal = signal.job());
+        claims
+            .iter_mut()
+            .for_each(|claim| claim.job_mut().signal = signal.job());
+        let jobs: Vec<Job> = claims.iter().map(|claim| claim.job().clone()).collect();
         let ids: Vec<Uuid> = jobs.iter().map(Job::id).collect();
         let limit = jobs.iter().map(Job::expire_in).max().unwrap_or_default();
         let heartbeat = jobs
@@ -299,7 +429,7 @@ impl Worker {
                 )
             });
 
-        let batch = jobs.clone();
+        let batch = jobs;
         let attempts = JobRefs::from(&batch);
         if let Ok(mut held) = self.in_flight.lock() {
             held.extend(
@@ -314,8 +444,8 @@ impl Worker {
             wip.count = ids.len();
             wip.last_job_started_on = Some(Utc::now());
         });
-        let span = self.boss.telemetry().process(self.name.as_str(), &jobs);
-        let mut running = tokio::spawn(span.wrap((self.handler)(jobs)));
+        let span = self.boss.telemetry().process(self.name.as_str(), &batch);
+        let mut running = tokio::spawn(span.wrap((self.handler)(claims)));
         let outcome = match tokio::time::timeout(limit, &mut running).await {
             Ok(Ok(result)) => result.map_err(|error| error_output(&error.to_string())),
             Ok(Err(join_error)) => Err(error_output(&format!(

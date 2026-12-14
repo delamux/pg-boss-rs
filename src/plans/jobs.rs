@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 
 use super::{RETAINED_STATES, notify::channel, sql::literal};
 use crate::domain::{
-    JobGroup, QueueName, QueuePolicy, SchemaName, SendOptions, StartAfter, Throttle,
+    JobGroup, QueueName, SchemaName, SendOptions, StartAfter, Throttle,
     defaults::{
         DELETION_SECONDS, EXPIRE_SECONDS, RETENTION_SECONDS, RETRY_DELAY_SECONDS, RETRY_LIMIT,
     },
@@ -247,145 +247,6 @@ pub(crate) fn insert_jobs_marked(
             due = super::notify::notify_due(schema, "start_after"),
         ),
     }
-}
-
-/// What a fetch asks for, besides the queue.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Fetch {
-    pub(crate) policy: QueuePolicy,
-    pub(crate) limit: u32,
-    pub(crate) details: bool,
-    pub(crate) ignore_start_after: bool,
-    pub(crate) group_limited: bool,
-    /// Whether each job's stored trace context comes back too.
-    pub(crate) trace_context: bool,
-}
-
-/// Claims up to `limit` jobs that are ready and marks them active. `$1` and `$2` the priority
-/// range, `$3` the default group limit, `$4` the per-tier limits as JSON, `$5` groups to skip;
-/// every one may be NULL. Group limits count only when `group_limited`.
-pub(crate) fn fetch_next_jobs(
-    schema: &SchemaName,
-    table: &str,
-    name: &QueueName,
-    fetch: Fetch,
-) -> String {
-    let queue = literal(name.as_str());
-    let started = if !fetch.ignore_start_after {
-        format!("AND j.start_after <= {schema}.job_now()")
-    } else {
-        Default::default()
-    };
-    let one_per_key = matches!(
-        fetch.policy,
-        QueuePolicy::Singleton | QueuePolicy::Stately
-    );
-    let policy_filter = match fetch.policy {
-        QueuePolicy::Singleton | QueuePolicy::Stately => format!(
-            "AND NOT EXISTS (
-            SELECT 1 FROM {schema}.{table} running
-            WHERE running.name = j.name
-              AND running.state = 'active'
-              AND running.policy = '{policy}'
-              AND COALESCE(running.singleton_key, '') = COALESCE(j.singleton_key, ''))",
-            policy = fetch.policy
-        ),
-        QueuePolicy::KeyStrictFifo => format!(
-            "AND j.id IN (
-            SELECT DISTINCT ON (h.singleton_key) h.id
-            FROM {schema}.{table} h
-            WHERE h.name = {queue}
-              AND h.state < 'active'
-              AND NOT h.blocked
-              AND h.policy = 'key_strict_fifo'
-              AND h.start_after <= {schema}.job_now()
-            ORDER BY h.singleton_key, h.state DESC, h.created_on, h.id)
-          AND NOT EXISTS (
-            SELECT 1 FROM {schema}.{table} b
-            WHERE b.name = j.name
-              AND b.singleton_key = j.singleton_key
-              AND b.state IN ('active', 'retry', 'failed')
-              AND b.policy = 'key_strict_fifo'
-              AND b.id <> j.id)"
-        ),
-        QueuePolicy::Standard | QueuePolicy::Short | QueuePolicy::Exclusive => String::new(),
-    };
-    let rank = if one_per_key {
-        "row_number() OVER (PARTITION BY singleton_key ORDER BY priority DESC, created_on)"
-    } else {
-        "1"
-    };
-    let group_limit = "COALESCE(($4::text::jsonb ->> j.group_tier)::int, $3::int)";
-    let (group_counts, group_column, group_filter, group_rank, group_check) = match fetch
-        .group_limited
-    {
-        true => (
-            format!(
-                "active_groups AS MATERIALIZED (
-      SELECT COALESCE(jsonb_object_agg(group_id, running), '{{}}'::jsonb) AS counts
-      FROM (
-        SELECT group_id, count(*)::int AS running
-        FROM {schema}.{table}
-        WHERE name = {queue} AND state = 'active' AND group_id IS NOT NULL
-        GROUP BY group_id
-      ) running_groups
-    ),
-    "
-            ),
-            ", j.group_tier, COALESCE(((SELECT counts FROM active_groups) ->> j.group_id)::int, 0) AS group_running",
-            format!(
-                "AND (j.group_id IS NULL
-          OR COALESCE(((SELECT counts FROM active_groups) ->> j.group_id)::int, 0) < {group_limit})"
-            ),
-            ", row_number() OVER (PARTITION BY group_id ORDER BY priority DESC, created_on) AS group_rank, group_running, group_tier",
-            "AND (j.group_id IS NULL OR ranked.group_running + ranked.group_rank <= COALESCE(($4::text::jsonb ->> ranked.group_tier)::int, $3::int))",
-        ),
-        false => (String::new(), "", String::new(), "", ""),
-    };
-    let columns = [
-        Some(JOB_COLUMNS),
-        fetch.details.then_some(DETAIL_COLUMNS),
-        fetch.trace_context.then_some("j.trace_context"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(", ");
-    format!(
-        "WITH {group_counts}next AS (
-      SELECT j.id, j.singleton_key, j.group_id, j.priority, j.created_on{group_column}
-      FROM {schema}.{table} j
-      WHERE j.name = {queue}
-        AND j.state < 'active'
-        AND NOT j.blocked
-        AND NOT EXISTS (SELECT 1 FROM {schema}.queue pq WHERE pq.name = {queue} AND pq.paused_on IS NOT NULL)
-        {started}
-        AND ($1::int IS NULL OR j.priority >= $1)
-        AND ($2::int IS NULL OR j.priority <= $2)
-        AND ($5::text[] IS NULL OR j.group_id IS NULL OR NOT j.group_id = ANY($5))
-        {group_filter}
-        {policy_filter}
-      ORDER BY j.priority DESC, j.created_on
-      LIMIT {limit}
-      FOR UPDATE OF j SKIP LOCKED
-    ),
-    ranked AS (
-      SELECT id, group_id, {rank} AS rank{group_rank} FROM next
-    ),
-    claimed AS (
-      UPDATE {schema}.{table} j SET
-        state = 'active',
-        started_on = {schema}.job_now(),
-        heartbeat_on = {schema}.job_now(),
-        retry_count = CASE WHEN j.started_on IS NOT NULL THEN j.retry_count + 1 ELSE j.retry_count END
-      FROM ranked
-      WHERE j.name = {queue} AND j.id = ranked.id AND ranked.rank = 1
-        {group_check}
-      RETURNING {columns}, j.priority AS claim_priority, j.created_on AS claim_created_on
-    )
-    SELECT * FROM claimed ORDER BY claim_priority DESC, claim_created_on",
-        limit = fetch.limit
-    )
 }
 
 /// The tail of every settle statement: how many rows `results` holds, and their ids.
@@ -768,25 +629,5 @@ mod tests {
         let schema = SchemaName::default();
         assert!(!insert_jobs(&schema, "job_common", &name, false).contains("pg_notify"));
         assert!(insert_jobs(&schema, "job_common", &name, true).contains("pg_notify"));
-    }
-
-    #[test]
-    fn singleton_fetch_takes_one_job_per_key() {
-        let fetch = Fetch {
-            policy: QueuePolicy::Singleton,
-            limit: 5,
-            details: false,
-            ignore_start_after: false,
-            group_limited: false,
-            trace_context: false,
-        };
-        let sql = fetch_next_jobs(
-            &SchemaName::default(),
-            "job_common",
-            &QueueName::try_from("q").unwrap(),
-            fetch,
-        );
-        assert!(sql.contains("PARTITION BY singleton_key"));
-        assert!(sql.contains("running.policy = 'singleton'"));
     }
 }

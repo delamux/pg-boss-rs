@@ -6,9 +6,11 @@ use uuid::Uuid;
 use crate::{
     CommandResponse, Error, PgBoss,
     db::safe,
-    domain::{Job, JobRefs, JobResult, QueueName, Settlement, WorkOptions},
+    domain::{
+        Job, JobDetails, JobRefs, JobResult, OffWorkOptions, QueueName, Settlement, WorkOptions,
+    },
     plans::jobs::{self as plan, FailMode},
-    worker::{Handler, HandlerError, Reply, WorkerHandle},
+    worker::{Fetched, Handler, HandlerError, Reply, WorkerHandle},
 };
 
 impl PgBoss {
@@ -29,6 +31,29 @@ impl PgBoss {
     {
         let handler = Arc::new(handler);
         self.start_worker(
+            name,
+            options,
+            Arc::new(move |jobs| {
+                let reply = handler(jobs);
+                Box::pin(async move { reply.await.map(Reply::Batch) })
+            }),
+        )
+    }
+
+    /// Like [`PgBoss::work`], but the handler gets every stored field of each job: its state,
+    /// priority, retry settings, timestamps and the rest, as [`PgBoss::fetch_details`] returns.
+    pub async fn work_detailed<H, Fut>(
+        &self,
+        name: &str,
+        options: WorkOptions,
+        handler: H,
+    ) -> Result<Uuid, Error>
+    where
+        H: Fn(Vec<JobDetails>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Value, HandlerError>> + Send + 'static,
+    {
+        let handler = Arc::new(handler);
+        self.start_worker::<JobDetails>(
             name,
             options,
             Arc::new(move |jobs| {
@@ -61,11 +86,11 @@ impl PgBoss {
         )
     }
 
-    pub(crate) fn start_worker(
+    pub(crate) fn start_worker<T: Fetched>(
         &self,
         name: &str,
         options: WorkOptions,
-        handler: Handler,
+        handler: Handler<T>,
     ) -> Result<Uuid, Error> {
         let name = QueueName::try_from(name)?;
         if self.is_stopped() {
@@ -121,14 +146,26 @@ impl PgBoss {
 
     /// Stops every worker of a queue, waiting for the batches they are handling to settle.
     pub async fn off_work(&self, name: &str) -> Result<(), Error> {
+        self.off_work_with(name, OffWorkOptions::default()).await
+    }
+
+    /// Stops a queue's workers: all of them, or those of one `work` call or one worker loop.
+    /// With `wait` off, returns once they are told to stop; [`PgBoss::stop`] still waits for them.
+    pub async fn off_work_with(&self, name: &str, options: OffWorkOptions) -> Result<(), Error> {
         let name = QueueName::try_from(name)?;
-        for worker in self.take_workers(|worker| worker.name == name) {
-            worker.stop(self).await;
+        let taken = self.take_loops(&name, options.id);
+        match options.wait {
+            true => {
+                for worker in taken {
+                    worker.stop(self).await;
+                }
+            }
+            false => self.release_stopping(taken),
         }
         Ok(())
     }
 
-    /// Stops the workers one `work` call started.
+    /// Stops the workers one `work` call started, whatever their queue.
     pub async fn off_work_by_id(&self, id: Uuid) {
         for worker in self.take_workers(|worker| worker.id == id) {
             worker.stop(self).await;
@@ -140,6 +177,12 @@ impl PgBoss {
         let name = QueueName::try_from(name)?;
         self.wake_workers(&name);
         Ok(())
+    }
+
+    /// Wakes one worker loop (an id from [`crate::WipData`]), or every loop of one `work` call,
+    /// so it fetches now.
+    pub fn notify_worker_by_id(&self, id: Uuid) {
+        self.wake_worker(id);
     }
 
     /// Refreshes the heartbeat of active jobs, so the supervisor does not fail them. Given

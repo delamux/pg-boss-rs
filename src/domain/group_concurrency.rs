@@ -72,20 +72,31 @@ impl LocalGroups {
 
     /// Splits fetched jobs into those that fit their group's limit, now counted as running, and
     /// those over it, to hand back.
-    pub(crate) fn admit(
+    pub(crate) fn admit<T: super::group_fetch::Claimed>(
         &mut self,
-        jobs: Vec<Job>,
+        jobs: Vec<T>,
         limits: &GroupConcurrency,
-    ) -> (Vec<Job>, Vec<Job>) {
-        jobs.into_iter().partition(|job| match job.group_id() {
-            None => true,
-            Some(group) => {
-                let count = self.active.entry(group.to_string()).or_default();
-                let fits = *count < limits.limit_for(job.group_tier());
-                *count += u32::from(fits);
-                fits
+    ) -> (Vec<T>, Vec<T>) {
+        jobs.into_iter().partition(|claim| {
+            let job = claim.job();
+            match job.group_id() {
+                None => true,
+                Some(group) => {
+                    let count = self.active.entry(group.to_string()).or_default();
+                    let fits = *count < limits.limit_for(job.group_tier());
+                    *count += u32::from(fits);
+                    fits
+                }
             }
         })
+    }
+
+    /// What the group hop needs to leave room for this worker's limit.
+    pub(crate) fn snapshot(&self, limits: &GroupConcurrency) -> super::group_fetch::LocalSnapshot {
+        super::group_fetch::LocalSnapshot {
+            max_limit: limits.max_limit(),
+            active: self.active.clone(),
+        }
     }
 
     /// Stops counting the given jobs' groups once their batch settles.

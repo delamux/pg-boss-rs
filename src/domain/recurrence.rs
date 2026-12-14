@@ -294,4 +294,27 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn finds_the_previous_occurrence_of_a_frequent_rule_without_listing_its_whole_past() {
+        let rule = RecurrenceRule::parse("FREQ=MINUTELY", madrid()).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(
+            rule.previous(
+                madrid(),
+                Timestamp::MIN,
+                at("2026-03-02T10:00:30Z")
+            ),
+            Some(at("2026-03-02T10:00:00Z"))
+        );
+        assert_eq!(
+            rule.previous(
+                madrid(),
+                at("2026-03-02T10:00:00Z"),
+                at("2026-03-02T10:00:30Z")
+            ),
+            None
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
 }

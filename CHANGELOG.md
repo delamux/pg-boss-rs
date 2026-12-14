@@ -46,6 +46,10 @@ it is compatible with.
 ### Fixed
 
 - An hourly or sub-hourly RRULE no longer yields the end of a spring-forward gap twice.
+- The previous occurrence of an RRULE is searched backwards from the instant it precedes, so a
+  frequent rule (`FREQ=MINUTELY`, `SECONDLY`) no longer lists its whole past. A schedule with
+  `MissedPolicy::Once` coming back from a long outage could stall the cron pass on it; the fuzzer
+  found one taking minutes.
 
 - A transactional worker whose handler settles jobs of its own batch through `boss.on(&mut tx)`
   (`complete`, `fail`, `cancel` or `delete_job`) now recognises them, as pg-boss does: those

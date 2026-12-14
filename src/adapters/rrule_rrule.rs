@@ -5,6 +5,8 @@
 //! text, reads back each occurrence's microseconds since the epoch, and does its own calendar
 //! arithmetic on jiff.
 
+use std::time::Duration;
+
 use jiff::{SignedDuration, ToSpan, civil};
 use rrule::{Frequency, RRuleSet};
 
@@ -15,6 +17,7 @@ use crate::domain::{Recurrence, TimeZone, Timestamp};
 /// timezone, the same in every process, so INTERVAL keeps its phase across restarts.
 const EPOCH_DTSTART: &str = "19700101T000000";
 const ICAL_FORMAT: &str = "%Y%m%dT%H%M%S";
+const FIRST_LOOKBACK: Duration = Duration::from_secs(60 * 60);
 
 /// A rule's lines, ready to evaluate in any timezone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,12 +122,28 @@ impl Recurrence for RruleSchedule {
         since: Timestamp,
         before: Timestamp,
     ) -> Option<Timestamp> {
-        self.occurrences(timezone, since, before).last().copied()
+        lookback_starts(since, before)
+            .find_map(|start| self.occurrences(timezone, start, before).last().copied())
     }
 
     fn upcoming(&self, timezone: TimeZone, from: Timestamp, count: usize) -> Vec<Timestamp> {
         self.after(timezone, from, count, |_| true)
     }
+}
+
+/// Where to start looking for the occurrence before `before`: windows that double back from it
+/// until they reach `since`, so a frequent rule is not walked over its whole past.
+fn lookback_starts(since: Timestamp, before: Timestamp) -> impl Iterator<Item = Timestamp> {
+    std::iter::successors(Some(FIRST_LOOKBACK), |span| {
+        span.checked_mul(2)
+    })
+    .map(move |span| before.saturating_sub(span).max(since))
+    .scan(false, move |reached_since, start| {
+        (!*reached_since).then(|| {
+            *reached_since = start == since;
+            start
+        })
+    })
 }
 
 /// rrule yields the end of a spring-forward gap twice for sub-daily rules, once for the wall time

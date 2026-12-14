@@ -10,6 +10,39 @@ it is compatible with.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-14
+
+Compatible with pg-boss 12.42.0, schema version 49. No database change and no breaking change:
+the public API is the same as 0.2.0, plus two helpers on `Error`.
+
+### Changed
+
+- Internal: sqlx sits behind a SQL port. The crate builds `Statement`s (the plans' SQL text plus
+  typed parameters), runs them on its own `Db` trait and reads rows through its own `FromRow`;
+  `src/adapters/sql_sqlx/` implements that port on sqlx, together with the LISTEN/NOTIFY
+  connection, pool construction, transactions and advisory-lock scripts, and the inspection of
+  driver errors. `tests/architecture.rs` now keeps `sqlx` out of the rest of the library too.
+  The SQL text is unchanged.
+- The `pg-boss` command line still opens its own pool with sqlx, since it builds it from discrete
+  connection settings and an SSL mode that the library only accepts as a pool; the architecture
+  test exempts `src/bin/`.
+
+### Added
+
+- `Error::sql_state`: the SQLSTATE of an error the server reported, such as `"23505"`, so callers
+  need not match on `sqlx::Error`.
+- `Error::is_transient`: whether running the statement again may succeed: the connection went
+  away (`Error::is_connection`), or the server refused the transaction for a serialization
+  failure or a deadlock.
+
+### Notes
+
+- The remaining public sqlx surface is the interop that callers pass in or get back:
+  `PgBoss::pool() -> &PgPool`, `PgBossBuilder::pool(PgPool)`, `SchemaAdmin::new(PgPool, ..)`,
+  `PgBoss::on(&mut PgConnection)`, `JobTransaction` (`sqlx::Transaction<'static, Postgres>`)
+  and `Error::Database(sqlx::Error)` with its `From<sqlx::Error>`. Changing those would break
+  callers, so they stay as they are until 0.3.0 wraps them in the crate's own types.
+
 ## [0.2.0] - 2026-12-14
 
 Compatible with pg-boss 12.42.0, schema version 49. No database change: 0.1 and 0.2 clients can

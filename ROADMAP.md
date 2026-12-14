@@ -78,7 +78,10 @@ Telemetry and tests:
 
 ## Phase 4: optional
 
-- [ ] Internal sqlx port: queries behind a repository trait, sqlx confined to `src/adapters/` (no public API change)
+- [x] 0.2.1: internal sqlx port: statements, rows and execution behind the crate's own `Db`
+  trait, sqlx confined to `src/adapters/sql_sqlx/` (the CLI in `src/bin/` excepted), no public
+  API change; wrapping the remaining public sqlx types (`PgPool`, `PgConnection`,
+  `JobTransaction`, `Error::Database`) is left for 0.3.0
 - [ ] Internal tokio port: timers, tasks and channels behind the crate's own runtime traits
 - [ ] Time adapter on jiff instead of chrono and chrono-tz (a new `src/adapters/time_*.rs`)
 - [ ] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)

@@ -15,6 +15,8 @@ pub(crate) const DELTA_LAG_SECONDS: i64 = 10;
 pub(crate) const QUEUE_CHUNK: usize = 100;
 /// Jobs deleted per maintenance statement.
 pub(crate) const DELETION_BATCH_SIZE: i32 = 10_000;
+/// Dependency rows covered per cleanup statement.
+pub(crate) const DEPENDENCY_CLEANUP_BATCH_SIZE: i32 = 10_000;
 /// Readiness samples kept per queue.
 const READY_HISTORY_LENGTH: u32 = 60;
 const NIL_UUID: &str = "00000000-0000-0000-0000-000000000000";
@@ -291,6 +293,68 @@ pub(crate) fn deletion(schema: &SchemaName, table: &str) -> String {
     )
 }
 
+/// The side of a dependency row a cleanup walk checks: the child job or the parent job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DependencySide {
+    Child,
+    Parent,
+}
+
+impl DependencySide {
+    pub(crate) const BOTH: [DependencySide; 2] = [DependencySide::Child, DependencySide::Parent];
+
+    /// Column prefix of this side in `job_dependency`.
+    pub(crate) const fn column(self) -> &'static str {
+        match self {
+            Self::Child => "child",
+            Self::Parent => "parent",
+        }
+    }
+}
+
+/// Advisory lock key of the dependency cleanup of a job table.
+pub(crate) fn cleanup_dependencies_lock(table: &str) -> String {
+    format!("{table}cleanupDependencies")
+}
+
+/// `$1` queue, `$2` walk cursor, `$3` batch size. Deletes, among the next batch of dependency
+/// rows of the queue on `side`, those whose job on that side no longer exists. Returns the walk
+/// cursor, null once the queue is done, and how many rows it removed.
+pub(crate) fn cleanup_dependencies(
+    schema: &SchemaName,
+    table: &str,
+    side: DependencySide,
+) -> String {
+    let side = side.column();
+    let after = format!("COALESCE($2::uuid, '{NIL_UUID}'::uuid)");
+    let edge = format!("COALESCE((SELECT id FROM edge), '{MAX_UUID}'::uuid)");
+    format!(
+        "WITH edge AS (
+      SELECT {side}_id AS id
+      FROM {schema}.job_dependency
+      WHERE {side}_name = $1 AND {side}_id > {after}
+      ORDER BY {side}_id
+      OFFSET $3::int - 1
+      LIMIT 1
+    ),
+    removed AS (
+      DELETE FROM {schema}.job_dependency d
+      WHERE {side}_name = $1 AND {side}_id > {after}
+        AND {side}_id <= {edge}
+        AND NOT EXISTS (
+          SELECT 1 FROM {schema}.{table} j
+          WHERE j.name = $1 AND j.id > {after}
+            AND j.id <= {edge}
+            AND j.id = d.{side}_id
+        )
+      RETURNING 1
+    )
+    SELECT
+      (SELECT id FROM edge) AS walk_cursor,
+      (SELECT count(*) FROM removed)::bigint AS deleted"
+    )
+}
+
 /// `$1` queue, `$2` retained count, `$3` retained-before time. Resets the retained count from a
 /// full walk.
 pub(crate) fn set_retained_count(schema: &SchemaName, table: &str) -> String {
@@ -329,6 +393,29 @@ mod tests {
         let heartbeat = expire_jobs(&schema, "job_common", Expiry::Heartbeat);
         assert!(heartbeat.contains("job heartbeat timeout"));
         assert!(heartbeat.contains("heartbeat_seconds IS NOT NULL"));
+    }
+
+    #[test]
+    fn dependency_cleanup_walks_one_side() {
+        let schema = SchemaName::default();
+        let child = cleanup_dependencies(
+            &schema,
+            "job_common",
+            DependencySide::Child,
+        );
+        assert!(child.contains("child_name = $1"));
+        assert!(child.contains("j.id = d.child_id"));
+        assert!(!child.contains("parent_"));
+        let parent = cleanup_dependencies(
+            &schema,
+            "job_common",
+            DependencySide::Parent,
+        );
+        assert!(parent.contains("ORDER BY parent_id"));
+        assert_eq!(
+            cleanup_dependencies_lock("job_common"),
+            "job_commoncleanupDependencies"
+        );
     }
 
     #[test]

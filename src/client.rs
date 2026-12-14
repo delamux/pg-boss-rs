@@ -258,15 +258,27 @@ impl PgBoss {
         &self.inner.nurse
     }
 
-    /// Id and queue of each running `work` call.
-    pub(crate) fn worker_summaries(&self) -> Vec<(uuid::Uuid, QueueName)> {
+    /// Each `work` call's id, queue and options.
+    pub(crate) fn worker_summaries(
+        &self,
+    ) -> Vec<(
+        uuid::Uuid,
+        QueueName,
+        crate::WorkOptions,
+    )> {
         self.inner
             .workers
             .lock()
             .map(|workers| {
                 workers
                     .iter()
-                    .map(|worker| (worker.id, worker.name.clone()))
+                    .map(|worker| {
+                        (
+                            worker.id,
+                            worker.name.clone(),
+                            worker.options.clone(),
+                        )
+                    })
                     .collect()
             })
             .unwrap_or_default()

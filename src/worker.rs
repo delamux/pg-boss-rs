@@ -51,6 +51,7 @@ pub(crate) enum Reply {
 pub(crate) struct WorkerHandle {
     pub(crate) id: Uuid,
     pub(crate) name: QueueName,
+    pub(crate) options: WorkOptions,
     stop: watch::Sender<bool>,
     tasks: Vec<JoinHandle<()>>,
     in_flight: InFlight,
@@ -92,6 +93,7 @@ impl WorkerHandle {
         Self {
             id,
             name,
+            options,
             stop,
             tasks,
             in_flight,

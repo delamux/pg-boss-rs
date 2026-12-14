@@ -151,15 +151,22 @@ impl Nurse {
     }
 }
 
-/// The supervisor's reindex step: runs with the configured options when the interval is due.
-pub(crate) async fn run_reindex_maintenance(boss: &PgBoss) -> Result<(), Error> {
-    run(boss, boss.nurse().config.options).await.map(drop)
+/// The reindex options this client is configured with: `None` detects without rebuilding.
+pub(crate) fn configured_options(boss: &PgBoss) -> Option<ReindexOptions> {
+    boss.nurse().config.options
 }
 
-/// One reindex pass. `options` of `None` detects and warns without rebuilding.
+/// How often this client's background reindex runs.
+pub(crate) fn configured_interval(boss: &PgBoss) -> Duration {
+    boss.nurse().config.interval
+}
+
+/// One reindex pass over the job tables in `scope`, every job table when `None`. `options` of
+/// `None` detects and warns without rebuilding.
 pub(crate) async fn run(
     boss: &PgBoss,
     options: Option<ReindexOptions>,
+    scope: Option<&[String]>,
 ) -> Result<ReindexReport, Error> {
     let nurse = boss.nurse();
     let thresholds = options.unwrap_or_default();
@@ -176,10 +183,10 @@ pub(crate) async fn run(
         return Ok(ReindexReport::default());
     }
 
-    let bloated = bloated_indexes(boss, &thresholds).await?;
+    let bloated = bloated_indexes(boss, &thresholds, scope).await?;
     let candidates = match (rebuilding, force) {
         (false, _) => Vec::new(),
-        (true, true) => job_indexes(boss).await?,
+        (true, true) => job_indexes(boss, scope).await?,
         (true, false) => bloated.clone(),
     };
     let targets: Vec<IndexBloat> = candidates
@@ -236,8 +243,8 @@ pub(crate) async fn reindex_commands(
 ) -> Result<Vec<String>, Error> {
     let thresholds = options.unwrap_or_default();
     let rows = match thresholds.force {
-        true => job_indexes(boss).await?,
-        false => bloated_indexes(boss, &thresholds).await?,
+        true => job_indexes(boss, None).await?,
+        false => bloated_indexes(boss, &thresholds, None).await?,
     };
     let targets: Vec<&str> = rows
         .iter()
@@ -283,11 +290,12 @@ fn index_bloat((name, table, pages, entries, bytes, owned): IndexRow) -> IndexBl
 async fn bloated_indexes(
     boss: &PgBoss,
     thresholds: &ReindexOptions,
+    scope: Option<&[String]>,
 ) -> Result<Vec<IndexBloat>, Error> {
     let rows: Vec<IndexRow> = sqlx::query_as(safe(plan::bloated_indexes(
         boss.schema(),
     )))
-    .bind(Option::<Vec<String>>::None)
+    .bind(scope)
     .bind(i64::from(thresholds.min_pages))
     .bind(thresholds.max_entries_per_page)
     .bind(thresholds.min_size_ratio)
@@ -296,9 +304,9 @@ async fn bloated_indexes(
     Ok(rows.into_iter().map(index_bloat).collect())
 }
 
-async fn job_indexes(boss: &PgBoss) -> Result<Vec<IndexBloat>, Error> {
+async fn job_indexes(boss: &PgBoss, scope: Option<&[String]>) -> Result<Vec<IndexBloat>, Error> {
     let rows: Vec<IndexRow> = sqlx::query_as(safe(plan::job_indexes(boss.schema())))
-        .bind(Option::<Vec<String>>::None)
+        .bind(scope)
         .fetch_all(boss.pool())
         .await?;
     Ok(rows.into_iter().map(index_bloat).collect())

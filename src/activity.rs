@@ -24,10 +24,11 @@ impl Pass {
     }
 }
 
-/// One flag per pass, set while it runs.
+/// One flag per pass, set while it runs, and the lock that keeps supervision passes apart.
 #[derive(Debug, Default)]
 pub(crate) struct Activity {
     running: [AtomicBool; 5],
+    supervision: tokio::sync::Mutex<()>,
 }
 
 impl Activity {
@@ -37,6 +38,16 @@ impl Activity {
         Running {
             flag: self.flag(pass),
         }
+    }
+
+    /// The supervision lock, now or not at all: the background pass skips while another runs.
+    pub(crate) fn try_supervise(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        self.supervision.try_lock().ok()
+    }
+
+    /// The supervision lock, once the pass running now ends: an explicit pass waits for it.
+    pub(crate) async fn supervise(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.supervision.lock().await
     }
 
     pub(crate) fn is_running(&self, pass: Pass) -> bool {

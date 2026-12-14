@@ -23,6 +23,6 @@ impl PgBoss {
     /// Runs one job-index maintenance pass now with these options; with `force` it rebuilds every
     /// owned job index under the size cap and ignores the shared interval.
     pub async fn reindex(&self, options: ReindexOptions) -> Result<ReindexReport, Error> {
-        nurse::run(self, Some(options)).await
+        nurse::run(self, Some(options), None).await
     }
 }

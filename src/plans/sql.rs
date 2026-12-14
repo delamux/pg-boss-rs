@@ -3,6 +3,16 @@ use crate::domain::SchemaName;
 const LOCK_TIMEOUT_MS: u32 = 30_000;
 const IDLE_IN_TRANSACTION_TIMEOUT_MS: u32 = 30_000;
 
+/// The session the connection runs on. Returns `pg_backend_pid()`.
+pub(crate) const SESSION_ID: &str = "SELECT pg_backend_pid()";
+
+/// Opens a transactional batch on the connection: returns its session, and when `$1` names a
+/// setting, bounds this transaction with it at `$2` milliseconds, keeping a tighter bound the
+/// connection already has.
+pub(crate) const OPEN_BATCH: &str = "SELECT pg_backend_pid(), CASE WHEN $1::text IS NULL THEN NULL \
+ELSE set_config($1, LEAST($2::bigint, NULLIF((SELECT s.setting::bigint FROM pg_settings s \
+WHERE s.name = $1), 0))::text, true) END";
+
 pub(crate) fn literal(value: &str) -> String {
     format!(
         "E'{}'",

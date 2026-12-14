@@ -1,4 +1,4 @@
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{collections::HashSet, future::Future, sync::Arc, time::Duration};
 
 use serde_json::Value;
 
@@ -6,8 +6,14 @@ use crate::{
     Error, PgBoss,
     adapters::sql::{self, PgConnection, Postgres, Transaction},
     db::Statement,
-    domain::{Job, JobRefs, QueueName, WorkOptions, WorkerId, output_value},
-    plans::jobs as plan,
+    domain::{
+        BatchTicket, CommandResponse, Job, JobId, JobRefs, QueueName, SessionId, WorkOptions,
+        WorkerId, output_value, unaccounted,
+    },
+    plans::{
+        jobs as plan,
+        sql::{OPEN_BATCH, SESSION_ID},
+    },
     worker::{HandlerError, Reply},
 };
 
@@ -26,6 +32,12 @@ impl PgBoss {
     /// Like [`PgBoss::work`], but the handler and the batch's completion share one transaction:
     /// the handler gets it, writes through it, and hands it back. Returning `Err` (or dropping the
     /// transaction) rolls its writes back and fails the jobs as usual.
+    ///
+    /// The handler may settle jobs of its batch itself, through [`PgBoss::on`] on the transaction
+    /// (`complete`, `fail`, `cancel` or `delete_job`): those keep the state and output it gave
+    /// them, and the rest of the batch completes. Given plain ids, those settles are fenced to the
+    /// attempts the batch was fetched at. A job that left the active state any other way while the
+    /// handler ran lost its claim, and the whole batch rolls back.
     pub async fn work_transactional<H, Fut>(
         &self,
         name: &str,
@@ -83,14 +95,20 @@ impl PgBoss {
         let attempts = JobRefs::from(&jobs);
         let ids = attempts.ids();
         let mut transaction = sql::begin(self.pool()).await?;
-        if let Some(setting) = setting {
-            apply_timeout(&mut transaction, setting, bound).await?;
-        }
+        let batch = self
+            .open_batch(
+                &mut transaction,
+                &jobs,
+                setting.map(|setting| (setting, bound)),
+            )
+            .await?;
         let (mut transaction, output) = handler(jobs, transaction).await?;
         let output = (ids.len() == 1)
             .then_some(output)
             .and_then(|output| output_value(Some(output)));
         let cached = self.queue_cache(queue).await?;
+        // Only jobs still active complete, so a job the handler already settled through its
+        // transaction keeps the state and output it gave it.
         let completed: i64 = Statement::new(plan::complete_jobs(
             self.schema(),
             cached.table(),
@@ -103,15 +121,84 @@ impl PgBoss {
         .bind(attempts.fence())
         .fetch_scalar(&mut *transaction)
         .await?;
-        let lost = ids
-            .len()
-            .saturating_sub(usize::try_from(completed).unwrap_or_default());
+        let lost = unaccounted(
+            &ids,
+            u64::try_from(completed).unwrap_or_default(),
+            &batch.settled_by_handler(),
+        );
         if lost > 0 {
             // Dropping the transaction rolls the handler's writes back.
             return Err(claim_lost_message(lost, ids.len()).into());
         }
         sql::commit(transaction).await?;
         Ok(Reply::Committed)
+    }
+
+    /// Records the batch by the session its transaction runs on, so the handler's own settles
+    /// through [`PgBoss::on`] are recognised, and applies the transaction bound when there is one.
+    async fn open_batch(
+        &self,
+        transaction: &mut PgConnection,
+        jobs: &[Job],
+        bound: Option<(&'static str, Duration)>,
+    ) -> Result<OpenBatch<'_>, Error> {
+        let (pid, _): (i32, Option<String>) = Statement::new(OPEN_BATCH)
+            .bind(bound.map(|(setting, _)| setting))
+            .bind(
+                bound
+                    .map(|(_, bound)| i64::try_from(bound.as_millis()).unwrap_or(i64::MAX))
+                    .unwrap_or_default(),
+            )
+            .fetch_one(transaction)
+            .await?;
+        let session = SessionId::from(pid);
+        let ticket = self.with_handler_batches(|batches| {
+            Some(batches.open(session, jobs.iter().map(Job::attempt)))
+        });
+        Ok(OpenBatch {
+            boss: self,
+            session,
+            ticket,
+        })
+    }
+
+    /// The session `connection` runs on when it may be settling jobs of a transactional batch
+    /// open in this process, so the settle can be fenced and recorded as the handler's. `None`,
+    /// with no round trip, for jobs no open batch holds.
+    pub(crate) async fn batch_session(
+        &self,
+        connection: &mut PgConnection,
+        jobs: &JobRefs,
+    ) -> Result<Option<SessionId>, Error> {
+        let ids = jobs.ids();
+        match self.with_handler_batches(|batches| batches.claims_any(&ids)) {
+            true => Statement::new(SESSION_ID)
+                .fetch_scalar::<i32>(connection)
+                .await
+                .map(|pid| Some(SessionId::from(pid))),
+            false => Ok(None),
+        }
+    }
+
+    /// `jobs`, fenced to the attempts their batch holds when `session` is that batch's.
+    pub(crate) fn fence_for_batch(&self, session: Option<SessionId>, jobs: JobRefs) -> JobRefs {
+        match session {
+            Some(session) => self
+                .with_handler_batches(|batches| Some(batches.fence(session, jobs.clone())))
+                .unwrap_or(jobs),
+            None => jobs,
+        }
+    }
+
+    /// Records a settle that ran on `session` as its batch's handler's own.
+    pub(crate) fn record_batch_settle(
+        &self,
+        session: Option<SessionId>,
+        response: &CommandResponse,
+    ) {
+        if let Some(session) = session {
+            self.with_handler_batches(|batches| batches.record(session, response));
+        }
     }
 
     /// The first setting this server knows that bounds a transaction, if any.
@@ -127,26 +214,38 @@ impl PgBoss {
     }
 }
 
-/// Sets the bound for this transaction only, keeping a tighter one the connection already has.
-async fn apply_timeout(
-    connection: &mut PgConnection,
-    setting: &str,
-    bound: Duration,
-) -> Result<(), Error> {
-    Statement::new("SELECT set_config($1, LEAST($2::bigint, NULLIF((SELECT s.setting::bigint FROM pg_settings s WHERE s.name = $1), 0))::text, true)",)
-    .bind(setting)
-    .bind(i64::try_from(bound.as_millis()).unwrap_or(i64::MAX))
-    .execute(connection)
-    .await
-    .map(drop)
+/// A transactional batch's registration, closed however the batch ends.
+struct OpenBatch<'b> {
+    boss: &'b PgBoss,
+    session: SessionId,
+    ticket: Option<BatchTicket>,
+}
+
+impl OpenBatch<'_> {
+    /// Closes the batch, returning the jobs its handler settled through its transaction.
+    fn settled_by_handler(&self) -> HashSet<JobId> {
+        self.ticket
+            .map(|ticket| {
+                self.boss
+                    .with_handler_batches(|batches| batches.close(self.session, ticket))
+            })
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for OpenBatch<'_> {
+    fn drop(&mut self) {
+        drop(self.settled_by_handler());
+    }
 }
 
 /// Why a transactional batch rolled back when some of its claims were gone at completion.
 fn claim_lost_message(lost: usize, total: usize) -> String {
     format!(
         "{lost} of {total} job(s) were no longer claimed by this worker when the handler returned, \
-so the transaction was rolled back. Something took the claim away: expiration, a heartbeat the \
-database stopped seeing, an operator's cancel() or fail(), another instance's supervisor, or SQL \
-of the handler's own that settled the job"
+so the transaction was rolled back. Either something took the claim away (expiration, a heartbeat \
+the database stopped seeing, an operator's cancel() or fail(), another instance's supervisor), or \
+the handler settled the job with SQL of its own instead of complete(), fail(), cancel() or \
+delete_job() on boss.on(&mut tx)"
     )
 }

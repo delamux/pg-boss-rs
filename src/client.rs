@@ -134,6 +134,7 @@ struct Inner {
     wakers: Mutex<HashMap<QueueName, Arc<Notify>>>,
     workers: Mutex<Vec<WorkerHandle>>,
     group_fetch: Mutex<crate::domain::group_fetch::GroupFetchState>,
+    handler_batches: Mutex<crate::domain::HandlerBatches>,
     background: Mutex<Vec<JoinHandle<()>>>,
     shutdown: watch::Sender<bool>,
     started: AtomicBool,
@@ -495,8 +496,6 @@ impl PgBoss {
             .flatten()
     }
 
-    /// Records jobs on their queue's spy as they now stand, mapping database states to spy ones;
-    /// states with no spy equivalent, such as retry, are skipped.
     /// Records a job just sent as created, from what was sent: reading it back could find a
     /// worker woken by the send already holding it, and the created state would never show.
     pub(crate) fn spy_created(
@@ -518,6 +517,8 @@ impl PgBoss {
         }
     }
 
+    /// Records jobs on their queue's spy as they now stand, mapping database states to spy ones;
+    /// states with no spy equivalent, such as retry, are skipped.
     pub(crate) async fn spy_on(&self, name: &QueueName, ids: &[crate::JobId]) {
         let Some(spy) = self.spy(name) else {
             return;
@@ -697,6 +698,18 @@ impl PgBoss {
             .group_fetch
             .lock()
             .map(|mut state| f(&mut state))
+            .unwrap_or_default()
+    }
+
+    /// Runs `f` on the transactional batches this process has open.
+    pub(crate) fn with_handler_batches<T: Default>(
+        &self,
+        f: impl FnOnce(&mut crate::domain::HandlerBatches) -> T,
+    ) -> T {
+        self.inner
+            .handler_batches
+            .lock()
+            .map(|mut batches| f(&mut batches))
             .unwrap_or_default()
     }
 
@@ -1101,6 +1114,7 @@ impl PgBossBuilder {
                 wakers: Mutex::default(),
                 workers: Mutex::default(),
                 group_fetch: Mutex::default(),
+                handler_batches: Mutex::default(),
                 background: Mutex::default(),
                 shutdown,
                 started: AtomicBool::new(false),

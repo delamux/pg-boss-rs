@@ -282,6 +282,17 @@ impl CommandResponse {
             ..Self::new(jobs, affected)
         }
     }
+
+    /// The ids the command landed on: those it reports, or, when it reports none, every id given
+    /// if it changed them all and none otherwise, since a short count cannot say which missed.
+    pub(crate) fn landed(&self) -> Vec<JobId> {
+        self.settled.clone().unwrap_or_else(|| {
+            match self.affected < u64::try_from(self.requested).unwrap_or(u64::MAX) {
+                true => Vec::new(),
+                false => self.jobs.clone(),
+            }
+        })
+    }
 }
 
 pub(crate) fn output_value(output: Option<Value>) -> Option<Value> {
@@ -315,5 +326,19 @@ mod tests {
         );
         assert_eq!(output_value(Some(Value::Null)), None);
         assert_eq!(output_value(None), None);
+    }
+
+    #[test]
+    fn landed_reads_the_reported_ids_or_falls_back_to_the_count() {
+        let ids = [JobId::random(), JobId::random()];
+        assert_eq!(
+            CommandResponse::settled(&ids, 1, vec![ids[1]]).landed(),
+            vec![ids[1]]
+        );
+        assert_eq!(
+            CommandResponse::new(&ids, 2).landed(),
+            ids.to_vec()
+        );
+        assert!(CommandResponse::new(&ids, 1).landed().is_empty());
     }
 }

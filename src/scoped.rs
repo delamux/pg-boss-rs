@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use crate::{
     CommandResponse, CompleteOptions, DependencyRef, Error, FetchOptions, FlowJob, Job, JobDetails,
     JobRefs, JobTarget, JobUpdate, Payload, PgBoss, ScheduleOptions, SendOptions, UpsertResult,
-    adapters::sql::PgConnection, domain::JobId, plans::flow as flow_plan,
+    adapters::sql::PgConnection,
+    domain::{JobId, SessionId},
+    plans::flow as flow_plan,
 };
 
 /// A [`PgBoss`] bound to a connection the caller holds, from [`PgBoss::on`].
@@ -49,6 +51,22 @@ impl PgBoss {
 }
 
 impl Scoped<'_, '_> {
+    /// Prepares a settle that may be a transactional handler settling its own batch through the
+    /// transaction it was handed: the session that settle runs on, when an open batch holds any
+    /// of `jobs`, and `jobs` fenced to the attempts that batch holds when the session is its own.
+    /// The worker then recognises those jobs as settled by the handler and leaves them as the
+    /// handler left them.
+    async fn handler_settle(
+        &mut self,
+        jobs: JobRefs,
+    ) -> Result<(Option<SessionId>, JobRefs), Error> {
+        let session = self.boss.batch_session(self.connection, &jobs).await?;
+        Ok((
+            session,
+            self.boss.fence_for_batch(session, jobs),
+        ))
+    }
+
     /// [`PgBoss::send`] on the caller's connection.
     pub async fn send(
         &mut self,
@@ -129,15 +147,19 @@ impl Scoped<'_, '_> {
         output: impl Into<Option<Payload>>,
         options: CompleteOptions,
     ) -> Result<CommandResponse, Error> {
-        self.boss
+        let (session, jobs) = self.handler_settle(jobs.into()).await?;
+        let response = self
+            .boss
             .complete_on(
                 &mut self.connection,
                 name,
-                jobs.into(),
+                jobs,
                 output.into(),
                 options,
             )
-            .await
+            .await?;
+        self.boss.record_batch_settle(session, &response);
+        Ok(response)
     }
 
     /// [`PgBoss::fail`] on the caller's connection.
@@ -147,14 +169,18 @@ impl Scoped<'_, '_> {
         jobs: impl Into<JobRefs>,
         output: impl Into<Option<Payload>>,
     ) -> Result<CommandResponse, Error> {
-        self.boss
+        let (session, jobs) = self.handler_settle(jobs.into()).await?;
+        let response = self
+            .boss
             .fail_on(
                 &mut self.connection,
                 name,
-                jobs.into(),
+                jobs,
                 output.into(),
             )
-            .await
+            .await?;
+        self.boss.record_batch_settle(session, &response);
+        Ok(response)
     }
 
     /// [`PgBoss::cancel`] on the caller's connection.
@@ -163,9 +189,13 @@ impl Scoped<'_, '_> {
         name: &str,
         jobs: impl Into<JobRefs>,
     ) -> Result<CommandResponse, Error> {
-        self.boss
-            .cancel_on(&mut self.connection, name, jobs.into())
-            .await
+        let (session, jobs) = self.handler_settle(jobs.into()).await?;
+        let response = self
+            .boss
+            .cancel_on(&mut self.connection, name, jobs)
+            .await?;
+        self.boss.record_batch_settle(session, &response);
+        Ok(response)
     }
 
     /// [`PgBoss::delete_job`] on the caller's connection.
@@ -174,9 +204,13 @@ impl Scoped<'_, '_> {
         name: &str,
         jobs: impl Into<JobRefs>,
     ) -> Result<CommandResponse, Error> {
-        self.boss
-            .delete_job_on(&mut self.connection, name, jobs.into())
-            .await
+        let (session, jobs) = self.handler_settle(jobs.into()).await?;
+        let response = self
+            .boss
+            .delete_job_on(&mut self.connection, name, jobs)
+            .await?;
+        self.boss.record_batch_settle(session, &response);
+        Ok(response)
     }
 
     /// [`PgBoss::resume`] on the caller's connection.

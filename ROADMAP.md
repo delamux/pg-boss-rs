@@ -67,7 +67,7 @@ Telemetry and tests:
 ## Phase 3: production and publishing
 
 - [x] Throughput and latency benchmarks (criterion)
-- [ ] The same benchmarks against pg-boss on Node.js (`benches/node`, written; results pending)
+- [x] The same benchmarks against pg-boss on Node.js (`benches/node`; results in the docs)
 - [x] `metrics` feature that does not require OpenTelemetry
 - [x] Per-worker rate limit (`WorkOptions::rate_limit`, a token bucket shared by the worker's loops)
 - [x] CHANGELOG and semver policy

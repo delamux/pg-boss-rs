@@ -68,7 +68,7 @@ cargo test --all-features
 
 Set `PGBOSS_TEST_URL` to use another database.
 
-Benchmarks run against the same database with `cargo bench --bench queue`: `send`, `insert_100`, `fetch_and_complete` and a worker draining 1,000 jobs. `benches/node` runs the same operations against pg-boss on Node.js (`npm install && npm run bench`).
+Benchmarks run against the same database with `cargo bench --bench queue`: `send`, `insert_100`, `fetch_and_complete` and a worker draining 1,000 jobs. `benches/node` runs the same operations against pg-boss on Node.js (`npm install && npm run bench`). On the same machine both land in the same range, with pg-boss-rs about 15–40 % faster on single-job round trips and on the worker, and a tie on batch inserts; see the [benchmark results](https://delamux.github.io/pg-boss-rs/project/benchmarks.html).
 
 ## Versioning
 

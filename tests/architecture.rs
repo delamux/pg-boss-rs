@@ -1,6 +1,7 @@
 //! Keeps volatile third-party libraries behind `src/adapters/`: the rest of the crate speaks only
-//! its own types (ids, timestamps, timezones, recurrences, telemetry hooks), so swapping one of
-//! these libraries means writing a new adapter, not touching the domain or the public API.
+//! its own types (ids, timestamps, timezones, recurrences, telemetry hooks, SQL statements and
+//! rows), so swapping one of these libraries means writing a new adapter, not touching the domain
+//! or the public API.
 
 use std::{
     fs,
@@ -8,9 +9,25 @@ use std::{
 };
 
 /// Paths that may only appear under `src/adapters/`, each as a crate path (`name::`) or a `use`.
-const CONFINED: [&str; 5] = ["chrono", "chrono_tz", "croner", "rrule", "opentelemetry"];
+const CONFINED: [&str; 6] = [
+    "chrono",
+    "chrono_tz",
+    "croner",
+    "rrule",
+    "opentelemetry",
+    "sqlx",
+];
 
 const ADAPTERS: &str = "src/adapters";
+
+/// Source trees outside the library the check skips.
+///
+/// `src/bin/` is the `pg-boss` command line: a consumer of the library, like any application,
+/// not part of it. It opens its own pool from discrete connection settings (host, port, user,
+/// password, database, SSL mode) and hands it to `SchemaAdmin::new`; the library only builds pools
+/// from a connection string, and giving it another way would add public API that a patch release
+/// must not. The pool type it names is the one the library's public API takes.
+const EXEMPT: [&str; 1] = ["src/bin"];
 
 fn rust_files(dir: &Path) -> Vec<PathBuf> {
     fs::read_dir(dir)
@@ -57,10 +74,13 @@ fn mentions(code: &str, name: &str) -> bool {
 #[test]
 fn volatile_libraries_stay_in_the_adapters() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let adapters = root.join(ADAPTERS);
+    let skipped: Vec<PathBuf> = std::iter::once(ADAPTERS)
+        .chain(EXEMPT)
+        .map(|dir| root.join(dir))
+        .collect();
     let offences: Vec<String> = rust_files(&root.join("src"))
         .into_iter()
-        .filter(|path| !path.starts_with(&adapters))
+        .filter(|path| !skipped.iter().any(|dir| path.starts_with(dir)))
         .flat_map(|path| {
             let text = fs::read_to_string(&path).expect("source file must be readable");
             let relative = path
@@ -127,6 +147,26 @@ fn the_check_tells_crate_paths_from_longer_names() {
     assert!(!mentions(
         "crate::host_metrics::Sampler",
         "metrics"
+    ));
+    assert!(mentions(
+        "use sqlx::{PgPool, postgres::PgPoolOptions};",
+        "sqlx"
+    ));
+    assert!(mentions(
+        "let rows = sqlx::query(sql).fetch_all(pool).await?;",
+        "sqlx"
+    ));
+    assert!(mentions(
+        "#[derive(Debug, sqlx::FromRow)]",
+        "sqlx"
+    ));
+    assert!(!mentions(
+        "use crate::adapters::sql_sqlx::types;",
+        "sqlx"
+    ));
+    assert!(!mentions(
+        "const DRIVER: &str = \"sqlx\";",
+        "sqlx"
     ));
     assert_eq!(code_of("/// see chrono::DateTime"), "");
     assert_eq!(

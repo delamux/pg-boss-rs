@@ -7,12 +7,11 @@ use crate::{
     Error, PgBoss,
     db::safe,
     domain::{
-        CommandResponse, CompleteOptions, FetchOptions, GroupConcurrency, Job, JobDetails,
-        JobFilter, JobRefs, Queue, QueueName, QueuePolicy, SendOptions, StartAfter,
-        debounce_delay_seconds, output_value,
+        CommandResponse, CompleteOptions, JobDetails, JobRefs, Queue, QueueName, QueuePolicy,
+        SendOptions, StartAfter, debounce_delay_seconds, output_value,
     },
-    plans::jobs::{self as plan, Fetch},
-    rows::{JobDetailsRow, JobRow},
+    plans::jobs as plan,
+    rows::JobDetailsRow,
     telemetry::{Attempted, Operation, conventions::attach_carrier},
 };
 
@@ -169,53 +168,6 @@ impl PgBoss {
             .await?;
         self.spy_on(&name, &ids).await;
         Ok(ids)
-    }
-
-    /// Claims jobs that are ready and marks them active.
-    pub async fn fetch(&self, name: &str, options: FetchOptions) -> Result<Vec<Job>, Error> {
-        self.telemetry()
-            .receive(name, || {
-                self.fetch_untraced(name, options)
-            })
-            .await
-    }
-
-    /// A fetch with no `receive` span, for workers, which poll.
-    pub(crate) async fn fetch_untraced(
-        &self,
-        name: &str,
-        options: FetchOptions,
-    ) -> Result<Vec<Job>, Error> {
-        let (queue, sql) = self.fetch_plan(name, &options, false).await?;
-        bind_filter(
-            sqlx::query_as::<_, JobRow>(safe(sql)),
-            &options.filter,
-        )
-        .fetch_all(self.pool())
-        .await
-        .map_err(|error| self.on_missing_table(&queue, error))?
-        .into_iter()
-        .map(Job::try_from)
-        .collect()
-    }
-
-    /// Like [`PgBoss::fetch`], but returns every stored field of each job.
-    pub async fn fetch_details(
-        &self,
-        name: &str,
-        options: FetchOptions,
-    ) -> Result<Vec<JobDetails>, Error> {
-        let (queue, sql) = self.fetch_plan(name, &options, true).await?;
-        bind_filter(
-            sqlx::query_as::<_, JobDetailsRow>(safe(sql)),
-            &options.filter,
-        )
-        .fetch_all(self.pool())
-        .await
-        .map_err(|error| self.on_missing_table(&queue, error))?
-        .into_iter()
-        .map(JobDetails::try_from)
-        .collect()
     }
 
     /// Marks active jobs as completed, storing `output` on them.
@@ -421,33 +373,9 @@ impl PgBoss {
         .transpose()
     }
 
-    async fn queue_for(&self, name: &str) -> Result<Queue, Error> {
+    pub(crate) async fn queue_for(&self, name: &str) -> Result<Queue, Error> {
         let name = QueueName::try_from(name)?;
         self.queue_cache(&name).await
-    }
-
-    async fn fetch_plan(
-        &self,
-        name: &str,
-        options: &FetchOptions,
-        details: bool,
-    ) -> Result<(Queue, String), Error> {
-        let queue = self.queue_for(name).await?;
-        let fetch = Fetch {
-            policy: queue.policy(),
-            limit: options.batch_size,
-            details,
-            ignore_start_after: options.ignore_start_after,
-            group_limited: options.filter.group_concurrency.is_some(),
-            trace_context: self.telemetry().enabled(),
-        };
-        let sql = plan::fetch_next_jobs(
-            self.schema(),
-            queue.table(),
-            queue.name(),
-            fetch,
-        );
-        Ok((queue, sql))
     }
 
     async fn insert_one(
@@ -507,7 +435,7 @@ impl PgBoss {
         }
     }
 
-    fn on_missing_table(&self, queue: &Queue, error: sqlx::Error) -> Error {
+    pub(crate) fn on_missing_table(&self, queue: &Queue, error: sqlx::Error) -> Error {
         match sql_state(&error).as_deref() {
             Some(UNDEFINED_TABLE) => self.queue_gone(queue),
             _ => Error::Database(error),
@@ -588,23 +516,9 @@ fn constraint_of(error: &sqlx::Error) -> Option<String> {
         .map(str::to_string)
 }
 
-fn sql_state(error: &sqlx::Error) -> Option<String> {
+pub(crate) fn sql_state(error: &sqlx::Error) -> Option<String> {
     error
         .as_database_error()
         .and_then(|database_error| database_error.code())
         .map(|code| code.into_owned())
-}
-
-/// Binds a fetch's `$1`..`$5`: the priority range, the group limits and the groups to skip.
-fn bind_filter<'q, O>(
-    query: sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments>,
-    filter: &JobFilter,
-) -> sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments> {
-    let limits = filter.group_concurrency.as_ref();
-    query
-        .bind(filter.min_priority)
-        .bind(filter.max_priority)
-        .bind(limits.map(|limits| i64::from(limits.default)))
-        .bind(limits.and_then(GroupConcurrency::tiers_json))
-        .bind((!filter.ignore_groups.is_empty()).then(|| filter.ignore_groups.clone()))
 }

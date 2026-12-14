@@ -50,6 +50,19 @@ impl PgBoss {
         self.query_queues(QueueFilter::default()).await
     }
 
+    /// Returns the queues with these names that exist, ordered by name.
+    pub async fn get_queues_by_name(&self, names: &[&str]) -> Result<Vec<Queue>, Error> {
+        let names = names
+            .iter()
+            .map(|name| QueueName::try_from(*name).map(|name| name.to_string()))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.query_queues(QueueFilter {
+            names: Some(names),
+            ..QueueFilter::default()
+        })
+        .await
+    }
+
     /// Returns up to `limit` queues whose names sort after `after`, ordered by name.
     pub async fn get_queues_page(
         &self,

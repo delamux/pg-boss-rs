@@ -99,6 +99,9 @@ impl Default for Settings {
     }
 }
 
+/// How often handles told to stop without waiting are checked for having ended.
+const REAP_EVERY: Duration = Duration::from_millis(100);
+
 /// Entry point to pg-boss: owns the connection pool and the schema it works in. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct PgBoss {
@@ -113,6 +116,7 @@ struct Inner {
     queues: RwLock<HashMap<QueueName, Queue>>,
     wakers: Mutex<HashMap<QueueName, Arc<Notify>>>,
     workers: Mutex<Vec<WorkerHandle>>,
+    group_fetch: Mutex<crate::domain::group_fetch::GroupFetchState>,
     background: Mutex<Vec<JoinHandle<()>>>,
     shutdown: watch::Sender<bool>,
     started: AtomicBool,
@@ -465,6 +469,76 @@ impl PgBoss {
                 *workers = kept;
                 taken
             })
+            .unwrap_or_default()
+    }
+
+    /// Takes out a queue's loops: all of them, or those `id` names (a `work` call or one loop).
+    pub(crate) fn take_loops(&self, name: &QueueName, id: Option<uuid::Uuid>) -> Vec<WorkerHandle> {
+        self.inner
+            .workers
+            .lock()
+            .map(|mut workers| {
+                let taken = workers
+                    .iter_mut()
+                    .filter(|worker| &worker.name == name)
+                    .filter_map(|worker| worker.split_off(id.unwrap_or(worker.id)))
+                    .collect();
+                workers.retain(|worker| !worker.is_empty());
+                taken
+            })
+            .unwrap_or_default()
+    }
+
+    /// Puts back handles told to stop, and removes them once their loops end, so a stop meanwhile
+    /// still waits for them.
+    pub(crate) fn release_stopping(&self, handles: Vec<WorkerHandle>) {
+        if handles.is_empty() {
+            return;
+        }
+        handles.iter().for_each(WorkerHandle::signal_stop);
+        if let Ok(mut workers) = self.inner.workers.lock() {
+            workers.extend(handles);
+        }
+        let boss = self.clone();
+        let reaper = tokio::spawn(async move {
+            loop {
+                boss.take_workers(|worker| worker.is_stopping() && worker.is_finished());
+                let pending = boss
+                    .inner
+                    .workers
+                    .lock()
+                    .map(|workers| workers.iter().any(WorkerHandle::is_stopping))
+                    .unwrap_or_default();
+                if !pending {
+                    return;
+                }
+                tokio::time::sleep(REAP_EVERY).await;
+            }
+        });
+        if let Ok(mut background) = self.inner.background.lock() {
+            background.push(reaper);
+        }
+    }
+
+    /// Wakes the loops `id` names: one loop, or every loop of a `work` call.
+    pub(crate) fn wake_worker(&self, id: uuid::Uuid) {
+        if let Ok(workers) = self.inner.workers.lock() {
+            workers
+                .iter()
+                .filter(|worker| worker.answers_to(id))
+                .for_each(|worker| worker.wake(id));
+        }
+    }
+
+    /// Runs `f` on the group fetch state: hop cursors and full scan timers.
+    pub(crate) fn with_group_fetch<T: Default>(
+        &self,
+        f: impl FnOnce(&mut crate::domain::group_fetch::GroupFetchState) -> T,
+    ) -> T {
+        self.inner
+            .group_fetch
+            .lock()
+            .map(|mut state| f(&mut state))
             .unwrap_or_default()
     }
 
@@ -839,6 +913,7 @@ impl PgBossBuilder {
                 queues: RwLock::default(),
                 wakers: Mutex::default(),
                 workers: Mutex::default(),
+                group_fetch: Mutex::default(),
                 background: Mutex::default(),
                 shutdown,
                 started: AtomicBool::new(false),

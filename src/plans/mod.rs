@@ -1,4 +1,5 @@
 pub(crate) mod drift;
+pub(crate) mod fetch;
 pub(crate) mod flow;
 pub(crate) mod install;
 pub(crate) mod instances;

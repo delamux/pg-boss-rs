@@ -1,8 +1,9 @@
 mod bam;
 mod edit;
+mod fetch;
 mod flow;
 mod health;
-mod jobs;
+pub(crate) mod jobs;
 mod pubsub;
 mod queues;
 mod redrive;

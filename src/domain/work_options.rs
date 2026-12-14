@@ -18,6 +18,7 @@ pub struct WorkOptions {
     pub(crate) local_concurrency: u32,
     pub(crate) heartbeat_refresh: Option<Duration>,
     pub(crate) burst_when_batch_full: bool,
+    pub(crate) burst_when_ready_exceeds: Option<u32>,
     pub(crate) filter: JobFilter,
     pub(crate) local_group_concurrency: Option<GroupConcurrency>,
     pub(crate) transaction_timeout: Option<Duration>,
@@ -32,6 +33,7 @@ impl Default for WorkOptions {
             local_concurrency: 1,
             heartbeat_refresh: None,
             burst_when_batch_full: false,
+            burst_when_ready_exceeds: None,
             filter: JobFilter::default(),
             local_group_concurrency: None,
             transaction_timeout: None,
@@ -45,14 +47,39 @@ impl WorkOptions {
         WorkOptionsBuilder::default()
     }
 
-    /// Delay before the next fetch, after one that returned `fetched` jobs.
-    pub(crate) fn next_delay(&self, fetched: usize, notify_active: bool) -> Duration {
+    /// Delay before the next fetch, after one that returned `fetched` jobs, while the queue
+    /// cache counts `ready` runnable jobs. A burst (no delay) only follows a full batch: a short
+    /// one means the queue has likely caught up, whatever the cached count says.
+    pub(crate) fn next_delay(&self, fetched: usize, notify_active: bool, ready: u32) -> Duration {
         let full = fetched >= self.batch_size as usize;
-        let burst = full && self.burst_when_batch_full && self.batch_size > 1;
+        let backlog = self
+            .burst_when_ready_exceeds
+            .is_some_and(|threshold| ready > threshold);
+        let burst = full && (backlog || (self.burst_when_batch_full && self.batch_size > 1));
         match (burst, notify_active) {
             (true, _) => Duration::ZERO,
             (false, true) => self.notify_polling_interval,
             (false, false) => self.polling_interval,
+        }
+    }
+}
+
+/// Options of [`crate::PgBoss::off_work_with`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OffWorkOptions {
+    /// Stops only the workers of one `work` call, or one worker loop (an id from
+    /// [`crate::WipData`]). Every worker of the queue when `None`.
+    pub id: Option<uuid::Uuid>,
+    /// Waits for the current batches to settle. When false, returns at once; a stop still waits
+    /// for them.
+    pub wait: bool,
+}
+
+impl Default for OffWorkOptions {
+    fn default() -> Self {
+        Self {
+            id: None,
+            wait: true,
         }
     }
 }
@@ -66,6 +93,7 @@ pub struct WorkOptionsBuilder {
     local_concurrency: Option<u32>,
     heartbeat_refresh: Option<Duration>,
     burst_when_batch_full: bool,
+    burst_when_ready_exceeds: Option<u32>,
     filter: JobFilter,
     local_group_concurrency: Option<GroupConcurrency>,
     transaction_timeout: Option<Duration>,
@@ -106,6 +134,13 @@ impl WorkOptionsBuilder {
     /// Fetches again at once after a full batch, instead of waiting for the polling interval.
     pub fn burst_when_batch_full(mut self, burst: bool) -> Self {
         self.burst_when_batch_full = burst;
+        self
+    }
+
+    /// Fetches again at once after a full batch while the queue holds more than this many
+    /// runnable jobs, as the queue cache last counted them. At least 1.
+    pub fn burst_when_ready_exceeds(mut self, ready: u32) -> Self {
+        self.burst_when_ready_exceeds = Some(ready);
         self
     }
 
@@ -184,6 +219,12 @@ impl WorkOptionsBuilder {
                 "must be at least 1",
             ));
         }
+        if self.burst_when_ready_exceeds == Some(0) {
+            return Err(rule(
+                "burst_when_ready_exceeds",
+                "must be at least 1",
+            ));
+        }
         if self
             .heartbeat_refresh
             .is_some_and(|interval| interval.is_zero())
@@ -200,6 +241,7 @@ impl WorkOptionsBuilder {
             local_concurrency,
             heartbeat_refresh: self.heartbeat_refresh,
             burst_when_batch_full: self.burst_when_batch_full,
+            burst_when_ready_exceeds: self.burst_when_ready_exceeds,
             filter: self.filter,
             local_group_concurrency: self.local_group_concurrency,
             transaction_timeout: self.transaction_timeout,
@@ -266,16 +308,48 @@ mod tests {
             .build()
             .unwrap();
         assert_eq!(
-            options.next_delay(5, false),
+            options.next_delay(5, false, 0),
             Duration::ZERO
         );
         assert_eq!(
-            options.next_delay(4, false),
+            options.next_delay(4, false, 0),
             Duration::from_secs(2)
         );
         assert_eq!(
-            options.next_delay(4, true),
+            options.next_delay(4, true, 0),
             Duration::from_secs(30)
         );
+    }
+
+    #[test]
+    fn bursts_while_the_backlog_exceeds_the_threshold() {
+        let options = WorkOptions::builder()
+            .burst_when_ready_exceeds(10)
+            .build()
+            .unwrap();
+        assert_eq!(
+            options.next_delay(1, false, 11),
+            Duration::ZERO
+        );
+        assert_eq!(
+            options.next_delay(1, false, 10),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            options.next_delay(0, false, 50),
+            Duration::from_secs(2)
+        );
+    }
+
+    #[test]
+    fn rejects_a_zero_backlog_threshold() {
+        let result = WorkOptions::builder().burst_when_ready_exceeds(0).build();
+        assert!(matches!(
+            result,
+            Err(Error::InvalidOption {
+                option: "burst_when_ready_exceeds",
+                ..
+            })
+        ));
     }
 }

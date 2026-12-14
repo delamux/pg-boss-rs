@@ -320,7 +320,7 @@ mod tests {
         boss.get_warnings(query).await.unwrap().len()
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn a_long_aggregate_defers_the_next_stats_refresh() {
         let boss = started("vac_backoff", true).await;
         apply_monitor_backoff(&boss, Duration::from_millis(10))
@@ -340,7 +340,7 @@ mod tests {
         boss.stop().await.unwrap();
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn no_backoff_without_vacuum_monitoring() {
         let boss = started("vac_backoff_off", false).await;
         apply_monitor_backoff(&boss, Duration::from_secs(100))

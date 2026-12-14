@@ -82,7 +82,10 @@ Telemetry and tests:
   trait, sqlx confined to `src/adapters/sql_sqlx/` (the CLI in `src/bin/` excepted), no public
   API change; wrapping the remaining public sqlx types (`PgPool`, `PgConnection`,
   `JobTransaction`, `Error::Database`) is left for 0.3.0
-- [ ] Internal tokio port: timers, tasks and channels behind the crate's own runtime traits
+- [x] Internal tokio port: tasks, timers, channels and locks behind the crate's own runtime port
+  (`src/rt.rs`), tokio and tokio-util confined to `src/adapters/rt_tokio.rs` (the CLI in
+  `src/bin/` excepted), no public API change; the two public tokio types (`JobSignal::token`'s
+  `CancellationToken` and `EventStreamError`'s `From` tokio's broadcast `RecvError`) are kept
 - [ ] Time adapter on jiff instead of chrono and chrono-tz (a new `src/adapters/time_*.rs`)
 - [x] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
 - [x] Spy records for `insert` taken from the sent rows, like `send`, instead of a read-back

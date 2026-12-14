@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use tokio::time::Instant;
+use crate::rt::Instant;
 
 use crate::{
     Error, PgBoss, PgBossBuilder,

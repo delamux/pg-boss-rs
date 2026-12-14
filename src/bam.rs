@@ -291,7 +291,7 @@ async fn execute(db: &Database, id: BamId, command: &str) -> Result<(), Error> {
 }
 
 /// Runs pending BAM commands now and then every interval, until the client stops.
-pub(crate) fn spawn(boss: PgBoss) -> tokio::task::JoinHandle<()> {
+pub(crate) fn spawn(boss: PgBoss) -> crate::rt::Task<()> {
     let interval = boss.settings().bam_interval;
     claim_timer::spawn(
         boss,
@@ -377,7 +377,7 @@ mod tests {
         index_state(db, schema, index).await.unwrap() == Some(IndexState::Valid)
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn runs_a_known_command_and_marks_it_completed() {
         let (db, schema) = installed("mig_bam_run").await;
         db.execute_script(format!(
@@ -433,7 +433,7 @@ mod tests {
         assert!(index_exists(&db, &schema, "job_common_i18").await);
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn rejects_a_command_no_migration_enqueues_without_running_it() {
         let (db, schema) = installed("mig_bam_reject").await;
         let id = enqueue(
@@ -479,7 +479,7 @@ mod tests {
         assert!(warning.is_some());
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn a_failed_build_of_an_index_that_now_exists_is_completed_without_running_again() {
         let (db, schema) = installed("mig_bam_heal").await;
         let id = enqueue(
@@ -502,7 +502,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn a_command_that_fails_is_marked_failed_with_its_error() {
         let (db, schema) = installed("mig_bam_fail").await;
         db.execute_script(format!(
@@ -534,7 +534,7 @@ mod tests {
         assert!(error.unwrap().contains("group_id"));
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn stopping_after_a_claim_gives_the_command_back() {
         let (db, schema) = installed("mig_bam_release").await;
         let id = enqueue(
@@ -571,7 +571,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn runs_every_command_a_migration_from_25_enqueues() {
         const UPSTREAM_V25: &str = include_str!("../tests/fixtures/upstream_v25_by_rollback.sql");
         let (db, schema) = installed("mig_bam_chain").await;
@@ -622,7 +622,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn only_one_run_per_interval_claims_the_turn() {
         let pool = sql::connect(
             &std::env::var("PGBOSS_TEST_URL").unwrap_or_else(|_| {
@@ -677,13 +677,13 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn the_cancel_ends_only_the_statement_tagged_for_its_row() {
         let (db, _) = installed("bam_cancel").await;
         let id = BamId::random();
         let sleeping = {
             let pool = db.pool().clone();
-            tokio::spawn(async move {
+            crate::rt::spawn(async move {
                 execute(
                     &Database::new(pool),
                     id,
@@ -703,7 +703,7 @@ mod tests {
             if cancelled {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            crate::rt::sleep(std::time::Duration::from_millis(100)).await;
         }
         assert!(cancelled);
         assert!(sleeping.await.unwrap().is_err());

@@ -28,7 +28,7 @@ impl Pass {
 #[derive(Debug, Default)]
 pub(crate) struct Activity {
     running: [AtomicBool; 5],
-    supervision: tokio::sync::Mutex<()>,
+    supervision: crate::rt::Mutex<()>,
 }
 
 impl Activity {
@@ -41,12 +41,12 @@ impl Activity {
     }
 
     /// The supervision lock, now or not at all: the background pass skips while another runs.
-    pub(crate) fn try_supervise(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+    pub(crate) fn try_supervise(&self) -> Option<crate::rt::MutexGuard<'_, ()>> {
         self.supervision.try_lock().ok()
     }
 
     /// The supervision lock, once the pass running now ends: an explicit pass waits for it.
-    pub(crate) async fn supervise(&self) -> tokio::sync::MutexGuard<'_, ()> {
+    pub(crate) async fn supervise(&self) -> crate::rt::MutexGuard<'_, ()> {
         self.supervision.lock().await
     }
 

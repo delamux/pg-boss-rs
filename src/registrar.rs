@@ -3,8 +3,8 @@
 
 use std::sync::{Mutex, OnceLock};
 
+use crate::rt::{self, Task};
 use serde_json::{Value, json};
-use tokio::task::JoinHandle;
 
 use crate::{
     Error, PgBoss, WorkOptions,
@@ -94,7 +94,7 @@ pub(crate) async fn register(boss: &PgBoss) {
 }
 
 /// Beats every instance heartbeat interval until the client stops.
-pub(crate) fn spawn(boss: PgBoss) -> JoinHandle<()> {
+pub(crate) fn spawn(boss: PgBoss) -> Task<()> {
     let every = boss.settings().instance_heartbeat;
     every_until_shutdown(boss, every, |boss| async move {
         if let Err(error) = beat(&boss).await {
@@ -176,12 +176,12 @@ async fn count_crash_restarts(boss: &PgBoss) -> Result<Option<Timestamp>, Error>
 /// the client stops.
 fn recount_crash_restarts(boss: PgBoss, at: Timestamp) {
     let mut shutdown = boss.shutdown_signal();
-    tokio::spawn(async move {
+    rt::spawn(async move {
         let mut next = Some(at);
         while let Some(at) = next {
             let wait = recount_delay(at, Timestamp::now());
-            tokio::select! {
-                () = tokio::time::sleep(wait) => {}
+            rt::select! {
+                () = rt::sleep(wait) => {}
                 _ = shutdown.changed() => return,
             }
             if *shutdown.borrow() {

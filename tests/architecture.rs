@@ -1,7 +1,7 @@
 //! Keeps volatile third-party libraries behind `src/adapters/`: the rest of the crate speaks only
 //! its own types (ids, timestamps, timezones, recurrences, telemetry hooks, SQL statements and
-//! rows), so swapping one of these libraries means writing a new adapter, not touching the domain
-//! or the public API.
+//! rows, tasks and timers), so swapping one of these libraries means writing a new adapter, not
+//! touching the domain or the public API.
 
 use std::{
     fs,
@@ -9,13 +9,15 @@ use std::{
 };
 
 /// Paths that may only appear under `src/adapters/`, each as a crate path (`name::`) or a `use`.
-const CONFINED: [&str; 6] = [
+const CONFINED: [&str; 8] = [
     "chrono",
     "chrono_tz",
     "croner",
     "rrule",
     "opentelemetry",
     "sqlx",
+    "tokio",
+    "tokio_util",
 ];
 
 const ADAPTERS: &str = "src/adapters";
@@ -26,7 +28,9 @@ const ADAPTERS: &str = "src/adapters";
 /// not part of it. It opens its own pool from discrete connection settings (host, port, user,
 /// password, database, SSL mode) and hands it to `SchemaAdmin::new`; the library only builds pools
 /// from a connection string, and giving it another way would add public API that a patch release
-/// must not. The pool type it names is the one the library's public API takes.
+/// must not. The pool type it names is the one the library's public API takes. Its `main` also
+/// keeps `#[tokio::main]`: an application picks its runtime, and the library's runtime port is
+/// crate-private.
 const EXEMPT: [&str; 1] = ["src/bin"];
 
 fn rust_files(dir: &Path) -> Vec<PathBuf> {
@@ -167,6 +171,23 @@ fn the_check_tells_crate_paths_from_longer_names() {
     assert!(!mentions(
         "const DRIVER: &str = \"sqlx\";",
         "sqlx"
+    ));
+    assert!(mentions(
+        "tokio::spawn(async move {})",
+        "tokio"
+    ));
+    assert!(mentions("#[tokio::test]", "tokio"));
+    assert!(mentions(
+        "use tokio_util::sync::CancellationToken;",
+        "tokio_util"
+    ));
+    assert!(!mentions(
+        "use tokio_util::sync::CancellationToken;",
+        "tokio"
+    ));
+    assert!(!mentions(
+        "use crate::adapters::rt_tokio;",
+        "tokio"
     ));
     assert_eq!(code_of("/// see chrono::DateTime"), "");
     assert_eq!(

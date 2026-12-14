@@ -324,7 +324,7 @@ impl PgBoss {
         loop {
             match self.db().execute_script(sql.clone()).await {
                 Err(error) if is_lock_not_available(&error) && attempt < DELETE_QUEUE_ATTEMPTS => {
-                    tokio::time::sleep(retry_delay(attempt)).await;
+                    crate::rt::sleep(retry_delay(attempt)).await;
                     attempt += 1;
                 }
                 outcome => return outcome,

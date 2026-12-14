@@ -67,6 +67,7 @@ mod nurse;
 mod plans;
 mod registrar;
 mod rows;
+mod rt;
 mod scoped;
 mod signal;
 mod spy;

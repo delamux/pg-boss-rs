@@ -5,11 +5,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use serde_json::Value;
-use tokio::sync::oneshot;
-
 use crate::domain::JobId;
 use crate::domain::QueueName;
+use crate::rt::oneshot;
+use serde_json::Value;
 
 /// The points in a job's life a spy records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -172,7 +171,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn a_recorded_job_resolves_a_later_wait() {
         let spy = JobSpy::default();
         let id = JobId::random();
@@ -188,15 +187,15 @@ mod tests {
         assert_eq!(found.id, id);
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn a_wait_resolves_when_its_job_arrives_in_its_state() {
         let spy = Arc::new(JobSpy::default());
         let id = JobId::random();
         let waiting = {
             let spy = spy.clone();
-            tokio::spawn(async move { spy.wait_for_job_with_id(id, SpyState::Completed).await })
+            crate::rt::spawn(async move { spy.wait_for_job_with_id(id, SpyState::Completed).await })
         };
-        tokio::task::yield_now().await;
+        crate::rt::yield_now().await;
         spy.record(job(id, SpyState::Active, json!({})));
         spy.record(job(
             JobId::random(),
@@ -210,14 +209,14 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[crate::rt::test]
     async fn clearing_ends_pending_waits() {
         let spy = Arc::new(JobSpy::default());
         let waiting = {
             let spy = spy.clone();
-            tokio::spawn(async move { spy.wait_for_job(|_| true, SpyState::Failed).await })
+            crate::rt::spawn(async move { spy.wait_for_job(|_| true, SpyState::Failed).await })
         };
-        tokio::task::yield_now().await;
+        crate::rt::yield_now().await;
         spy.clear();
         assert_eq!(waiting.await.unwrap(), None);
     }

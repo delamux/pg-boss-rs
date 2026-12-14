@@ -1,0 +1,104 @@
+use crate::domain::SchemaName;
+
+const LOCK_TIMEOUT_MS: u32 = 30_000;
+const IDLE_IN_TRANSACTION_TIMEOUT_MS: u32 = 30_000;
+
+pub(crate) fn literal(value: &str) -> String {
+    format!(
+        "E'{}'",
+        value.replace('\\', "\\\\").replace('\'', "''")
+    )
+}
+
+pub(crate) fn advisory_lock_key(schema: &SchemaName, key: Option<&str>) -> String {
+    format!(
+        "('x' || encode(sha224((current_database() || '.pgboss.{schema}{key}')::bytea), 'hex'))::bit(64)::bigint",
+        key = key.unwrap_or_default()
+    )
+}
+
+pub(crate) fn locked<I>(schema: &SchemaName, statements: I, key: Option<&str>) -> String
+where
+    I: IntoIterator<Item = String>,
+{
+    let lock = format!(
+        "SELECT pg_advisory_xact_lock({})",
+        advisory_lock_key(schema, key)
+    );
+    transaction(std::iter::once(lock).chain(statements))
+}
+
+/// Per-transaction timeouts every locked transaction sets.
+pub(crate) fn session_limits() -> String {
+    format!(
+        "SET LOCAL lock_timeout = {LOCK_TIMEOUT_MS};\nSET LOCAL idle_in_transaction_session_timeout = {IDLE_IN_TRANSACTION_TIMEOUT_MS}"
+    )
+}
+
+/// Statements that take the advisory lock `key` in a transaction the caller already opened.
+pub(crate) fn lock_prelude(schema: &SchemaName, key: &str) -> String {
+    format!(
+        "{};\nSELECT pg_advisory_xact_lock({})",
+        session_limits(),
+        advisory_lock_key(schema, Some(key))
+    )
+}
+
+/// Tries to take the advisory lock `key` without waiting. Returns whether it got it.
+pub(crate) fn try_lock(schema: &SchemaName, key: &str) -> String {
+    format!(
+        "SELECT pg_try_advisory_xact_lock({})",
+        advisory_lock_key(schema, Some(key))
+    )
+}
+
+pub(crate) fn transaction<I>(statements: I) -> String
+where
+    I: IntoIterator<Item = String>,
+{
+    let body = statements
+        .into_iter()
+        .filter(|statement| !statement.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join(";\n");
+    format!(
+        "BEGIN;\nSET LOCAL lock_timeout = {LOCK_TIMEOUT_MS};\nSET LOCAL idle_in_transaction_session_timeout = {IDLE_IN_TRANSACTION_TIMEOUT_MS};\n{body};\nCOMMIT;"
+    )
+}
+
+pub(crate) fn dollar_quoted(command: &str) -> String {
+    format!("$cmd${command}$cmd$")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn schema() -> SchemaName {
+        SchemaName::default()
+    }
+
+    #[test]
+    fn literal_escapes_quotes_and_backslashes() {
+        assert_eq!(literal("it's"), "E'it''s'");
+        assert_eq!(literal(r"a\b"), r"E'a\\b'");
+    }
+
+    #[test]
+    fn advisory_lock_key_hashes_schema_and_key() {
+        let key = advisory_lock_key(&schema(), Some("create-queue"));
+        assert!(key.contains("'.pgboss.pgbosscreate-queue'"));
+    }
+
+    #[test]
+    fn locked_wraps_statements_in_a_transaction_after_the_lock() {
+        let sql = locked(
+            &schema(),
+            ["SELECT 1".to_string(), String::new()],
+            None,
+        );
+        assert!(sql.starts_with("BEGIN;"));
+        assert!(sql.contains("pg_advisory_xact_lock"));
+        assert!(sql.ends_with("SELECT 1;\nCOMMIT;"));
+    }
+}

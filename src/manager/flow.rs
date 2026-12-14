@@ -1,0 +1,226 @@
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::{
+    Error, PgBoss,
+    db::safe,
+    domain::{DependencyRef, Flow, FlowJob, QueueName},
+    plans::{
+        flow::{self as plan, FLOW_BATCH_SIZE, MAX_BATCHES_PER_PASS},
+        jobs::{insert_jobs, job_payload},
+        supervise::QUEUE_CHUNK,
+    },
+    telemetry::{Attempted, Operation, conventions::attach_carrier},
+};
+
+impl PgBoss {
+    /// Sends a set of jobs where some wait for others: a job starts only once every job it
+    /// depends on has completed. Returns each job's id by its reference.
+    pub async fn flow(&self, jobs: Vec<FlowJob>) -> Result<BTreeMap<String, Uuid>, Error> {
+        let flow = Flow::try_from(jobs)?;
+        let queues: std::collections::BTreeSet<&QueueName> =
+            flow.jobs.iter().map(|job| &job.name).collect();
+        let destination = match queues.into_iter().collect::<Vec<_>>().as_slice() {
+            [only] => Some(only.as_str().to_string()),
+            _ => None,
+        };
+        let count = flow.jobs.len();
+        self.telemetry()
+            .send(
+                Operation::Flow,
+                destination.as_deref(),
+                Attempted::Jobs(count),
+                |ids: &BTreeMap<String, Uuid>| ids.values().copied().collect(),
+                |carrier| self.insert_flow(flow, carrier),
+            )
+            .await
+    }
+
+    async fn insert_flow(
+        &self,
+        flow: Flow,
+        carrier: Option<Value>,
+    ) -> Result<BTreeMap<String, Uuid>, Error> {
+        let mut by_queue: BTreeMap<&QueueName, Vec<Value>> = BTreeMap::new();
+        for job in &flow.jobs {
+            let pending = job.parents.len();
+            let mut payload = job_payload(job.data.as_ref(), &job.options, None);
+            if let Value::Object(map) = &mut payload {
+                map.insert("id".into(), json!(job.id));
+                if pending > 0 {
+                    map.insert("blocked".into(), json!(true));
+                    map.insert(
+                        "pendingDependencies".into(),
+                        json!(pending),
+                    );
+                }
+                if job.blocking {
+                    map.insert("blocking".into(), json!(true));
+                }
+            }
+            by_queue.entry(&job.name).or_default().push(payload);
+        }
+        let dependencies: Vec<Value> = flow
+            .jobs
+            .iter()
+            .flat_map(|job| {
+                job.parents.iter().map(move |(parent_name, parent_id)| {
+                    json!({
+                        "child_name": job.name.as_str(),
+                        "child_id": job.id,
+                        "parent_name": parent_name.as_str(),
+                        "parent_id": parent_id,
+                    })
+                })
+            })
+            .collect();
+
+        let mut queues = Vec::new();
+        for name in by_queue.keys() {
+            queues.push(self.queue_cache(name).await?);
+        }
+        let mut transaction = self.pool().begin().await?;
+        for queue in &queues {
+            let mut payload = Value::Array(by_queue.get(queue.name()).cloned().unwrap_or_default());
+            attach_carrier(&mut payload, carrier.as_ref());
+            sqlx::query(safe(insert_jobs(
+                self.schema(),
+                queue.table(),
+                queue.name(),
+                queue.notify(),
+            )))
+            .bind(payload.to_string())
+            .execute(&mut *transaction)
+            .await?;
+        }
+        sqlx::query(safe(plan::insert_dependencies(
+            self.schema(),
+        )))
+        .bind(Value::Array(dependencies).to_string())
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        queues
+            .iter()
+            .for_each(|queue| self.wake_workers(queue.name()));
+        Ok(flow
+            .jobs
+            .into_iter()
+            .map(|job| (job.reference, job.id))
+            .collect())
+    }
+
+    /// The jobs a job waits for, ordered by queue then id.
+    pub async fn get_dependencies(
+        &self,
+        name: &str,
+        id: Uuid,
+        after: Option<&DependencyRef>,
+        limit: Option<u32>,
+    ) -> Result<Vec<DependencyRef>, Error> {
+        self.dependency_refs(
+            plan::get_dependencies(self.schema()),
+            name,
+            id,
+            after,
+            limit,
+        )
+        .await
+    }
+
+    /// The jobs that wait for a job, ordered by queue then id.
+    pub async fn get_dependents(
+        &self,
+        name: &str,
+        id: Uuid,
+        after: Option<&DependencyRef>,
+        limit: Option<u32>,
+    ) -> Result<Vec<DependencyRef>, Error> {
+        self.dependency_refs(
+            plan::get_dependents(self.schema()),
+            name,
+            id,
+            after,
+            limit,
+        )
+        .await
+    }
+
+    /// Starts the flow jobs whose dependencies have all completed. The background resolver does
+    /// the same on its interval. Returns how many completed parents it processed.
+    pub async fn resolve_flow(&self) -> Result<u64, Error> {
+        let _running = self.activity().enter(crate::activity::Pass::Flow);
+        let mut by_table: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for queue in self.get_queues().await? {
+            by_table
+                .entry(queue.table().to_string())
+                .or_default()
+                .push(queue.name().to_string());
+        }
+        let mut total = 0;
+        for (table, names) in by_table {
+            for chunk in names.chunks(QUEUE_CHUNK) {
+                for _ in 0..MAX_BATCHES_PER_PASS {
+                    let resolved: i32 = sqlx::query_scalar(safe(plan::resolve_flow_jobs(
+                        self.schema(),
+                        &table,
+                    )))
+                    .bind(chunk)
+                    .fetch_one(self.pool())
+                    .await?;
+                    total += u64::try_from(resolved).unwrap_or_default();
+                    if resolved > 0 {
+                        self.event_bus().emit(crate::events::Event::Flow {
+                            table: table.clone(),
+                            resolved: u64::try_from(resolved).unwrap_or_default(),
+                        });
+                    }
+                    if resolved < FLOW_BATCH_SIZE {
+                        break;
+                    }
+                }
+                chunk
+                    .iter()
+                    .filter_map(|name| QueueName::try_from(name.as_str()).ok())
+                    .for_each(|name| self.wake_workers(&name));
+            }
+        }
+        Ok(total)
+    }
+
+    /// Claims the flow pass for its interval, then resolves; does nothing if another client did.
+    pub(crate) async fn resolve_flow_if_due(&self) -> Result<u64, Error> {
+        let claimed: Option<i32> = sqlx::query_scalar(safe(plan::claim_flow(self.schema())))
+            .bind(self.settings().flow_interval.as_secs_f64())
+            .fetch_optional(self.pool())
+            .await?;
+        match claimed {
+            Some(_) => self.resolve_flow().await,
+            None => Ok(0),
+        }
+    }
+
+    async fn dependency_refs(
+        &self,
+        sql: String,
+        name: &str,
+        id: Uuid,
+        after: Option<&DependencyRef>,
+        limit: Option<u32>,
+    ) -> Result<Vec<DependencyRef>, Error> {
+        let name = QueueName::try_from(name)?;
+        let rows: Vec<(String, Uuid)> = sqlx::query_as(safe(sql))
+            .bind(name.as_str())
+            .bind(id)
+            .bind(after.map(|reference| reference.name.as_str()))
+            .bind(after.map(|reference| reference.id))
+            .bind(i64::from(limit.unwrap_or(1000)))
+            .fetch_all(self.pool())
+            .await?;
+        rows.into_iter()
+            .map(|(name, id)| QueueName::try_from(name).map(|name| DependencyRef { name, id }))
+            .collect()
+    }
+}

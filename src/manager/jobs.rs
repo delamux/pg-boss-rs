@@ -1,0 +1,528 @@
+use std::time::Duration;
+
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::{
+    Error, PgBoss,
+    db::safe,
+    domain::{
+        CommandResponse, FetchOptions, GroupConcurrency, Job, JobDetails, JobFilter, Queue,
+        QueueName, QueuePolicy, SendOptions, StartAfter, debounce_delay_seconds, output_value,
+    },
+    plans::jobs::{self as plan, Fetch},
+    rows::{JobDetailsRow, JobRow},
+    telemetry::{Attempted, Operation, conventions::attach_carrier},
+};
+
+const QUEUE_FOREIGN_KEY: &str = "q_fkey";
+const DEAD_LETTER_FOREIGN_KEY: &str = "dlq_fkey";
+const UNDEFINED_TABLE: &str = "42P01";
+
+impl PgBoss {
+    /// Sends a job. Returns its id, or `None` when the queue policy or a throttle deduplicated it.
+    pub async fn send(
+        &self,
+        name: &str,
+        data: impl Into<Option<Value>>,
+        options: SendOptions,
+    ) -> Result<Option<Uuid>, Error> {
+        let name = QueueName::try_from(name)?;
+        let data = data.into().filter(|value| !value.is_null());
+        let queue = self.queue_cache(&name).await?;
+        require_singleton_key(&queue, &options)?;
+        let sent = self
+            .telemetry()
+            .send(
+                Operation::Send,
+                Some(name.as_str()),
+                Attempted::Jobs(1),
+                |id: &Option<Uuid>| id.iter().copied().collect(),
+                |carrier| self.send_once(&queue, data.as_ref(), &options, carrier),
+            )
+            .await?;
+        if let Some(id) = sent {
+            self.spy_on(&name, &[id]).await;
+        }
+        Ok(sent)
+    }
+
+    /// Inserts one job, and when a debounce refused it for this slot, queues it for the next.
+    async fn send_once(
+        &self,
+        queue: &Queue,
+        data: Option<&Value>,
+        options: &SendOptions,
+        carrier: Option<Value>,
+    ) -> Result<Option<Uuid>, Error> {
+        let first = self
+            .insert_one(
+                queue,
+                data,
+                options,
+                None,
+                carrier.as_ref(),
+            )
+            .await?;
+        match (first, options.throttle) {
+            (Some(id), _) => Ok(Some(id)),
+            (None, Some(throttle)) if throttle.next_slot => {
+                let now: i64 = sqlx::query_scalar(safe(plan::database_epoch_millis(
+                    self.schema(),
+                )))
+                .fetch_one(self.pool())
+                .await?;
+                let delay = Duration::from_secs(debounce_delay_seconds(
+                    throttle.seconds,
+                    now,
+                ));
+                let delayed = SendOptions {
+                    start_after: Some(StartAfter::Delay(delay)),
+                    ..options.clone()
+                };
+                self.insert_one(
+                    queue,
+                    data,
+                    &delayed,
+                    Some(throttle.seconds),
+                    carrier.as_ref(),
+                )
+                .await
+            }
+            (None, _) => Ok(None),
+        }
+    }
+
+    /// Sends a job that starts later.
+    pub async fn send_after(
+        &self,
+        name: &str,
+        data: impl Into<Option<Value>>,
+        options: SendOptions,
+        start_after: StartAfter,
+    ) -> Result<Option<Uuid>, Error> {
+        let options = SendOptions {
+            start_after: Some(start_after),
+            ..options
+        };
+        self.send(name, data, options).await
+    }
+
+    /// Sends a job unless one was already accepted in the current slot of `slot` length.
+    pub async fn send_throttled(
+        &self,
+        name: &str,
+        data: impl Into<Option<Value>>,
+        options: SendOptions,
+        slot: Duration,
+        key: Option<&str>,
+    ) -> Result<Option<Uuid>, Error> {
+        let options = options.throttled(slot, key.map(str::to_string), false)?;
+        self.send(name, data, options).await
+    }
+
+    /// Like [`PgBoss::send_throttled`], but a job refused for the current slot is queued for the next one.
+    pub async fn send_debounced(
+        &self,
+        name: &str,
+        data: impl Into<Option<Value>>,
+        options: SendOptions,
+        slot: Duration,
+        key: Option<&str>,
+    ) -> Result<Option<Uuid>, Error> {
+        let options = options.throttled(slot, key.map(str::to_string), true)?;
+        self.send(name, data, options).await
+    }
+
+    /// Sends several jobs in one statement. Returns the ids of the jobs that were created.
+    pub async fn insert(
+        &self,
+        name: &str,
+        jobs: impl IntoIterator<Item = (Option<Value>, SendOptions)>,
+    ) -> Result<Vec<Uuid>, Error> {
+        let name = QueueName::try_from(name)?;
+        let queue = self.queue_cache(&name).await?;
+        let jobs: Vec<(Option<Value>, SendOptions)> = jobs.into_iter().collect();
+        jobs.iter()
+            .try_for_each(|(_, options)| require_singleton_key(&queue, options))?;
+        let payload: Vec<Value> = jobs
+            .iter()
+            .map(|(data, options)| plan::job_payload(data.as_ref(), options, None))
+            .collect();
+        let dead_letter = jobs
+            .iter()
+            .find_map(|(_, options)| options.settings.dead_letter.clone());
+        let ids = self
+            .telemetry()
+            .send(
+                Operation::Insert,
+                Some(name.as_str()),
+                Attempted::Jobs(jobs.len()),
+                |ids: &Vec<Uuid>| ids.clone(),
+                |carrier| async move {
+                    let mut payload = Value::Array(payload);
+                    attach_carrier(&mut payload, carrier.as_ref());
+                    self.run_insert(&queue, payload, dead_letter).await
+                },
+            )
+            .await?;
+        self.spy_on(&name, &ids).await;
+        Ok(ids)
+    }
+
+    /// Claims jobs that are ready and marks them active.
+    pub async fn fetch(&self, name: &str, options: FetchOptions) -> Result<Vec<Job>, Error> {
+        self.telemetry()
+            .receive(name, || {
+                self.fetch_untraced(name, options)
+            })
+            .await
+    }
+
+    /// A fetch with no `receive` span, for workers, which poll.
+    pub(crate) async fn fetch_untraced(
+        &self,
+        name: &str,
+        options: FetchOptions,
+    ) -> Result<Vec<Job>, Error> {
+        let (queue, sql) = self.fetch_plan(name, &options, false).await?;
+        bind_filter(
+            sqlx::query_as::<_, JobRow>(safe(sql)),
+            &options.filter,
+        )
+        .fetch_all(self.pool())
+        .await
+        .map_err(|error| self.on_missing_table(&queue, error))?
+        .into_iter()
+        .map(Job::try_from)
+        .collect()
+    }
+
+    /// Like [`PgBoss::fetch`], but returns every stored field of each job.
+    pub async fn fetch_details(
+        &self,
+        name: &str,
+        options: FetchOptions,
+    ) -> Result<Vec<JobDetails>, Error> {
+        let (queue, sql) = self.fetch_plan(name, &options, true).await?;
+        bind_filter(
+            sqlx::query_as::<_, JobDetailsRow>(safe(sql)),
+            &options.filter,
+        )
+        .fetch_all(self.pool())
+        .await
+        .map_err(|error| self.on_missing_table(&queue, error))?
+        .into_iter()
+        .map(JobDetails::try_from)
+        .collect()
+    }
+
+    /// Marks active jobs as completed, storing `output` on them.
+    pub async fn complete(
+        &self,
+        name: &str,
+        ids: &[Uuid],
+        output: impl Into<Option<Value>>,
+    ) -> Result<CommandResponse, Error> {
+        let queue = self.queue_for(name).await?;
+        let output = output_value(output.into());
+        self.telemetry()
+            .settle(
+                Operation::Complete,
+                queue.name().as_str(),
+                ids,
+                || async {
+                    let affected: i64 = sqlx::query_scalar(safe(plan::complete_jobs(
+                        self.schema(),
+                        queue.table(),
+                    )))
+                    .bind(queue.name().as_str())
+                    .bind(ids)
+                    .bind(output)
+                    .fetch_one(self.pool())
+                    .await?;
+                    Ok(CommandResponse::new(ids, affected))
+                },
+            )
+            .await
+    }
+
+    /// Fails jobs: each is retried while it has retries left, and is otherwise failed and copied
+    /// to its dead letter queue.
+    pub async fn fail(
+        &self,
+        name: &str,
+        ids: &[Uuid],
+        output: impl Into<Option<Value>>,
+    ) -> Result<CommandResponse, Error> {
+        let queue = self.queue_for(name).await?;
+        let output = output_value(output.into());
+        self.telemetry()
+            .settle(
+                Operation::Fail,
+                queue.name().as_str(),
+                ids,
+                || async {
+                    let affected: i64 = sqlx::query_scalar(safe(plan::fail_jobs(
+                        self.schema(),
+                        queue.table(),
+                    )))
+                    .bind(queue.name().as_str())
+                    .bind(ids)
+                    .bind(output)
+                    .fetch_one(self.pool())
+                    .await?;
+                    Ok(CommandResponse::new(ids, affected))
+                },
+            )
+            .await
+    }
+
+    /// Cancels jobs that have not finished.
+    pub async fn cancel(&self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+        self.telemetry()
+            .settle(Operation::Cancel, name, ids, || {
+                self.count_command(name, ids, plan::cancel_jobs)
+            })
+            .await
+    }
+
+    /// Moves failed jobs back to retry, granting each one more retry.
+    pub async fn retry(&self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+        self.count_command(name, ids, plan::retry_jobs).await
+    }
+
+    /// Puts cancelled jobs back in the queue.
+    pub async fn resume(&self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+        let queue = self.queue_for(name).await?;
+        let (affected, retained) = self
+            .counted_with_retained(
+                &queue,
+                ids,
+                plan::resume_jobs(self.schema(), queue.table()),
+            )
+            .await?;
+        self.reduce_retained(&queue, retained, 0).await?;
+        Ok(CommandResponse::new(ids, affected))
+    }
+
+    /// Deletes jobs, whatever their state.
+    pub async fn delete_job(&self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+        self.telemetry()
+            .settle(Operation::Delete, name, ids, || async {
+                let queue = self.queue_for(name).await?;
+                let (affected, retained) = self
+                    .counted_with_retained(
+                        &queue,
+                        ids,
+                        plan::delete_jobs(self.schema(), queue.table()),
+                    )
+                    .await?;
+                self.reduce_retained(&queue, retained, retained).await?;
+                Ok(CommandResponse::new(ids, affected))
+            })
+            .await
+    }
+
+    /// Returns a job with every stored field, if it exists.
+    pub async fn get_job_by_id(&self, name: &str, id: Uuid) -> Result<Option<JobDetails>, Error> {
+        let queue = self.queue_for(name).await?;
+        sqlx::query_as::<_, JobDetailsRow>(safe(plan::get_job(
+            self.schema(),
+            queue.table(),
+        )))
+        .bind(queue.name().as_str())
+        .bind(id)
+        .fetch_optional(self.pool())
+        .await?
+        .map(JobDetails::try_from)
+        .transpose()
+    }
+
+    async fn queue_for(&self, name: &str) -> Result<Queue, Error> {
+        let name = QueueName::try_from(name)?;
+        self.queue_cache(&name).await
+    }
+
+    async fn fetch_plan(
+        &self,
+        name: &str,
+        options: &FetchOptions,
+        details: bool,
+    ) -> Result<(Queue, String), Error> {
+        let queue = self.queue_for(name).await?;
+        let fetch = Fetch {
+            policy: queue.policy(),
+            limit: options.batch_size,
+            details,
+            ignore_start_after: options.ignore_start_after,
+            group_limited: options.filter.group_concurrency.is_some(),
+            trace_context: self.telemetry().enabled(),
+        };
+        let sql = plan::fetch_next_jobs(
+            self.schema(),
+            queue.table(),
+            queue.name(),
+            fetch,
+        );
+        Ok((queue, sql))
+    }
+
+    async fn insert_one(
+        &self,
+        queue: &Queue,
+        data: Option<&Value>,
+        options: &SendOptions,
+        offset: Option<u64>,
+        carrier: Option<&Value>,
+    ) -> Result<Option<Uuid>, Error> {
+        let mut payload = Value::Array(vec![plan::job_payload(
+            data, options, offset,
+        )]);
+        attach_carrier(&mut payload, carrier);
+        let dead_letter = options.settings.dead_letter.clone();
+        self.run_insert(queue, payload, dead_letter)
+            .await
+            .map(|ids| ids.into_iter().next())
+    }
+
+    async fn run_insert(
+        &self,
+        queue: &Queue,
+        payload: Value,
+        dead_letter: Option<QueueName>,
+    ) -> Result<Vec<Uuid>, Error> {
+        let sql = plan::insert_jobs(
+            self.schema(),
+            queue.table(),
+            queue.name(),
+            queue.notify(),
+        );
+        let ids: Vec<Uuid> = sqlx::query_scalar(safe(sql))
+            .bind(payload.to_string())
+            .fetch_all(self.pool())
+            .await
+            .map_err(|error| self.insert_error(queue, dead_letter, error))?;
+        if !ids.is_empty() {
+            self.wake_workers(queue.name());
+        }
+        Ok(ids)
+    }
+
+    fn insert_error(
+        &self,
+        queue: &Queue,
+        dead_letter: Option<QueueName>,
+        error: sqlx::Error,
+    ) -> Error {
+        match constraint_of(&error).as_deref() {
+            Some(QUEUE_FOREIGN_KEY) => self.queue_gone(queue),
+            Some(DEAD_LETTER_FOREIGN_KEY) => dead_letter
+                .or_else(|| queue.dead_letter().cloned())
+                .map(|name| Error::QueueNotFound(name.to_string()))
+                .unwrap_or(Error::Database(error)),
+            _ => self.on_missing_table(queue, error),
+        }
+    }
+
+    fn on_missing_table(&self, queue: &Queue, error: sqlx::Error) -> Error {
+        match sql_state(&error).as_deref() {
+            Some(UNDEFINED_TABLE) => self.queue_gone(queue),
+            _ => Error::Database(error),
+        }
+    }
+
+    fn queue_gone(&self, queue: &Queue) -> Error {
+        self.evict_queue_cache(queue.name());
+        Error::QueueNotFound(queue.name().to_string())
+    }
+
+    async fn count_command(
+        &self,
+        name: &str,
+        ids: &[Uuid],
+        plan: fn(&crate::SchemaName, &str) -> String,
+    ) -> Result<CommandResponse, Error> {
+        let queue = self.queue_for(name).await?;
+        let affected: i64 = sqlx::query_scalar(safe(plan(self.schema(), queue.table())))
+            .bind(queue.name().as_str())
+            .bind(ids)
+            .fetch_one(self.pool())
+            .await?;
+        Ok(CommandResponse::new(ids, affected))
+    }
+
+    async fn counted_with_retained(
+        &self,
+        queue: &Queue,
+        ids: &[Uuid],
+        sql: String,
+    ) -> Result<(i64, i64), Error> {
+        sqlx::query_as(safe(sql))
+            .bind(queue.name().as_str())
+            .bind(ids)
+            .fetch_one(self.pool())
+            .await
+            .map_err(Error::from)
+    }
+
+    async fn reduce_retained(
+        &self,
+        queue: &Queue,
+        retained: i64,
+        deleted: i64,
+    ) -> Result<(), Error> {
+        if retained == 0 {
+            return Ok(());
+        }
+        sqlx::query(safe(
+            crate::plans::queue::reduce_retained_count(self.schema()),
+        ))
+        .bind(queue.name().as_str())
+        .bind(retained)
+        .bind(deleted)
+        .execute(self.pool())
+        .await
+        .map(drop)
+        .map_err(Error::from)
+    }
+}
+
+fn require_singleton_key(queue: &Queue, options: &SendOptions) -> Result<(), Error> {
+    let missing = queue.policy() == QueuePolicy::KeyStrictFifo && options.singleton_key.is_none();
+    match missing {
+        true => Err(Error::InvalidOption {
+            option: "singleton_key",
+            rule: "required by key_strict_fifo queues",
+        }),
+        false => Ok(()),
+    }
+}
+
+fn constraint_of(error: &sqlx::Error) -> Option<String> {
+    error
+        .as_database_error()
+        .and_then(|database_error| database_error.constraint())
+        .map(str::to_string)
+}
+
+fn sql_state(error: &sqlx::Error) -> Option<String> {
+    error
+        .as_database_error()
+        .and_then(|database_error| database_error.code())
+        .map(|code| code.into_owned())
+}
+
+/// Binds a fetch's `$1`..`$5`: the priority range, the group limits and the groups to skip.
+fn bind_filter<'q, O>(
+    query: sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments>,
+    filter: &JobFilter,
+) -> sqlx::query::QueryAs<'q, sqlx::Postgres, O, sqlx::postgres::PgArguments> {
+    let limits = filter.group_concurrency.as_ref();
+    query
+        .bind(filter.min_priority)
+        .bind(filter.max_priority)
+        .bind(limits.map(|limits| i64::from(limits.default)))
+        .bind(limits.and_then(GroupConcurrency::tiers_json))
+        .bind((!filter.ignore_groups.is_empty()).then(|| filter.ignore_groups.clone()))
+}

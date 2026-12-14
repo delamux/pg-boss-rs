@@ -1,0 +1,242 @@
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
+
+use crate::{
+    Error, PgBoss,
+    db::safe,
+    domain::{QueueName, Recurrence, Schedule, ScheduleKind, ScheduleOptions, SchedulePrecision},
+    plans::{jobs::job_payload, schedule as plan},
+};
+
+const SCHEDULE_QUEUE_KEY: &str = "schedule_name_fkey";
+/// Keys of the stored options that describe the schedule rather than its jobs.
+const SCHEDULE_ONLY_KEYS: [&str; 5] = ["tz", "key", "missed", "precision", "id"];
+
+type ScheduleRow = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<Value>,
+    Option<Value>,
+    DateTime<Utc>,
+    DateTime<Utc>,
+    Option<DateTime<Utc>>,
+    Option<Uuid>,
+    String,
+);
+
+impl PgBoss {
+    /// Sends a job to a queue at every occurrence of a cron expression or an iCalendar recurrence
+    /// rule (`FREQ=DAILY;BYHOUR=9`, with optional DTSTART, RDATE and EXDATE lines). Scheduling the
+    /// same queue and key again replaces the schedule.
+    pub async fn schedule(
+        &self,
+        name: &str,
+        cron: &str,
+        data: impl Into<Option<Value>>,
+        options: ScheduleOptions,
+    ) -> Result<(), Error> {
+        let name = QueueName::try_from(name)?;
+        let timezone = options.timezone.unwrap_or(Tz::UTC);
+        let recurrence = Recurrence::parse(cron, timezone)?;
+        if recurrence.kind() == ScheduleKind::Rrule
+            && recurrence.upcoming(timezone, Utc::now(), 1).is_empty()
+        {
+            return Err(Error::InvalidCron(format!(
+                "{cron}: the rule has no occurrences left"
+            )));
+        }
+        sqlx::query(safe(plan::upsert(self.schema())))
+            .bind(name.as_str())
+            .bind(&options.key)
+            .bind(recurrence.as_str())
+            .bind(options.timezone_name())
+            .bind(data.into().filter(|value| !value.is_null()))
+            .bind(stored_options(&options))
+            .bind(recurrence.kind().as_str())
+            .execute(self.pool())
+            .await
+            .map(drop)
+            .map_err(|error| {
+                match error
+                    .as_database_error()
+                    .and_then(|database| database.constraint())
+                {
+                    Some(SCHEDULE_QUEUE_KEY) => Error::QueueNotFound(name.to_string()),
+                    _ => Error::from(error),
+                }
+            })
+    }
+
+    /// Removes a queue's schedule with this key; `""` is the default key.
+    pub async fn unschedule(&self, name: &str, key: &str) -> Result<(), Error> {
+        let name = QueueName::try_from(name)?;
+        sqlx::query(safe(plan::delete(self.schema())))
+            .bind(name.as_str())
+            .bind(key)
+            .execute(self.pool())
+            .await
+            .map(drop)
+            .map_err(Error::from)
+    }
+
+    /// Lists schedules ordered by queue then key, optionally for one queue and a page after a
+    /// `(queue, key)` pair.
+    pub async fn get_schedules(
+        &self,
+        name: Option<&str>,
+        after: Option<(&str, &str)>,
+        limit: Option<u32>,
+    ) -> Result<Vec<Schedule>, Error> {
+        self.query_schedules(name, None, after, limit).await
+    }
+
+    /// Returns a queue's schedule with this key, if there is one.
+    pub async fn get_schedule(&self, name: &str, key: &str) -> Result<Option<Schedule>, Error> {
+        Ok(self
+            .query_schedules(Some(name), Some(key), None, Some(1))
+            .await?
+            .pop())
+    }
+
+    pub(crate) async fn query_schedules(
+        &self,
+        name: Option<&str>,
+        key: Option<&str>,
+        after: Option<(&str, &str)>,
+        limit: Option<u32>,
+    ) -> Result<Vec<Schedule>, Error> {
+        let name = name.map(QueueName::try_from).transpose()?;
+        let rows: Vec<ScheduleRow> = sqlx::query_as(safe(plan::list(self.schema())))
+            .bind(name.as_ref().map(QueueName::as_str))
+            .bind(key)
+            .bind(after.map(|(name, _)| name))
+            .bind(after.map(|(_, key)| key))
+            .bind(limit.map(i64::from))
+            .fetch_all(self.pool())
+            .await?;
+        rows.into_iter().map(schedule_from_row).collect()
+    }
+
+    /// Schedules that send every occurrence, which the per-second tick serves.
+    pub(crate) async fn second_precision_schedules(&self) -> Result<Vec<Schedule>, Error> {
+        let rows: Vec<ScheduleRow> = sqlx::query_as(safe(plan::list_second_precision(
+            self.schema(),
+        )))
+        .fetch_all(self.pool())
+        .await?;
+        rows.into_iter().map(schedule_from_row).collect()
+    }
+
+    /// The next `count` occurrences of a cron expression or recurrence rule after `from` (now by
+    /// default), read in `timezone` (UTC by default). Between 1 and 1000; a finite rule may have
+    /// fewer.
+    pub fn preview_schedule(
+        &self,
+        cron: &str,
+        timezone: Option<&str>,
+        from: Option<DateTime<Utc>>,
+        count: Option<usize>,
+    ) -> Result<Vec<DateTime<Utc>>, Error> {
+        let timezone = timezone
+            .map(|name| {
+                name.parse::<Tz>()
+                    .map_err(|_| Error::InvalidTimezone(name.to_string()))
+            })
+            .transpose()?
+            .unwrap_or(Tz::UTC);
+        let recurrence = Recurrence::parse(cron, timezone)?;
+        let count = Some(count.unwrap_or(PREVIEW_DEFAULT_COUNT))
+            .filter(|count| (1..=PREVIEW_MAX_COUNT).contains(count))
+            .ok_or(Error::InvalidOption {
+                option: "count",
+                rule: "must be between 1 and 1000",
+            })?;
+        Ok(recurrence.upcoming(
+            timezone,
+            from.unwrap_or_else(Utc::now),
+            count,
+        ))
+    }
+}
+
+const PREVIEW_DEFAULT_COUNT: usize = 5;
+const PREVIEW_MAX_COUNT: usize = 1000;
+
+fn schedule_from_row(row: ScheduleRow) -> Result<Schedule, Error> {
+    let (
+        name,
+        key,
+        cron,
+        timezone,
+        data,
+        options,
+        created_on,
+        updated_on,
+        sent_on,
+        last_job_id,
+        kind,
+    ) = row;
+    Ok(Schedule {
+        name: QueueName::try_from(name)?,
+        key,
+        cron,
+        timezone: timezone
+            .unwrap_or_else(|| crate::domain::schedule_default_timezone().to_string()),
+        data,
+        options,
+        created_on,
+        updated_on,
+        sent_on,
+        last_job_id,
+        kind: ScheduleKind::from_stored(&kind),
+    })
+}
+
+/// Options as pg-boss stores them: the job options in their camelCase keys, beside the
+/// schedule's own `tz`, `key` and `missed`.
+fn stored_options(options: &ScheduleOptions) -> Value {
+    let mut stored = match job_payload(None, &options.send, None) {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
+    stored.insert(
+        "tz".into(),
+        json!(options.timezone_name()),
+    );
+    stored.insert("key".into(), json!(options.key));
+    stored.insert(
+        "missed".into(),
+        json!(options.missed.as_str()),
+    );
+    if options.precision == SchedulePrecision::Second {
+        stored.insert(
+            "precision".into(),
+            json!(options.precision.as_str()),
+        );
+    }
+    Value::Object(stored)
+}
+
+/// The job payload a schedule sends: its stored job options and its data.
+pub(crate) fn scheduled_job(schedule: &Schedule) -> Value {
+    let mut job: Map<String, Value> = schedule
+        .options
+        .as_ref()
+        .and_then(Value::as_object)
+        .map(|options| {
+            options
+                .iter()
+                .filter(|(key, _)| !SCHEDULE_ONLY_KEYS.contains(&key.as_str()))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(data) = &schedule.data {
+        job.insert("data".into(), data.clone());
+    }
+    Value::Object(job)
+}

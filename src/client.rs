@@ -1,0 +1,993 @@
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use tokio::{
+    sync::{Notify, watch},
+    task::JoinHandle,
+};
+
+use crate::{
+    Error, contractor,
+    db::{Database, safe},
+    domain::{Queue, QueueName, SchemaName},
+    notifier,
+    plans::notify,
+    supervisor,
+    worker::WorkerHandle,
+};
+
+const MAX_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+const DEFAULT_INTERVAL: Duration = Duration::from_secs(60);
+/// Longest cron interval: a pass must run more than once a minute so no minute is missed.
+const MAX_CRON_INTERVAL: Duration = Duration::from_secs(45);
+/// `application_name` of the connections a client opens itself, as upstream reports it.
+const DEFAULT_APPLICATION_NAME: &str = "pgboss";
+/// Longest retention, in days, for persisted warnings and queue stats.
+const MAX_RETENTION_DAYS: u32 = 365;
+const DEFAULT_QUEUE_STAT_RETENTION_DAYS: u32 = 7;
+/// Waiting jobs past which a queue without its own threshold raises a backlog warning.
+const DEFAULT_WARNING_QUEUE_SIZE: u32 = 10_000;
+
+/// What a client runs besides the calls made on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Settings {
+    pub(crate) migrate: bool,
+    pub(crate) bam: bool,
+    pub(crate) create_schema: bool,
+    pub(crate) allow_schema_case_variant: bool,
+    pub(crate) bam_interval: Duration,
+    pub(crate) max_connections: Option<u32>,
+    pub(crate) supervise: bool,
+    pub(crate) schedule: bool,
+    pub(crate) listen: bool,
+    pub(crate) supervise_interval: Duration,
+    pub(crate) monitor_interval: Duration,
+    pub(crate) maintenance_interval: Duration,
+    pub(crate) queue_cache_interval: Duration,
+    pub(crate) cron_interval: Duration,
+    pub(crate) flow_interval: Duration,
+    pub(crate) persist_queue_stats: bool,
+    pub(crate) queue_stat_retention_days: u32,
+    pub(crate) persist_warnings: bool,
+    pub(crate) warning_retention_days: u32,
+    pub(crate) warning_queue_size: u32,
+    pub(crate) warning_slow_query: Duration,
+    pub(crate) clock_monitor_interval: Duration,
+    pub(crate) monitor_vacuum: bool,
+    pub(crate) register_instance: bool,
+    pub(crate) spies: bool,
+    pub(crate) instance_heartbeat: Duration,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            migrate: true,
+            bam: true,
+            create_schema: true,
+            allow_schema_case_variant: false,
+            bam_interval: crate::domain::BAM_INTERVAL,
+            max_connections: None,
+            supervise: true,
+            schedule: true,
+            listen: true,
+            supervise_interval: DEFAULT_INTERVAL,
+            monitor_interval: DEFAULT_INTERVAL,
+            maintenance_interval: MAX_INTERVAL,
+            queue_cache_interval: DEFAULT_INTERVAL,
+            cron_interval: Duration::from_secs(30),
+            flow_interval: Duration::from_secs(5),
+            persist_queue_stats: false,
+            queue_stat_retention_days: DEFAULT_QUEUE_STAT_RETENTION_DAYS,
+            persist_warnings: false,
+            warning_retention_days: MAX_RETENTION_DAYS,
+            warning_queue_size: DEFAULT_WARNING_QUEUE_SIZE,
+            warning_slow_query: Duration::from_secs(30),
+            monitor_vacuum: true,
+            clock_monitor_interval: Duration::from_secs(600),
+            register_instance: true,
+            spies: false,
+            instance_heartbeat: Duration::from_secs(30),
+        }
+    }
+}
+
+/// Entry point to pg-boss: owns the connection pool and the schema it works in. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct PgBoss {
+    inner: Arc<Inner>,
+}
+
+#[derive(Debug)]
+struct Inner {
+    db: Database,
+    schema: SchemaName,
+    settings: Settings,
+    queues: RwLock<HashMap<QueueName, Queue>>,
+    wakers: Mutex<HashMap<QueueName, Arc<Notify>>>,
+    workers: Mutex<Vec<WorkerHandle>>,
+    background: Mutex<Vec<JoinHandle<()>>>,
+    shutdown: watch::Sender<bool>,
+    started: AtomicBool,
+    stopped: AtomicBool,
+    listening: AtomicBool,
+    drains: crate::drain::DrainBoard,
+    registration: crate::registrar::Registration,
+    nurse: crate::nurse::Nurse,
+    events: crate::events::EventBus,
+    activity: crate::activity::Activity,
+    spies: crate::spy::Spies,
+    bam_claim: Mutex<Option<uuid::Uuid>>,
+    owns_pool: bool,
+    telemetry: crate::telemetry::Telemetry,
+}
+
+impl PgBoss {
+    /// Starts building a client.
+    pub fn builder() -> PgBossBuilder {
+        PgBossBuilder::default()
+    }
+
+    /// Installs the pg-boss schema when it is missing, or migrates it when it is older, loads the
+    /// queue cache, and starts the background tasks the client was built with: the supervisor,
+    /// the cron scheduler and the LISTEN/NOTIFY listener.
+    ///
+    /// Returns the schema version found before this call, or `None` on a fresh install.
+    pub async fn start(&self) -> Result<Option<i32>, Error> {
+        let previous = match self.inner.settings.migrate {
+            true => {
+                let setup = contractor::Setup {
+                    create_schema: self.inner.settings.create_schema,
+                    allow_case_variant: self.inner.settings.allow_schema_case_variant,
+                };
+                contractor::start(self.db(), self.schema(), setup).await?
+            }
+            false => contractor::assert_installed(self.db(), self.schema()).await?,
+        };
+        if self.inner.telemetry.enabled() {
+            let database: String = sqlx::query_scalar("SELECT current_database()")
+                .fetch_one(self.pool())
+                .await?;
+            self.inner.telemetry.set_database(&database);
+        }
+        self.refresh_queue_cache().await?;
+        self.inner.stopped.store(false, Ordering::SeqCst);
+        self.inner.shutdown.send_replace(false);
+        if self.inner.settings.register_instance {
+            crate::registrar::register(self).await;
+        }
+        if !self.inner.started.swap(true, Ordering::SeqCst) {
+            self.spawn_background();
+        }
+        Ok(previous)
+    }
+
+    /// Stops gracefully with the default 30 second timeout; see [`PgBoss::stop_with`].
+    pub async fn stop(&self) -> Result<(), Error> {
+        self.stop_with(crate::domain::StopOptions::default()).await
+    }
+
+    /// Stops the workers and background tasks. Handlers and a running deferred migration command
+    /// get the options' grace to finish; past it, held jobs fail with "pg-boss shut down while
+    /// active" and the command is cancelled. Closes a pool the client opened when asked to.
+    pub async fn stop_with(&self, options: crate::domain::StopOptions) -> Result<(), Error> {
+        let deadline = tokio::time::Instant::now() + options.grace();
+        self.inner.stopped.store(true, Ordering::SeqCst);
+        for worker in self.take_workers(|_| true) {
+            worker.stop_by(self, Some(deadline)).await;
+        }
+        self.inner.shutdown.send_replace(true);
+        let mut tasks = self
+            .inner
+            .background
+            .lock()
+            .map(|mut tasks| std::mem::take(&mut *tasks))
+            .unwrap_or_default();
+        let finished = async {
+            for task in &mut tasks {
+                if let Err(error) = task.await {
+                    tracing::error!(%error, "background task ended abnormally");
+                }
+            }
+        };
+        if tokio::time::timeout_at(deadline, finished).await.is_err() {
+            self.cancel_bam().await;
+            tasks.iter().for_each(JoinHandle::abort);
+        }
+        if self.inner.settings.register_instance {
+            crate::registrar::stop(self).await;
+        }
+        if options.closes() && self.inner.owns_pool {
+            self.pool().close().await;
+        }
+        self.inner.telemetry.unobserve_queues();
+        self.inner.started.store(false, Ordering::SeqCst);
+        self.inner.events.emit(crate::events::Event::Stopped);
+        Ok(())
+    }
+
+    /// Cancels the deferred migration command this client is running, if any. The row stays in
+    /// progress and is claimed again once its liveness grace passes.
+    async fn cancel_bam(&self) {
+        let Some(id) = self.inner.bam_claim.lock().ok().and_then(|claim| *claim) else {
+            return;
+        };
+        let cancelled = sqlx::query_scalar::<_, bool>(safe(
+            crate::plans::migrations::bam::cancel_command(),
+        ))
+        .bind(id.to_string())
+        .fetch_one(self.pool())
+        .await;
+        if let Err(error) = cancelled {
+            self.inner.events.error("bam", &error);
+        }
+    }
+
+    pub(crate) fn set_bam_claim(&self, claim: Option<uuid::Uuid>) {
+        if let Ok(mut current) = self.inner.bam_claim.lock() {
+            *current = claim;
+        }
+    }
+
+    /// The schema this client works in.
+    pub fn schema(&self) -> &SchemaName {
+        &self.inner.schema
+    }
+
+    /// The connection pool this client uses.
+    pub fn pool(&self) -> &PgPool {
+        self.inner.db.pool()
+    }
+
+    pub(crate) fn db(&self) -> &Database {
+        &self.inner.db
+    }
+
+    pub(crate) fn registration(&self) -> &crate::registrar::Registration {
+        &self.inner.registration
+    }
+
+    pub(crate) fn nurse(&self) -> &crate::nurse::Nurse {
+        &self.inner.nurse
+    }
+
+    /// Id and queue of each running `work` call.
+    pub(crate) fn worker_summaries(&self) -> Vec<(uuid::Uuid, QueueName)> {
+        self.inner
+            .workers
+            .lock()
+            .map(|workers| {
+                workers
+                    .iter()
+                    .map(|worker| (worker.id, worker.name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn settings(&self) -> &Settings {
+        &self.inner.settings
+    }
+
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.inner.stopped.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn shutdown_signal(&self) -> watch::Receiver<bool> {
+        self.inner.shutdown.subscribe()
+    }
+
+    pub(crate) fn set_listening(&self, listening: bool) {
+        let was = self.inner.listening.swap(listening, Ordering::SeqCst);
+        if listening && !was {
+            self.inner.events.emit(crate::events::Event::Listening);
+        }
+    }
+
+    /// Subscribes to what this client reports as it runs: background errors, warnings, worker
+    /// progress, and its stop. Each subscriber gets every event sent after it subscribed.
+    pub fn events(&self) -> tokio::sync::broadcast::Receiver<crate::events::Event> {
+        self.inner.events.subscribe()
+    }
+
+    /// Progress of this client's worker loops.
+    pub fn get_wip_data(&self) -> Vec<crate::events::WipData> {
+        self.inner.events.wip()
+    }
+
+    /// Whether a supervision pass is running.
+    pub fn is_maintaining(&self) -> bool {
+        self.inner
+            .activity
+            .is_running(crate::activity::Pass::Maintenance)
+    }
+
+    /// Whether deferred migration commands are running.
+    pub fn is_bam_working(&self) -> bool {
+        self.inner.activity.is_running(crate::activity::Pass::Bam)
+    }
+
+    /// Whether a flow resolution pass is running.
+    pub fn is_resolving_flow(&self) -> bool {
+        self.inner.activity.is_running(crate::activity::Pass::Flow)
+    }
+
+    /// Whether the clock skew check is running.
+    pub fn is_checking_skew(&self) -> bool {
+        self.inner
+            .activity
+            .is_running(crate::activity::Pass::ClockCheck)
+    }
+
+    /// Whether a cron pass is running.
+    pub fn is_timekeeping(&self) -> bool {
+        self.inner
+            .activity
+            .is_running(crate::activity::Pass::Timekeeping)
+    }
+
+    /// The spy of a queue, created on first use. Needs `enable_spies(true)`; meant for tests.
+    pub fn get_spy(&self, name: &str) -> Result<std::sync::Arc<crate::spy::JobSpy>, Error> {
+        let name = QueueName::try_from(name)?;
+        self.inner
+            .settings
+            .spies
+            .then(|| self.inner.spies.get_or_create(&name))
+            .ok_or(Error::InvalidOption {
+                option: "spies",
+                rule: "must be enabled with enable_spies(true) to use get_spy",
+            })
+    }
+
+    /// Clears every spy's records and pending waits.
+    pub fn clear_spies(&self) {
+        self.inner.spies.clear();
+    }
+
+    /// The spy of a queue, if spies are on and one was asked for.
+    pub(crate) fn spy(&self, name: &QueueName) -> Option<std::sync::Arc<crate::spy::JobSpy>> {
+        self.inner
+            .settings
+            .spies
+            .then(|| self.inner.spies.get(name))
+            .flatten()
+    }
+
+    /// Records jobs on their queue's spy as they now stand, mapping database states to spy ones;
+    /// states with no spy equivalent, such as retry, are skipped.
+    pub(crate) async fn spy_on(&self, name: &QueueName, ids: &[uuid::Uuid]) {
+        let Some(spy) = self.spy(name) else {
+            return;
+        };
+        for id in ids {
+            let Ok(Some(details)) = self.get_job_by_id(name.as_str(), *id).await else {
+                continue;
+            };
+            let state = match details.state() {
+                crate::domain::JobState::Created => Some(crate::spy::SpyState::Created),
+                crate::domain::JobState::Active => Some(crate::spy::SpyState::Active),
+                crate::domain::JobState::Completed => Some(crate::spy::SpyState::Completed),
+                crate::domain::JobState::Failed => Some(crate::spy::SpyState::Failed),
+                crate::domain::JobState::Retry | crate::domain::JobState::Cancelled => None,
+            };
+            if let Some(state) = state {
+                spy.record(crate::spy::SpyJob {
+                    id: *id,
+                    name: name.clone(),
+                    data: details.job().data().clone(),
+                    state,
+                    output: details.output().cloned(),
+                });
+            }
+        }
+    }
+
+    pub(crate) fn activity(&self) -> &crate::activity::Activity {
+        &self.inner.activity
+    }
+
+    pub(crate) fn telemetry(&self) -> &crate::telemetry::Telemetry {
+        &self.inner.telemetry
+    }
+
+    pub(crate) fn event_bus(&self) -> &crate::events::EventBus {
+        &self.inner.events
+    }
+
+    pub(crate) fn drains(&self) -> &crate::drain::DrainBoard {
+        &self.inner.drains
+    }
+
+    pub(crate) fn notify_active(&self, name: &QueueName) -> bool {
+        self.inner.listening.load(Ordering::SeqCst)
+            && self.cached_queue(name).is_some_and(|queue| queue.notify())
+    }
+
+    fn spawn_background(&self) {
+        let settings = self.inner.settings;
+        let tasks = [
+            settings.listen.then(|| notifier::spawn(self.clone())),
+            settings.supervise.then(|| supervisor::spawn(self.clone())),
+            Some(spawn_cache_refresh(self.clone())),
+            Some(every_until_shutdown(
+                self.clone(),
+                crate::events::WIP_EVERY,
+                |boss| async move {
+                    boss.event_bus().maybe_emit_wip();
+                },
+            )),
+            settings
+                .schedule
+                .then(|| crate::timekeeper::spawn(self.clone())),
+            (settings.migrate && settings.bam).then(|| crate::bam::spawn(self.clone())),
+            settings
+                .schedule
+                .then(|| crate::timekeeper::spawn_second_tick(self.clone())),
+            settings
+                .schedule
+                .then(|| crate::timekeeper::spawn_clock_monitor(self.clone())),
+            settings
+                .supervise
+                .then(|| spawn_flow_resolver(self.clone())),
+            settings
+                .register_instance
+                .then(|| crate::registrar::spawn(self.clone())),
+        ];
+        if let Ok(mut background) = self.inner.background.lock() {
+            background.extend(tasks.into_iter().flatten());
+        }
+    }
+
+    pub(crate) fn add_worker(&self, worker: WorkerHandle) {
+        if let Ok(mut workers) = self.inner.workers.lock() {
+            workers.push(worker);
+        }
+    }
+
+    pub(crate) fn take_workers(
+        &self,
+        matches: impl Fn(&WorkerHandle) -> bool,
+    ) -> Vec<WorkerHandle> {
+        self.inner
+            .workers
+            .lock()
+            .map(|mut workers| {
+                let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *workers)
+                    .into_iter()
+                    .partition(|worker| matches(worker));
+                *workers = kept;
+                taken
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn cached_queue(&self, name: &QueueName) -> Option<Queue> {
+        self.inner
+            .queues
+            .read()
+            .ok()
+            .and_then(|queues| queues.get(name).cloned())
+    }
+
+    pub(crate) fn cache_queue(&self, queue: Queue) {
+        if let Ok(mut queues) = self.inner.queues.write() {
+            queues.insert(queue.name().clone(), queue);
+        }
+    }
+
+    pub(crate) fn evict_queue_cache(&self, name: &QueueName) {
+        if let Ok(mut queues) = self.inner.queues.write() {
+            queues.remove(name);
+        }
+    }
+
+    pub(crate) fn replace_queue_cache(&self, fresh: Vec<Queue>) {
+        if let Ok(mut queues) = self.inner.queues.write() {
+            *queues = fresh
+                .into_iter()
+                .map(|queue| (queue.name().clone(), queue))
+                .collect();
+        }
+    }
+
+    pub(crate) fn waker(&self, name: &QueueName) -> Arc<Notify> {
+        self.inner
+            .wakers
+            .lock()
+            .map(|mut wakers| wakers.entry(name.clone()).or_default().clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn wake_workers(&self, name: &QueueName) {
+        if let Ok(wakers) = self.inner.wakers.lock() {
+            wakers
+                .get(name)
+                .iter()
+                .for_each(|waker| waker.notify_waiters());
+        }
+    }
+
+    /// Wakes every local worker, for changes that may touch any queue.
+    pub(crate) fn wake_all_workers(&self) {
+        if let Ok(wakers) = self.inner.wakers.lock() {
+            wakers.values().for_each(|waker| waker.notify_waiters());
+        }
+    }
+
+    pub(crate) async fn notify_queue(&self, name: &QueueName) -> Result<(), Error> {
+        sqlx::query(safe(notify::notify_queue(
+            self.schema(),
+            name,
+        )))
+        .execute(self.pool())
+        .await
+        .map(drop)
+        .map_err(Error::from)
+    }
+}
+
+fn spawn_flow_resolver(boss: PgBoss) -> JoinHandle<()> {
+    let every = boss.settings().flow_interval;
+    every_until_shutdown(boss, every, |boss| async move {
+        if let Err(error) = boss.resolve_flow_if_due().await {
+            boss.event_bus().error("flow", &error);
+        }
+    })
+}
+
+fn spawn_cache_refresh(boss: PgBoss) -> JoinHandle<()> {
+    let every = boss.settings().queue_cache_interval;
+    every_until_shutdown(boss, every, |boss| async move {
+        if let Err(error) = boss.refresh_queue_cache().await {
+            boss.event_bus().error("queue_cache", &error);
+        }
+    })
+}
+
+/// Runs `tick` every `every` until the client stops. The first run waits one interval.
+pub(crate) fn every_until_shutdown<F, Fut>(boss: PgBoss, every: Duration, tick: F) -> JoinHandle<()>
+where
+    F: Fn(PgBoss) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send,
+{
+    let mut shutdown = boss.shutdown_signal();
+    tokio::spawn(async move {
+        while !*shutdown.borrow() {
+            tokio::select! {
+                () = tokio::time::sleep(every) => tick(boss.clone()).await,
+                _ = shutdown.changed() => {}
+            }
+        }
+    })
+}
+
+enum Connection {
+    Url(String),
+    Pool(PgPool),
+}
+
+/// Builder for [`PgBoss`]. Needs a connection string or a pool.
+#[derive(Default)]
+pub struct PgBossBuilder {
+    connection: Option<Connection>,
+    schema: Option<String>,
+    settings: Settings,
+    instance_name: Option<String>,
+    application_name: Option<String>,
+    pub(crate) reindex: crate::nurse::ReindexConfig,
+    #[cfg(feature = "opentelemetry")]
+    telemetry: crate::telemetry::TelemetryOptions,
+}
+
+impl PgBossBuilder {
+    /// Postgres connection string, such as `postgres://user:pass@host/db`. The pool connects lazily.
+    pub fn connection_string(mut self, url: impl Into<String>) -> Self {
+        self.connection = Some(Connection::Url(url.into()));
+        self
+    }
+
+    /// Most connections the pool opened from a connection string holds. Defaults to sqlx's 10.
+    pub fn max_connections(mut self, max: u32) -> Self {
+        self.settings.max_connections = Some(max);
+        self
+    }
+
+    /// `application_name` the connections opened from a connection string report.
+    pub fn application_name(mut self, name: impl Into<String>) -> Self {
+        self.application_name = Some(name.into());
+        self
+    }
+
+    /// How often an instance may claim the right to run deferred migration commands, at least the
+    /// shortest supervision interval. Defaults to 60 seconds.
+    pub fn bam_interval(mut self, interval: Duration) -> Self {
+        self.settings.bam_interval = interval;
+        self
+    }
+
+    /// Uses a pool the caller already owns.
+    pub fn pool(mut self, pool: PgPool) -> Self {
+        self.connection = Some(Connection::Pool(pool));
+        self
+    }
+
+    /// Schema for the pg-boss tables. Defaults to `pgboss`.
+    pub fn schema(mut self, name: impl Into<String>) -> Self {
+        self.schema = Some(name.into());
+        self
+    }
+
+    /// Whether `start` installs and migrates the schema. Defaults to true; when false, `start`
+    /// fails unless the current schema version is already installed.
+    pub fn migrate(mut self, migrate: bool) -> Self {
+        self.settings.migrate = migrate;
+        self
+    }
+
+    /// Whether installing creates the schema. Turn off when the role may not create schemas and
+    /// the schema was made beforehand. Defaults to true.
+    pub fn create_schema(mut self, create: bool) -> Self {
+        self.settings.create_schema = create;
+        self
+    }
+
+    /// Whether to install even though pg-boss is installed in a schema whose name differs only
+    /// in case, such as one a Node.js client created quoted. Defaults to false.
+    pub fn allow_schema_case_variant(mut self, allow: bool) -> Self {
+        self.settings.allow_schema_case_variant = allow;
+        self
+    }
+
+    /// Whether this client runs the deferred index builds migrations leave in the `bam` table,
+    /// one interval-claimed batch at a time. Needs `migrate`. Defaults to true.
+    pub fn bam(mut self, run: bool) -> Self {
+        self.settings.bam = run;
+        self
+    }
+
+    /// Whether this client runs maintenance: expiring jobs, counting queues and deleting old jobs.
+    /// Defaults to true.
+    pub fn supervise(mut self, supervise: bool) -> Self {
+        self.settings.supervise = supervise;
+        self
+    }
+
+    /// Whether this client sends the jobs of cron schedules. Defaults to true.
+    pub fn schedule(mut self, schedule: bool) -> Self {
+        self.settings.schedule = schedule;
+        self
+    }
+
+    /// Whether workers are woken by LISTEN/NOTIFY on queues created with `notify`. Defaults to true.
+    pub fn listen_notify(mut self, listen: bool) -> Self {
+        self.settings.listen = listen;
+        self
+    }
+
+    /// How often the supervisor runs. Defaults to 60s.
+    pub fn supervise_interval(mut self, interval: Duration) -> Self {
+        self.settings.supervise_interval = interval;
+        self
+    }
+
+    /// How often each queue is counted and its expired jobs failed. Defaults to 60s.
+    pub fn monitor_interval(mut self, interval: Duration) -> Self {
+        self.settings.monitor_interval = interval;
+        self
+    }
+
+    /// How often each queue's old jobs are deleted. Defaults to 24h.
+    pub fn maintenance_interval(mut self, interval: Duration) -> Self {
+        self.settings.maintenance_interval = interval;
+        self
+    }
+
+    /// How often the queue cache is reloaded. Defaults to 60s.
+    pub fn queue_cache_interval(mut self, interval: Duration) -> Self {
+        self.settings.queue_cache_interval = interval;
+        self
+    }
+
+    /// How often cron schedules are checked, from 1 to 45 seconds. Defaults to 30s.
+    pub fn cron_interval(mut self, interval: Duration) -> Self {
+        self.settings.cron_interval = interval;
+        self
+    }
+
+    /// Whether the monitor records a queue_stats snapshot of each queue on every pass, with
+    /// throughput and latency, for `get_queue_stats` history. Defaults to false.
+    pub fn persist_queue_stats(mut self, persist: bool) -> Self {
+        self.settings.persist_queue_stats = persist;
+        self
+    }
+
+    /// Days recorded queue stats are kept, from 1 to 365. Defaults to 7.
+    pub fn queue_stat_retention_days(mut self, days: u32) -> Self {
+        self.settings.queue_stat_retention_days = days;
+        self
+    }
+
+    /// Whether warnings are also written to the warning table, for `get_warnings`. Defaults to
+    /// false: they are only logged.
+    pub fn persist_warnings(mut self, persist: bool) -> Self {
+        self.settings.persist_warnings = persist;
+        self
+    }
+
+    /// Days persisted warnings are kept, from 1 to 365. Defaults to 365.
+    pub fn warning_retention_days(mut self, days: u32) -> Self {
+        self.settings.warning_retention_days = days;
+        self
+    }
+
+    /// Whether supervision watches vacuum health: warns when job table garbage is not being
+    /// reclaimed (a pinned transaction horizon, or autovacuum turned off), and defers stats refreshes
+    /// whose scans run long enough to hold autovacuum back. Defaults to true.
+    pub fn monitor_vacuum(mut self, monitor: bool) -> Self {
+        self.settings.monitor_vacuum = monitor;
+        self
+    }
+
+    /// How long a supervision statement may run before a slow query warning. Defaults to 30s.
+    pub fn warning_slow_query(mut self, threshold: Duration) -> Self {
+        self.settings.warning_slow_query = threshold;
+        self
+    }
+
+    /// How often the scheduler compares this host's clock with the database's. Defaults to 10
+    /// minutes.
+    pub fn clock_monitor_interval(mut self, interval: Duration) -> Self {
+        self.settings.clock_monitor_interval = interval;
+        self
+    }
+
+    /// Waiting jobs past which a queue without its own threshold raises a backlog warning.
+    /// Defaults to 10000.
+    pub fn warning_queue_size(mut self, size: u32) -> Self {
+        self.settings.warning_queue_size = size;
+        self
+    }
+
+    /// Whether [`PgBoss::get_spy`] works: spies record each job's created, active, completed and
+    /// failed moments for tests to wait on. Defaults to false.
+    pub fn enable_spies(mut self, enabled: bool) -> Self {
+        self.settings.spies = enabled;
+        self
+    }
+
+    /// Whether this client keeps a row in the instance table. Defaults to true.
+    pub fn register_instance(mut self, register: bool) -> Self {
+        self.settings.register_instance = register;
+        self
+    }
+
+    /// How often this client refreshes its instance row. Defaults to 30s.
+    pub fn instance_heartbeat(mut self, interval: Duration) -> Self {
+        self.settings.instance_heartbeat = interval;
+        self
+    }
+
+    /// Name recorded in the instance table, to tell clients on one host apart.
+    pub fn instance_name(mut self, name: impl Into<String>) -> Self {
+        self.instance_name = Some(name.into());
+        self
+    }
+
+    /// How often blocked flow jobs are checked for completed dependencies. Defaults to 5s.
+    pub fn flow_interval(mut self, interval: Duration) -> Self {
+        self.settings.flow_interval = interval;
+        self
+    }
+
+    /// How this client reports spans and metrics to OpenTelemetry. On by default, with the global
+    /// providers, once the `opentelemetry` feature is enabled.
+    #[cfg(feature = "opentelemetry")]
+    pub fn opentelemetry(mut self, options: crate::telemetry::TelemetryOptions) -> Self {
+        self.telemetry = options;
+        self
+    }
+
+    /// Validates the configuration and builds the client.
+    pub fn build(self) -> Result<PgBoss, Error> {
+        validate_intervals(&self.settings)?;
+        validate_observability(&self.settings)?;
+        self.reindex.validate()?;
+        let schema = self
+            .schema
+            .map(SchemaName::try_from)
+            .transpose()?
+            .unwrap_or_default();
+        let (pool, owns_pool) = match self.connection.ok_or(Error::MissingConnection)? {
+            Connection::Url(url) => {
+                let options = url
+                    .parse::<sqlx::postgres::PgConnectOptions>()?
+                    .application_name(
+                        self.application_name
+                            .as_deref()
+                            .unwrap_or(DEFAULT_APPLICATION_NAME),
+                    );
+                let pool = self
+                    .settings
+                    .max_connections
+                    .into_iter()
+                    .fold(
+                        PgPoolOptions::new(),
+                        PgPoolOptions::max_connections,
+                    )
+                    .connect_lazy_with(options);
+                (pool, true)
+            }
+            Connection::Pool(pool) => (pool, false),
+        };
+        let (shutdown, _) = watch::channel(false);
+        #[cfg(feature = "opentelemetry")]
+        let telemetry = crate::telemetry::Telemetry::new(&self.telemetry, schema.as_str());
+        #[cfg(not(feature = "opentelemetry"))]
+        let telemetry = crate::telemetry::Telemetry::default();
+        Ok(PgBoss {
+            inner: Arc::new(Inner {
+                db: Database::new(pool),
+                schema,
+                settings: self.settings,
+                queues: RwLock::default(),
+                wakers: Mutex::default(),
+                workers: Mutex::default(),
+                background: Mutex::default(),
+                shutdown,
+                started: AtomicBool::new(false),
+                stopped: AtomicBool::new(false),
+                listening: AtomicBool::new(false),
+                drains: crate::drain::DrainBoard::default(),
+                registration: crate::registrar::Registration::new(self.instance_name),
+                nurse: crate::nurse::Nurse::new(self.reindex),
+                events: crate::events::EventBus::default(),
+                activity: crate::activity::Activity::default(),
+                spies: crate::spy::Spies::default(),
+                bam_claim: Mutex::default(),
+                owns_pool,
+                telemetry,
+            }),
+        })
+    }
+}
+
+fn validate_observability(settings: &Settings) -> Result<(), Error> {
+    let retention = 1..=MAX_RETENTION_DAYS;
+    let heartbeat = Duration::from_secs(1)..=MAX_INTERVAL;
+    [
+        (
+            "queue_stat_retention_days",
+            retention.contains(&settings.queue_stat_retention_days),
+            "must be between 1 and 365",
+        ),
+        (
+            "warning_retention_days",
+            retention.contains(&settings.warning_retention_days),
+            "must be between 1 and 365",
+        ),
+        (
+            "warning_queue_size",
+            settings.warning_queue_size > 0,
+            "must be at least 1",
+        ),
+        (
+            "instance_heartbeat",
+            heartbeat.contains(&settings.instance_heartbeat),
+            "must be between 1 second and 24 hours",
+        ),
+    ]
+    .into_iter()
+    .find(|(_, valid, _)| !valid)
+    .map_or(Ok(()), |(option, _, rule)| {
+        Err(Error::InvalidOption { option, rule })
+    })
+}
+
+fn validate_intervals(settings: &Settings) -> Result<(), Error> {
+    [
+        (
+            "supervise_interval",
+            settings.supervise_interval,
+        ),
+        (
+            "monitor_interval",
+            settings.monitor_interval,
+        ),
+        (
+            "maintenance_interval",
+            settings.maintenance_interval,
+        ),
+        (
+            "queue_cache_interval",
+            settings.queue_cache_interval,
+        ),
+        ("cron_interval", settings.cron_interval),
+        ("flow_interval", settings.flow_interval),
+        ("bam_interval", settings.bam_interval),
+    ]
+    .into_iter()
+    .find(|(_, interval)| *interval < Duration::from_secs(1) || *interval > MAX_INTERVAL)
+    .map_or(Ok(()), |(option, _)| {
+        Err(Error::InvalidOption {
+            option,
+            rule: "must be between 1 second and 24 hours",
+        })
+    })?;
+    (settings.cron_interval <= MAX_CRON_INTERVAL)
+        .then_some(())
+        .ok_or(Error::InvalidOption {
+            option: "cron_interval",
+            rule: "must be between 1 and 45 seconds",
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cron_interval_over_45_seconds_is_refused() {
+        let built = PgBoss::builder()
+            .connection_string("postgres://localhost/db")
+            .cron_interval(Duration::from_secs(46))
+            .build();
+        assert!(matches!(
+            built,
+            Err(Error::InvalidOption {
+                option: "cron_interval",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn build_without_connection_fails() {
+        assert!(matches!(
+            PgBoss::builder().build(),
+            Err(Error::MissingConnection)
+        ));
+    }
+
+    #[tokio::test]
+    async fn build_rejects_invalid_schema() {
+        let result = PgBoss::builder()
+            .connection_string("postgres://localhost/db")
+            .schema("Bad-Schema")
+            .build();
+        assert!(matches!(
+            result,
+            Err(Error::InvalidSchemaName(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn schema_defaults_to_pgboss() {
+        let boss = PgBoss::builder()
+            .connection_string("postgres://localhost/db")
+            .build()
+            .unwrap();
+        assert_eq!(boss.schema().as_str(), "pgboss");
+    }
+
+    #[tokio::test]
+    async fn rejects_intervals_out_of_range() {
+        let result = PgBoss::builder()
+            .connection_string("postgres://localhost/db")
+            .monitor_interval(Duration::from_millis(10))
+            .build();
+        assert!(matches!(
+            result,
+            Err(Error::InvalidOption {
+                option: "monitor_interval",
+                ..
+            })
+        ));
+    }
+}

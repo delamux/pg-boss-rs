@@ -1,0 +1,271 @@
+use std::time::Duration;
+
+use chrono::{DateTime, NaiveDateTime, Utc};
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::{Backoff, JobState, QueueName, QueuePolicy};
+
+/// A job fetched by a worker.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Job {
+    pub(crate) id: Uuid,
+    pub(crate) name: QueueName,
+    pub(crate) data: Value,
+    pub(crate) retry_count: u32,
+    pub(crate) expire_in: Duration,
+    pub(crate) heartbeat: Option<Duration>,
+    pub(crate) group_id: Option<String>,
+    pub(crate) group_tier: Option<String>,
+    /// The trace context its send stored, when telemetry asked for it.
+    pub(crate) trace_context: Option<Value>,
+}
+
+impl Job {
+    /// Job id.
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
+    /// Queue the job belongs to.
+    pub fn name(&self) -> &QueueName {
+        &self.name
+    }
+
+    /// Payload given when the job was sent. `Value::Null` when there was none.
+    pub fn data(&self) -> &Value {
+        &self.data
+    }
+
+    /// How many times the job has been retried.
+    pub fn retry_count(&self) -> u32 {
+        self.retry_count
+    }
+
+    /// How long the worker may hold the job.
+    pub fn expire_in(&self) -> Duration {
+        self.expire_in
+    }
+
+    /// Heartbeat interval, when heartbeats are on.
+    pub fn heartbeat(&self) -> Option<Duration> {
+        self.heartbeat
+    }
+
+    /// Group id, when the job was sent with a group.
+    pub fn group_id(&self) -> Option<&str> {
+        self.group_id.as_deref()
+    }
+
+    /// Group tier, when the job's group has one.
+    pub fn group_tier(&self) -> Option<&str> {
+        self.group_tier.as_deref()
+    }
+}
+
+/// A job with everything pg-boss stores about it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobDetails {
+    pub(crate) job: Job,
+    pub(crate) state: JobState,
+    pub(crate) policy: Option<QueuePolicy>,
+    pub(crate) priority: i32,
+    pub(crate) retry_limit: u32,
+    pub(crate) retry_delay: Duration,
+    pub(crate) backoff: Backoff,
+    pub(crate) start_after: DateTime<Utc>,
+    pub(crate) started_on: Option<DateTime<Utc>>,
+    pub(crate) singleton_key: Option<String>,
+    pub(crate) singleton_on: Option<NaiveDateTime>,
+    pub(crate) delete_after: Duration,
+    pub(crate) heartbeat_on: Option<DateTime<Utc>>,
+    pub(crate) created_on: DateTime<Utc>,
+    pub(crate) completed_on: Option<DateTime<Utc>>,
+    pub(crate) keep_until: DateTime<Utc>,
+    pub(crate) dead_letter: Option<QueueName>,
+    pub(crate) output: Option<Value>,
+    pub(crate) source: Option<JobSource>,
+}
+
+/// The job a dead letter job was moved from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobSource {
+    pub(crate) name: String,
+    pub(crate) id: Uuid,
+    pub(crate) retry_count: Option<u32>,
+    pub(crate) output: Option<Value>,
+}
+
+impl JobSource {
+    /// Queue of the original job.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Id of the original job.
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
+    /// Retries the original job had used.
+    pub fn retry_count(&self) -> Option<u32> {
+        self.retry_count
+    }
+
+    /// Last output of the original job.
+    pub fn output(&self) -> Option<&Value> {
+        self.output.as_ref()
+    }
+}
+
+impl JobDetails {
+    /// The fields a worker gets.
+    pub fn job(&self) -> &Job {
+        &self.job
+    }
+
+    /// Lifecycle state.
+    pub fn state(&self) -> JobState {
+        self.state
+    }
+
+    /// Queue policy that applied when the job was sent.
+    pub fn policy(&self) -> Option<QueuePolicy> {
+        self.policy
+    }
+
+    /// Fetch priority.
+    pub fn priority(&self) -> i32 {
+        self.priority
+    }
+
+    /// Retries the job gets.
+    pub fn retry_limit(&self) -> u32 {
+        self.retry_limit
+    }
+
+    /// Delay before a retry.
+    pub fn retry_delay(&self) -> Duration {
+        self.retry_delay
+    }
+
+    /// How the retry delay grows.
+    pub fn backoff(&self) -> Backoff {
+        self.backoff
+    }
+
+    /// When the job becomes available.
+    pub fn start_after(&self) -> DateTime<Utc> {
+        self.start_after
+    }
+
+    /// When a worker last fetched the job.
+    pub fn started_on(&self) -> Option<DateTime<Utc>> {
+        self.started_on
+    }
+
+    /// Singleton key.
+    pub fn singleton_key(&self) -> Option<&str> {
+        self.singleton_key.as_deref()
+    }
+
+    /// Throttle slot the job was filed in.
+    pub fn singleton_on(&self) -> Option<NaiveDateTime> {
+        self.singleton_on
+    }
+
+    /// How long the job is kept after it finishes.
+    pub fn delete_after(&self) -> Duration {
+        self.delete_after
+    }
+
+    /// Last heartbeat.
+    pub fn heartbeat_on(&self) -> Option<DateTime<Utc>> {
+        self.heartbeat_on
+    }
+
+    /// When the job was sent.
+    pub fn created_on(&self) -> DateTime<Utc> {
+        self.created_on
+    }
+
+    /// When the job finished.
+    pub fn completed_on(&self) -> Option<DateTime<Utc>> {
+        self.completed_on
+    }
+
+    /// Until when a waiting job is kept.
+    pub fn keep_until(&self) -> DateTime<Utc> {
+        self.keep_until
+    }
+
+    /// Dead letter queue of the job.
+    pub fn dead_letter(&self) -> Option<&QueueName> {
+        self.dead_letter.as_ref()
+    }
+
+    /// Output written when the job completed or failed.
+    pub fn output(&self) -> Option<&Value> {
+        self.output.as_ref()
+    }
+
+    /// The job this one was moved from, for dead letter jobs.
+    pub fn source(&self) -> Option<&JobSource> {
+        self.source.as_ref()
+    }
+}
+
+/// Outcome of a command on a set of jobs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandResponse {
+    /// Ids the command was given.
+    pub jobs: Vec<Uuid>,
+    /// How many ids it was given.
+    pub requested: usize,
+    /// How many jobs it changed.
+    pub affected: u64,
+}
+
+impl CommandResponse {
+    pub(crate) fn new(jobs: &[Uuid], affected: i64) -> Self {
+        Self {
+            jobs: jobs.to_vec(),
+            requested: jobs.len(),
+            affected: u64::try_from(affected).unwrap_or_default(),
+        }
+    }
+}
+
+pub(crate) fn output_value(output: Option<Value>) -> Option<Value> {
+    output
+        .filter(|value| !value.is_null())
+        .map(|value| match value {
+            Value::Object(_) => value,
+            other => serde_json::json!({ "value": other }),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn output_keeps_objects_and_wraps_everything_else() {
+        assert_eq!(
+            output_value(Some(json!({"a": 1}))),
+            Some(json!({"a": 1}))
+        );
+        assert_eq!(
+            output_value(Some(json!(5))),
+            Some(json!({"value": 5}))
+        );
+        assert_eq!(
+            output_value(Some(json!([1]))),
+            Some(json!({"value": [1]}))
+        );
+        assert_eq!(output_value(Some(Value::Null)), None);
+        assert_eq!(output_value(None), None);
+    }
+}

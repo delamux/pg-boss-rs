@@ -1,0 +1,121 @@
+use super::sql::literal;
+use crate::domain::{JobTarget, KeyMatch, QueueName, SchemaName};
+
+/// When `startAfter` is in the payload, the start time it names; otherwise the job's own.
+fn new_start_after(schema: &SchemaName) -> String {
+    format!(
+        "CASE WHEN (o.data -> 'startAfter') IS NOT NULL
+      THEN CASE WHEN right(o.data->>'startAfter', 1) = 'Z' OR o.data->>'startAfter' ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}'
+        THEN (o.data->>'startAfter')::timestamptz
+        ELSE {schema}.job_now() + (o.data->>'startAfter')::interval END
+      ELSE job.start_after END"
+    )
+}
+
+/// `$1` the update payload. Edits the waiting jobs `target` names and returns their ids.
+pub(crate) fn update_jobs(
+    schema: &SchemaName,
+    table: &str,
+    name: &QueueName,
+    target: &JobTarget,
+) -> String {
+    let queue = literal(name.as_str());
+    let (predicate, ordering) = match target {
+        JobTarget::Id(_) => ("job.id = (o.data->>'id')::uuid", ""),
+        JobTarget::Key(_, KeyMatch::All) => (
+            "job.singleton_key = o.data->>'singletonKey'",
+            "",
+        ),
+        JobTarget::Key(_, KeyMatch::Newest) => (
+            "job.singleton_key = o.data->>'singletonKey'",
+            "ORDER BY job.created_on DESC LIMIT 1",
+        ),
+        JobTarget::Key(_, KeyMatch::Oldest) => (
+            "job.singleton_key = o.data->>'singletonKey'",
+            "ORDER BY job.created_on ASC LIMIT 1",
+        ),
+    };
+    let start_after = new_start_after(schema);
+    let set_if_present = |column: &str, key: &str, cast: &str| {
+        format!(
+            "{column} = CASE WHEN (o.data -> '{key}') IS NOT NULL THEN (o.data->>'{key}'){cast} ELSE job.{column} END"
+        )
+    };
+    let coalesced = |column: &str, key: &str, cast: &str| {
+        format!("{column} = COALESCE((o.data->>'{key}'){cast}, job.{column})")
+    };
+    let assignments = [
+        "data = CASE WHEN (o.data -> 'data') IS NOT NULL THEN o.data->'data' ELSE job.data END".to_string(),
+        coalesced("priority", "priority", "::int"),
+        format!("start_after = {start_after}"),
+        format!(
+            "keep_until = CASE
+          WHEN (o.data -> 'retentionSeconds') IS NOT NULL THEN ({start_after}) + (o.data->>'retentionSeconds')::int * interval '1s'
+          WHEN (o.data -> 'startAfter') IS NOT NULL THEN ({start_after}) + (job.keep_until - job.start_after)
+          ELSE job.keep_until END"
+        ),
+        coalesced("expire_seconds", "expireInSeconds", "::int"),
+        coalesced("deletion_seconds", "deleteAfterSeconds", "::int"),
+        coalesced("retry_limit", "retryLimit", "::int"),
+        coalesced("retry_delay", "retryDelay", "::int"),
+        coalesced("retry_backoff", "retryBackoff", "::bool"),
+        set_if_present("retry_delay_max", "retryDelayMax", "::int"),
+        set_if_present("dead_letter", "deadLetter", ""),
+        set_if_present("heartbeat_seconds", "heartbeatSeconds", "::int"),
+        set_if_present("group_id", "groupId", ""),
+        set_if_present("group_tier", "groupTier", ""),
+    ]
+    .join(",\n        ");
+    format!(
+        "WITH o AS (SELECT $1::text::jsonb AS data),
+    target AS (
+      SELECT job.id
+      FROM {schema}.{table} job, o
+      WHERE job.name = {queue}
+        AND job.state < 'active'
+        AND {predicate}
+      {ordering}
+    )
+    UPDATE {schema}.{table} job
+    SET {assignments}
+    FROM o
+    WHERE job.id IN (SELECT id FROM target)
+      AND job.state < 'active'
+    RETURNING job.id"
+    )
+}
+
+/// `$1` queue, `$2` ids. Puts jobs back to created, as if never fetched.
+pub(crate) fn restore_jobs(schema: &SchemaName, table: &str) -> String {
+    format!(
+        "UPDATE {schema}.{table}
+    SET state = 'created',
+      started_on = NULL,
+      heartbeat_on = NULL,
+      upsert_by_key = NULL
+    WHERE name = $1
+      AND id = ANY($2::uuid[])"
+    )
+}
+
+/// `$1` queue, `$2` id, `$3` singleton key, `$4` data containment, `$5` queued only, `$6` and
+/// `$7` the (created_on, id) to page after, `$8` limit. Every filter is optional.
+pub(crate) fn find_jobs(schema: &SchemaName, table: &str, columns: &str) -> String {
+    format!(
+        "SELECT {columns}
+    FROM {schema}.{table} j
+    WHERE j.name = $1
+      AND ($2::uuid IS NULL OR j.id = $2)
+      AND ($3::text IS NULL OR j.singleton_key = $3)
+      AND ($4::jsonb IS NULL OR j.data @> $4)
+      AND (NOT $5 OR j.state < 'active')
+      AND ($6::timestamptz IS NULL OR (j.created_on, j.id) > ($6, $7::uuid))
+    ORDER BY j.created_on, j.id
+    LIMIT $8"
+    )
+}
+
+/// `$1` queue, `$2` id. The creation time of the job a page continues after.
+pub(crate) fn find_anchor(schema: &SchemaName, table: &str) -> String {
+    format!("SELECT created_on FROM {schema}.{table} WHERE name = $1 AND id = $2")
+}

@@ -7,15 +7,16 @@ use std::{
     time::Duration,
 };
 
-use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::{
     sync::{Notify, watch},
     task::JoinHandle,
 };
 
 use crate::{
-    Error, contractor,
-    db::{Database, safe},
+    Error,
+    adapters::sql::{self, PgPool},
+    contractor,
+    db::{Database, Statement},
     domain::{
         Queue, QueueName, SchemaName, StartOptions, WarningType,
         defaults::SCHEMA_VERSION,
@@ -215,8 +216,8 @@ impl PgBoss {
         };
         self.warn_if_schema_newer(previous);
         if self.inner.telemetry.enabled() {
-            let database: String = sqlx::query_scalar("SELECT current_database()")
-                .fetch_one(self.pool())
+            let database: String = Statement::new("SELECT current_database()")
+                .fetch_scalar(&mut self.pool())
                 .await?;
             self.inner.telemetry.set_database(&database);
         }
@@ -301,7 +302,7 @@ impl PgBoss {
         let _turn = self.inner.lifecycle.lock().await;
         if self.inner.stopped.load(Ordering::SeqCst) {
             if options.closes() && self.inner.owns_pool && !self.pool().is_closed() {
-                self.pool().close().await;
+                sql::close(self.pool()).await;
             }
             return Ok(());
         }
@@ -332,7 +333,7 @@ impl PgBoss {
             crate::registrar::stop(self).await;
         }
         if options.closes() && self.inner.owns_pool {
-            self.pool().close().await;
+            sql::close(self.pool()).await;
         }
         self.inner.telemetry.unobserve_queues();
         self.inner.started.store(false, Ordering::SeqCst);
@@ -346,12 +347,10 @@ impl PgBoss {
         let Some(id) = self.inner.bam_claim.lock().ok().and_then(|claim| *claim) else {
             return;
         };
-        let cancelled = sqlx::query_scalar::<_, bool>(safe(
-            crate::plans::migrations::bam::cancel_command(),
-        ))
-        .bind(id.to_string())
-        .fetch_one(self.pool())
-        .await;
+        let cancelled = Statement::new(crate::plans::migrations::bam::cancel_command())
+            .bind(id.to_string())
+            .fetch_scalar::<bool>(&mut self.pool())
+            .await;
         if let Err(error) = cancelled {
             self.inner.events.error("bam", &error);
         }
@@ -766,14 +765,13 @@ impl PgBoss {
     }
 
     pub(crate) async fn notify_queue(&self, name: &QueueName) -> Result<(), Error> {
-        sqlx::query(safe(notify::notify_queue(
+        Statement::new(notify::notify_queue(
             self.schema(),
             name,
-        )))
-        .execute(self.pool())
+        ))
+        .execute(&mut self.pool())
         .await
         .map(drop)
-        .map_err(Error::from)
     }
 }
 
@@ -1078,22 +1076,13 @@ impl PgBossBuilder {
             .unwrap_or_default();
         let (pool, owns_pool) = match self.connection.ok_or(Error::MissingConnection)? {
             Connection::Url(url) => {
-                let options = url
-                    .parse::<sqlx::postgres::PgConnectOptions>()?
-                    .application_name(
-                        self.application_name
-                            .as_deref()
-                            .unwrap_or(DEFAULT_APPLICATION_NAME),
-                    );
-                let pool = self
-                    .settings
-                    .max_connections
-                    .into_iter()
-                    .fold(
-                        PgPoolOptions::new(),
-                        PgPoolOptions::max_connections,
-                    )
-                    .connect_lazy_with(options);
+                let pool = sql::connect_lazy(
+                    &url,
+                    self.application_name
+                        .as_deref()
+                        .unwrap_or(DEFAULT_APPLICATION_NAME),
+                    self.settings.max_connections,
+                )?;
                 (pool, true)
             }
             Connection::Pool(pool) => (pool, false),

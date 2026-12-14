@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use sqlx::PgConnection;
 
 use crate::{
     Error, PgBoss,
-    db::safe,
+    adapters::sql::PgConnection,
+    db::{Statement, from_row},
     domain::{
         PersistedWarning, QueueName, QueueStats, QueueStatsOptions, Timestamp, WarningId,
         WarningType, WarningsQuery, read_percentiles,
@@ -23,7 +23,7 @@ const QUEUE_STATS_CACHE_TTL: Duration = Duration::from_secs(60 * 60);
 const QUEUE_STATS_FORCE_TTL: Duration = Duration::from_secs(60);
 
 /// A stats reading as the cache, a refresh or the history returns it.
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug)]
 pub(crate) struct ReadingRow {
     name: String,
     deferred_count: i32,
@@ -45,6 +45,28 @@ pub(crate) struct ReadingRow {
     cache_age_ms: Option<f64>,
     monitor_backoff: Option<bool>,
 }
+
+from_row!(ReadingRow {
+    name,
+    deferred_count,
+    queued_count,
+    ready_count,
+    active_count,
+    failed_count,
+    total_count,
+    created_delta,
+    completed_delta,
+    failed_delta,
+    delta_seconds,
+    delta_on,
+    wait_bins,
+    run_bins,
+    ready_oldest_seconds,
+    table_name,
+    captured_on,
+    cache_age_ms,
+    monitor_backoff,
+});
 
 /// A histogram as stored, an empty slot counting as zero.
 fn bins(stored: Option<Vec<Option<i32>>>) -> Option<Vec<i64>> {
@@ -92,15 +114,22 @@ impl ReadingRow {
     }
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug)]
 struct WarningRow {
     id: WarningId,
-    #[sqlx(rename = "type")]
     kind: String,
     message: String,
     data: Option<Value>,
     created_on: Timestamp,
 }
+
+from_row!(WarningRow {
+    id,
+    kind[column = "type"],
+    message,
+    data,
+    created_on,
+});
 
 impl From<WarningRow> for PersistedWarning {
     fn from(row: WarningRow) -> Self {
@@ -132,7 +161,7 @@ impl PgBoss {
                 }
                 None => plan::queue_stats_history(self.schema()),
             };
-            let query = sqlx::query_as::<_, ReadingRow>(safe(sql))
+            let query = Statement::new(sql)
                 .bind(name.as_str())
                 .bind(options.from)
                 .bind(options.to)
@@ -141,20 +170,18 @@ impl PgBoss {
                 Some(bucket) => query.bind(i64::from(bucket.width())),
                 None => query,
             };
-            let rows = query.fetch_all(self.pool()).await?;
+            let rows = query.fetch_all::<ReadingRow>(&mut self.pool()).await?;
             return Ok(rows
                 .into_iter()
                 .map(|row| row.into_stats(true, percents))
                 .collect());
         }
 
-        let cached = sqlx::query_as::<_, ReadingRow>(safe(plan::queue_stats_cache(
-            self.schema(),
-        )))
-        .bind(name.as_str())
-        .fetch_optional(self.pool())
-        .await?
-        .ok_or_else(|| Error::QueueNotFound(name.to_string()))?;
+        let cached = Statement::new(plan::queue_stats_cache(self.schema()))
+            .bind(name.as_str())
+            .fetch_optional::<ReadingRow>(&mut self.pool())
+            .await?
+            .ok_or_else(|| Error::QueueNotFound(name.to_string()))?;
         let budget = match options.force {
             true => QUEUE_STATS_FORCE_TTL,
             false => QUEUE_STATS_CACHE_TTL
@@ -187,22 +214,20 @@ impl PgBoss {
         let sql = cache_queue_stats(self.schema(), table, StatsPass::Refresh);
         let names = vec![name.to_string()];
         if cached.captured_on.is_none() {
-            return sqlx::query_as::<_, ReadingRow>(safe(sql))
+            return Statement::new(sql)
                 .bind(&names)
-                .fetch_optional(self.pool())
-                .await
-                .map_err(Error::from);
+                .fetch_optional::<ReadingRow>(&mut self.pool())
+                .await;
         }
         self.db()
             .try_locked(
                 self.schema(),
                 QUEUE_STATS_LOCK,
                 async |connection: &mut PgConnection| {
-                    sqlx::query_as::<_, ReadingRow>(safe(sql))
+                    Statement::new(sql)
                         .bind(&names)
-                        .fetch_optional(connection)
+                        .fetch_optional::<ReadingRow>(connection)
                         .await
-                        .map_err(Error::from)
                 },
             )
             .await
@@ -211,21 +236,17 @@ impl PgBoss {
 
     /// Persisted warnings, newest first.
     pub async fn get_warnings(&self, query: WarningsQuery) -> Result<Vec<PersistedWarning>, Error> {
-        let rows: Vec<WarningRow> = sqlx::query_as(safe(warnings::get_warnings(
-            self.schema(),
-        )))
-        .bind(query.kind.as_ref().map(WarningType::as_str))
-        .bind(i64::from(query.limit))
-        .bind(query.after)
-        .fetch_all(self.pool())
-        .await?;
-        if let (Some(after), true) = (query.after, rows.is_empty()) {
-            let exists: bool = sqlx::query_scalar(safe(warnings::warning_exists(
-                self.schema(),
-            )))
-            .bind(after)
-            .fetch_one(self.pool())
+        let rows: Vec<WarningRow> = Statement::new(warnings::get_warnings(self.schema()))
+            .bind(query.kind.as_ref().map(WarningType::as_str))
+            .bind(i64::from(query.limit))
+            .bind(query.after)
+            .fetch_all(&mut self.pool())
             .await?;
+        if let (Some(after), true) = (query.after, rows.is_empty()) {
+            let exists: bool = Statement::new(warnings::warning_exists(self.schema()))
+                .bind(after)
+                .fetch_scalar(&mut self.pool())
+                .await?;
             if !exists {
                 return Err(Error::InvalidOption {
                     option: "after",
@@ -244,14 +265,12 @@ impl PgBoss {
         if !self.settings().persist_warnings {
             return;
         }
-        let written = sqlx::query(safe(warnings::insert_warning(
-            self.schema(),
-        )))
-        .bind(kind.as_str())
-        .bind(message)
-        .bind(data.to_string())
-        .execute(self.pool())
-        .await;
+        let written = Statement::new(warnings::insert_warning(self.schema()))
+            .bind(kind.as_str())
+            .bind(message)
+            .bind(data.to_string())
+            .execute(&mut self.pool())
+            .await;
         if let Err(error) = written {
             tracing::error!(%error, "persisting a warning failed");
         }

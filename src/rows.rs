@@ -1,14 +1,13 @@
-use sqlx::FromRow;
-
 use crate::{
     Error,
+    db::from_row,
     domain::{
         Backoff, Job, JobDetails, JobSource, Queue, QueueCounts, QueueDeltas, QueueName, Timestamp,
         seconds,
     },
 };
 
-#[derive(Debug, FromRow)]
+#[derive(Debug)]
 pub(crate) struct QueueRow {
     name: String,
     policy: String,
@@ -45,6 +44,43 @@ pub(crate) struct QueueRow {
     created_on: Timestamp,
     updated_on: Timestamp,
 }
+
+from_row!(QueueRow {
+    name,
+    policy,
+    retry_limit,
+    retry_delay,
+    retry_backoff,
+    retry_delay_max,
+    expire_seconds,
+    retention_seconds,
+    deletion_seconds,
+    partition,
+    heartbeat_seconds,
+    notify,
+    paused_on,
+    dead_letter,
+    deferred_count,
+    blocked_count,
+    warning_queued,
+    queued_count,
+    ready_count,
+    active_count,
+    failed_count,
+    total_count,
+    created_delta,
+    completed_delta,
+    failed_delta,
+    delta_seconds,
+    delta_on,
+    wait_bins,
+    run_bins,
+    ready_oldest_seconds,
+    singletons_active,
+    table_name,
+    created_on,
+    updated_on,
+});
 
 impl TryFrom<QueueRow> for Queue {
     type Error = Error;
@@ -100,7 +136,7 @@ pub(crate) fn count(value: i32) -> u32 {
     u32::try_from(value).unwrap_or_default()
 }
 
-#[derive(Debug, FromRow)]
+#[derive(Debug)]
 pub(crate) struct JobRow {
     id: crate::domain::JobId,
     name: String,
@@ -110,9 +146,21 @@ pub(crate) struct JobRow {
     heartbeat_seconds: Option<i32>,
     group_id: Option<String>,
     group_tier: Option<String>,
-    #[sqlx(default)]
+    /// Only fetches that carry a trace context select it.
     trace_context: Option<serde_json::Value>,
 }
+
+from_row!(JobRow {
+    id,
+    name,
+    data,
+    retry_count,
+    expire_seconds,
+    heartbeat_seconds,
+    group_id,
+    group_tier,
+    trace_context[if_present],
+});
 
 impl TryFrom<JobRow> for Job {
     type Error = Error;
@@ -133,9 +181,9 @@ impl TryFrom<JobRow> for Job {
     }
 }
 
-#[derive(Debug, FromRow)]
+#[derive(Debug)]
 pub(crate) struct JobDetailsRow {
-    #[sqlx(flatten)]
+    /// Read from the same row: the details are the job's columns and more.
     job: JobRow,
     policy: Option<String>,
     state: String,
@@ -163,6 +211,35 @@ pub(crate) struct JobDetailsRow {
     blocking: bool,
     pending_dependencies: i32,
 }
+
+from_row!(JobDetailsRow {
+    job[flatten],
+    policy,
+    state,
+    priority,
+    retry_limit,
+    retry_delay,
+    retry_backoff,
+    retry_delay_max,
+    start_after,
+    started_on,
+    singleton_key,
+    singleton_on,
+    deletion_seconds,
+    heartbeat_on,
+    created_on,
+    completed_on,
+    keep_until,
+    dead_letter,
+    output,
+    source_name,
+    source_id,
+    source_retry_count,
+    source_output,
+    blocked,
+    blocking,
+    pending_dependencies,
+});
 
 impl TryFrom<JobDetailsRow> for JobDetails {
     type Error = Error;

@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{
     CommandResponse, Error, PgBoss,
-    db::safe,
+    db::Statement,
     domain::{
         Job, JobDetails, JobId, JobRefs, JobResult, OffWorkOptions, QueueName, Settlement,
         WorkOptions, WorkerId,
@@ -150,12 +150,11 @@ impl PgBoss {
                     queue.name().as_str(),
                     &ids,
                     || async {
-                        sqlx::query(safe(sql))
+                        Statement::new(sql)
                             .bind(queue.name().as_str())
                             .bind(Value::Array(entries).to_string())
-                            .execute(self.pool())
+                            .execute(&mut self.pool())
                             .await
-                            .map_err(Error::from)
                     },
                 )
                 .await?;
@@ -233,11 +232,12 @@ impl PgBoss {
 
     pub(crate) async fn next_deferred_delay(&self, name: &QueueName) -> Option<Duration> {
         let queue = self.cached_queue(name)?;
-        let found: Result<Option<i64>, sqlx::Error> = sqlx::query_scalar(safe(
-            plan::next_deferred_delay(self.schema(), queue.table()),
+        let found: Result<Option<i64>, Error> = Statement::new(plan::next_deferred_delay(
+            self.schema(),
+            queue.table(),
         ))
         .bind(name.as_str())
-        .fetch_one(self.pool())
+        .fetch_scalar(&mut self.pool())
         .await;
         found
             .inspect_err(

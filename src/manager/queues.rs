@@ -1,10 +1,8 @@
 use std::time::Duration;
 
-use sqlx::Row;
-
 use crate::{
     Error, PgBoss,
-    db::safe,
+    db::{Statement, from_row},
     domain::{JobId, Patch, Queue, QueueName, QueueOptions, UpdateQueueOptions},
     plans::{
         job_table::BASE_JOB_TABLE,
@@ -16,6 +14,14 @@ use crate::{
 const DELETE_QUEUE_ATTEMPTS: u32 = 12;
 const DELETE_QUEUE_MAX_DELAY_MS: u64 = 400;
 const LOCK_NOT_AVAILABLE: &str = "55P03";
+
+/// What keeps a queue from being deleted: a queue or a job using it as dead letter queue.
+struct Referrer {
+    name: String,
+    kind: String,
+}
+
+from_row!(Referrer { name, kind });
 
 #[derive(Debug, Default)]
 struct QueueFilter {
@@ -86,10 +92,10 @@ impl PgBoss {
         if let Patch::Set(dead_letter) = options.dead_letter() {
             self.assert_valid_dead_letter(&name, dead_letter).await?;
         }
-        sqlx::query(safe(plan::update_queue(self.schema())))
+        Statement::new(plan::update_queue(self.schema()))
             .bind(name.as_str())
             .bind(plan::update_payload(&options))
-            .execute(self.db().pool())
+            .execute(&mut self.db().pool())
             .await?;
         self.reload_queue_cache(&name).await
     }
@@ -97,20 +103,19 @@ impl PgBoss {
     /// Keeps workers from fetching jobs from a queue until it is resumed.
     pub async fn pause_queue(&self, name: &str) -> Result<(), Error> {
         let name = QueueName::try_from(name)?;
-        sqlx::query(safe(plan::pause_queue(self.schema())))
+        Statement::new(plan::pause_queue(self.schema()))
             .bind(name.as_str())
-            .fetch_optional(self.db().pool())
+            .fetch_optional::<()>(&mut self.db().pool())
             .await?
-            .map(drop)
             .ok_or_else(|| Error::QueueNotFound(name.to_string()))
     }
 
     /// Lets workers fetch jobs from a paused queue again.
     pub async fn resume_queue(&self, name: &str) -> Result<(), Error> {
         let name = QueueName::try_from(name)?;
-        let notify: bool = sqlx::query_scalar(safe(plan::resume_queue(self.schema())))
+        let notify: bool = Statement::new(plan::resume_queue(self.schema()))
             .bind(name.as_str())
-            .fetch_optional(self.db().pool())
+            .fetch_optional_scalar(&mut self.db().pool())
             .await?
             .ok_or_else(|| Error::QueueNotFound(name.to_string()))?;
         if notify {
@@ -172,23 +177,21 @@ impl PgBoss {
         queue: Option<&QueueName>,
     ) -> Result<Option<u64>, Error> {
         let schema = self.schema();
-        sqlx::query(safe(plan::truncate_table(
-            schema, table,
-        )))
-        .execute(self.db().pool())
-        .await?;
+        Statement::new(plan::truncate_table(schema, table))
+            .execute(&mut self.db().pool())
+            .await?;
         let zero = match queue {
-            Some(name) => sqlx::query(safe(plan::zero_queue_stats(
+            Some(name) => Statement::new(plan::zero_queue_stats(
                 schema,
                 ZeroedQueues::One,
-            )))
+            ))
             .bind(name.as_str()),
-            None => sqlx::query(safe(plan::zero_queue_stats(
+            None => Statement::new(plan::zero_queue_stats(
                 schema,
                 ZeroedQueues::All,
-            ))),
+            )),
         };
-        zero.execute(self.db().pool()).await?;
+        zero.execute(&mut self.db().pool()).await?;
         Ok(None)
     }
 
@@ -230,11 +233,11 @@ impl PgBoss {
     }
 
     async fn query_queues(&self, filter: QueueFilter) -> Result<Vec<Queue>, Error> {
-        sqlx::query_as::<_, QueueRow>(safe(plan::get_queues(self.schema())))
+        Statement::new(plan::get_queues(self.schema()))
             .bind(filter.names)
             .bind(filter.after)
             .bind(filter.limit)
-            .fetch_all(self.db().pool())
+            .fetch_all::<QueueRow>(&mut self.db().pool())
             .await?
             .into_iter()
             .map(Queue::try_from)
@@ -256,17 +259,17 @@ impl PgBoss {
     }
 
     async fn assert_not_a_dead_letter(&self, name: &QueueName) -> Result<(), Error> {
-        sqlx::query(safe(plan::dead_letter_referrer(
+        Statement::new(plan::dead_letter_referrer(
             self.schema(),
-        )))
+        ))
         .bind(name.as_str())
-        .fetch_optional(self.db().pool())
+        .fetch_optional::<Referrer>(&mut self.db().pool())
         .await?
-        .map_or(Ok(()), |row| {
+        .map_or(Ok(()), |referrer| {
             Err(Error::QueueInUse {
                 queue: name.to_string(),
-                referrer: row.get("name"),
-                referrer_kind: row.get("kind"),
+                referrer: referrer.name,
+                referrer_kind: referrer.kind,
             })
         })
     }
@@ -294,9 +297,7 @@ impl PgBoss {
                 after,
             );
             let (cursor, batch_deleted, batch_retained): (Option<JobId>, i32, i32) =
-                sqlx::query_as(safe(sql))
-                    .fetch_one(self.db().pool())
-                    .await?;
+                Statement::new(sql).fetch_one(&mut self.db().pool()).await?;
             deleted += i64::from(batch_deleted);
             retained += i64::from(batch_retained);
             match cursor {
@@ -305,13 +306,13 @@ impl PgBoss {
             }
         }
         if deleted > 0 {
-            sqlx::query(safe(plan::reduce_retained_count(
+            Statement::new(plan::reduce_retained_count(
                 self.schema(),
-            )))
+            ))
             .bind(queue.name().as_str())
             .bind(retained)
             .bind(deleted)
-            .execute(self.db().pool())
+            .execute(&mut self.db().pool())
             .await?;
         }
         Ok(u64::try_from(deleted).unwrap_or_default())
@@ -333,12 +334,7 @@ impl PgBoss {
 }
 
 fn is_lock_not_available(error: &Error) -> bool {
-    match error {
-        Error::Database(sqlx::Error::Database(database_error)) => {
-            database_error.code().as_deref() == Some(LOCK_NOT_AVAILABLE)
-        }
-        _ => false,
-    }
+    error.sql_state() == Some(LOCK_NOT_AVAILABLE)
 }
 
 fn retry_delay(attempt: u32) -> Duration {

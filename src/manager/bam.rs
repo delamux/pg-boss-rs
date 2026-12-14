@@ -1,12 +1,12 @@
 use crate::{
     Error, PgBoss,
-    db::safe,
+    db::{Statement, from_row},
     domain::{BamEntriesQuery, BamEntry, BamId, BamStatus, BamStatusSummary, Timestamp},
     plans::migrations::bam as plan,
 };
 
 /// A `bam` row as the database returns it.
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug)]
 struct BamRow {
     id: BamId,
     name: String,
@@ -20,6 +20,20 @@ struct BamRow {
     started_on: Option<Timestamp>,
     completed_on: Option<Timestamp>,
 }
+
+from_row!(BamRow {
+    id,
+    name,
+    version,
+    status,
+    queue,
+    table_name,
+    command,
+    error,
+    created_on,
+    started_on,
+    completed_on,
+});
 
 impl TryFrom<BamRow> for BamEntry {
     type Error = Error;
@@ -42,19 +56,16 @@ impl TryFrom<BamRow> for BamEntry {
 }
 
 fn parse_status(status: &str) -> Result<BamStatus, Error> {
-    status
-        .parse()
-        .map_err(|unknown| Error::Database(sqlx::Error::Decode(Box::new(unknown))))
+    status.parse().map_err(Error::undecodable)
 }
 
 impl PgBoss {
     /// How many index builds left by migrations are in each status.
     pub async fn get_bam_status(&self) -> Result<Vec<BamStatusSummary>, Error> {
-        let rows: Vec<(String, i32, Timestamp)> = sqlx::query_as(safe(plan::status_summary(
-            self.schema(),
-        )))
-        .fetch_all(self.pool())
-        .await?;
+        let rows: Vec<(String, i32, Timestamp)> =
+            Statement::new(plan::status_summary(self.schema()))
+                .fetch_all(&mut self.pool())
+                .await?;
         rows.into_iter()
             .map(|(status, count, last_created_on)| {
                 Ok(BamStatusSummary {
@@ -70,15 +81,15 @@ impl PgBoss {
     pub async fn get_bam_entries(&self, query: BamEntriesQuery) -> Result<Vec<BamEntry>, Error> {
         let limit = i64::from(query.limit);
         let after = query.after;
-        let select = sqlx::query_as::<_, BamRow>(safe(plan::entries(
+        let select = Statement::new(plan::entries(
             self.schema(),
             after.is_some(),
-        )));
+        ));
         let rows = match after {
             Some(id) => select.bind(id).bind(limit),
             None => select.bind(limit),
         }
-        .fetch_all(self.pool())
+        .fetch_all::<BamRow>(&mut self.pool())
         .await?;
         if let Some(id) = after.filter(|_| rows.is_empty()) {
             self.assert_bam_entry_exists(id).await?;
@@ -87,9 +98,9 @@ impl PgBoss {
     }
 
     async fn assert_bam_entry_exists(&self, id: BamId) -> Result<(), Error> {
-        let exists: bool = sqlx::query_scalar(safe(plan::entry_exists(self.schema())))
+        let exists: bool = Statement::new(plan::entry_exists(self.schema()))
             .bind(id)
-            .fetch_one(self.pool())
+            .fetch_scalar(&mut self.pool())
             .await?;
         exists.then_some(()).ok_or(Error::InvalidOption {
             option: "after",

@@ -9,12 +9,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sqlx::{Acquire, PgConnection};
 use uuid::Uuid;
 
 use crate::{
     Error, PgBoss,
-    db::safe,
+    adapters::sql::{self, PgConnection},
+    db::{Db, FromRow, Statement},
     domain::{
         Catalog, ColumnShape, IndexShape, JOB_STATE_ENUM, QueueName, QueuePolicy,
         SchemaDriftReport, SchemaName, compare_catalogs,
@@ -32,7 +32,7 @@ pub(crate) async fn detect(boss: &PgBoss) -> Result<SchemaDriftReport, Error> {
     let queues = live_queues(boss).await;
     let building: BTreeSet<String> = incomplete_index_builds(boss).await;
 
-    let mut connection = boss.pool().acquire().await?;
+    let mut connection = sql::acquire(boss.pool()).await?;
     let live = read_catalog(&mut connection, live_schema.as_str()).await?;
     let (scratch, reference) = reference_catalog(&mut connection, &queues).await?;
     let expected = rename(
@@ -48,8 +48,8 @@ pub(crate) async fn detect(boss: &PgBoss) -> Result<SchemaDriftReport, Error> {
 /// Shape-defining settings of the live queues. A schema too broken to list them is reported
 /// through its missing or drifted queue table, so a failed read yields no queues.
 async fn live_queues(boss: &PgBoss) -> Vec<(QueueName, QueuePolicy, bool)> {
-    let rows: Vec<(String, String, bool)> = sqlx::query_as(safe(plan::queues(boss.schema())))
-        .fetch_all(boss.pool())
+    let rows: Vec<(String, String, bool)> = Statement::new(plan::queues(boss.schema()))
+        .fetch_all(&mut boss.pool())
         .await
         .inspect_err(|error| tracing::warn!(%error, "drift check could not list queues"))
         .unwrap_or_default();
@@ -64,10 +64,10 @@ async fn live_queues(boss: &PgBoss) -> Vec<(QueueName, QueuePolicy, bool)> {
 
 /// Indexes an unfinished async command is still building, so they are not reported missing.
 async fn incomplete_index_builds(boss: &PgBoss) -> BTreeSet<String> {
-    let commands: Vec<String> = sqlx::query_scalar(safe(plan::incomplete_bam_commands(
+    let commands: Vec<String> = Statement::new(plan::incomplete_bam_commands(
         boss.schema(),
-    )))
-    .fetch_all(boss.pool())
+    ))
+    .fetch_scalars(&mut boss.pool())
     .await
     .unwrap_or_default();
     commands
@@ -89,19 +89,18 @@ async fn reference_catalog(
     let body = without_transaction(&script).ok_or(Error::DriftCheck(
         "install plan is not a single transaction",
     ))?;
-    let mut transaction = connection.begin().await?;
-    sqlx::raw_sql(safe(body.to_string()))
-        .execute(&mut *transaction)
-        .await?;
-    for (name, policy, partition) in queues {
-        sqlx::raw_sql(safe(plan::reference_queue(
-            &scratch, name, *policy, *partition,
-        )))
-        .execute(&mut *transaction)
-        .await?;
-    }
-    let catalog = read_catalog(&mut transaction, scratch.as_str()).await?;
-    transaction.rollback().await?;
+    let catalog = sql::rolled_back(connection, async |transaction| {
+        transaction.execute_raw(body.to_string()).await?;
+        for (name, policy, partition) in queues {
+            transaction
+                .execute_raw(plan::reference_queue(
+                    &scratch, name, *policy, *partition,
+                ))
+                .await?;
+        }
+        read_catalog(transaction, scratch.as_str()).await
+    })
+    .await?;
     Ok((scratch, catalog))
 }
 
@@ -184,15 +183,12 @@ async fn read_catalog(connection: &mut PgConnection, schema: &str) -> Result<Cat
     })
 }
 
-async fn fetch<T>(connection: &mut PgConnection, sql: String, schema: &str) -> Result<Vec<T>, Error>
-where
-    T: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin,
-{
-    sqlx::query_as::<_, T>(safe(sql))
-        .bind(schema)
-        .fetch_all(connection)
-        .await
-        .map_err(Error::from)
+async fn fetch<T: FromRow>(
+    connection: &mut PgConnection,
+    sql: String,
+    schema: &str,
+) -> Result<Vec<T>, Error> {
+    Statement::new(sql).bind(schema).fetch_all(connection).await
 }
 
 /// Rewrites every name and definition of the reference catalog for the live schema.

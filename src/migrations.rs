@@ -2,7 +2,7 @@
 
 use crate::{
     Error,
-    db::{Database, message_contains},
+    db::Database,
     domain::{SchemaName, defaults::SCHEMA_VERSION},
     plans::migrations,
 };
@@ -26,7 +26,8 @@ pub(crate) async fn migrate(
             expected: SCHEMA_VERSION,
         })?;
     db.execute_script(plan).await.or_else(|error| {
-        message_contains(&error, MIGRATE_RACE_MESSAGE)
+        error
+            .message_contains(MIGRATE_RACE_MESSAGE)
             .then_some(())
             .ok_or(error)
     })

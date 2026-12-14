@@ -4,8 +4,9 @@ use serde_json::{Value, json};
 
 use crate::{
     Error, PgBoss,
+    adapters::sql::{self, PgConnection},
     claim_timer::Anchor,
-    db::{Db, safe},
+    db::{Db, Statement},
     domain::{DependencyRef, Flow, FlowJob, JobId, QueueName},
     plans::{
         flow::{self as plan, FLOW_BATCH_SIZE, MAX_BATCHES_PER_PASS},
@@ -27,7 +28,7 @@ impl PgBoss {
     pub(crate) async fn flow_with(
         &self,
         jobs: Vec<FlowJob>,
-        connection: Option<&mut sqlx::PgConnection>,
+        connection: Option<&mut PgConnection>,
     ) -> Result<BTreeMap<String, JobId>, Error> {
         let flow = Flow::try_from(jobs)?;
         let queues: std::collections::BTreeSet<&QueueName> =
@@ -52,7 +53,7 @@ impl PgBoss {
         &self,
         flow: Flow,
         carrier: Option<Value>,
-        connection: Option<&mut sqlx::PgConnection>,
+        connection: Option<&mut PgConnection>,
     ) -> Result<BTreeMap<String, JobId>, Error> {
         let mut by_queue: BTreeMap<&QueueName, Vec<Value>> = BTreeMap::new();
         for job in &flow.jobs {
@@ -104,7 +105,7 @@ impl PgBoss {
                 .await?;
             }
             None => {
-                let mut transaction = self.pool().begin().await?;
+                let mut transaction = sql::begin(self.pool()).await?;
                 self.insert_flow_rows(
                     &mut transaction,
                     &queues,
@@ -113,7 +114,7 @@ impl PgBoss {
                     carrier.as_ref(),
                 )
                 .await?;
-                transaction.commit().await?;
+                sql::commit(transaction).await?;
                 queues
                     .iter()
                     .for_each(|queue| self.wake_workers(queue.name()));
@@ -129,7 +130,7 @@ impl PgBoss {
     /// The flow's jobs, queue by queue, then its dependency edges, on one connection.
     async fn insert_flow_rows(
         &self,
-        connection: &mut sqlx::PgConnection,
+        connection: &mut PgConnection,
         queues: &[crate::domain::Queue],
         by_queue: &BTreeMap<&QueueName, Vec<Value>>,
         dependencies: Vec<Value>,
@@ -138,24 +139,21 @@ impl PgBoss {
         for queue in queues {
             let mut payload = Value::Array(by_queue.get(queue.name()).cloned().unwrap_or_default());
             attach_carrier(&mut payload, carrier);
-            sqlx::query(safe(insert_jobs(
+            Statement::new(insert_jobs(
                 self.schema(),
                 queue.table(),
                 queue.name(),
                 queue.notify(),
-            )))
+            ))
             .bind(payload.to_string())
             .execute(&mut *connection)
             .await?;
         }
-        sqlx::query(safe(plan::insert_dependencies(
-            self.schema(),
-        )))
-        .bind(Value::Array(dependencies).to_string())
-        .execute(connection)
-        .await
-        .map(drop)
-        .map_err(Error::from)
+        Statement::new(plan::insert_dependencies(self.schema()))
+            .bind(Value::Array(dependencies).to_string())
+            .execute(connection)
+            .await
+            .map(drop)
     }
 
     /// The jobs a job waits for, ordered by queue then id.
@@ -211,12 +209,12 @@ impl PgBoss {
         for (table, names) in by_table {
             for chunk in names.chunks(QUEUE_CHUNK) {
                 for _ in 0..MAX_BATCHES_PER_PASS {
-                    let resolved: i32 = sqlx::query_scalar(safe(plan::resolve_flow_jobs(
+                    let resolved: i32 = Statement::new(plan::resolve_flow_jobs(
                         self.schema(),
                         &table,
-                    )))
+                    ))
                     .bind(chunk)
-                    .fetch_one(self.pool())
+                    .fetch_scalar(&mut self.pool())
                     .await?;
                     total += u64::try_from(resolved).unwrap_or_default();
                     if resolved > 0 {
@@ -243,9 +241,9 @@ impl PgBoss {
     /// attempt.
     pub(crate) async fn resolve_flow_anchored(&self) -> Result<(u64, Anchor), Error> {
         let interval = self.settings().flow_interval;
-        let claimed: Option<i32> = sqlx::query_scalar(safe(plan::claim_flow(self.schema())))
+        let claimed: Option<i32> = Statement::new(plan::claim_flow(self.schema()))
             .bind(interval.as_secs_f64())
-            .fetch_optional(self.pool())
+            .fetch_optional_scalar(&mut self.pool())
             .await?;
         let anchor = Anchor::now(interval);
         match claimed {
@@ -264,13 +262,13 @@ impl PgBoss {
         limit: Option<u32>,
     ) -> Result<Vec<DependencyRef>, Error> {
         let name = QueueName::try_from(name)?;
-        let rows: Vec<(String, JobId)> = sqlx::query_as(safe(sql))
+        let rows: Vec<(String, JobId)> = Statement::new(sql)
             .bind(name.as_str())
             .bind(id)
             .bind(after.map(|reference| reference.name.as_str()))
             .bind(after.map(|reference| reference.id))
             .bind(i64::from(limit.unwrap_or(1000)))
-            .fetch_all(db.exec())
+            .fetch_all(db)
             .await?;
         rows.into_iter()
             .map(|(name, id)| QueueName::try_from(name).map(|name| DependencyRef { name, id }))

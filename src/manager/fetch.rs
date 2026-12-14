@@ -6,11 +6,10 @@ use std::{
     time::Instant,
 };
 
-use sqlx::{FromRow, Row, postgres::PgRow};
-
 use crate::{
     Error, PgBoss,
-    db::{Db, safe},
+    adapters::sql::PgConnection,
+    db::{Db, FromRow, Row, RowReader, Statement},
     domain::{
         FetchOptions, GroupConcurrency, Job, JobDetails, JobFilter, JobId, Queue, QueuePolicy,
         group_fetch::{
@@ -18,7 +17,6 @@ use crate::{
             RACE_JITTER, RACE_RETRIES, WindowStatus, window_size,
         },
     },
-    manager::jobs::sql_state,
     plans::{
         fetch::{
             Fetch, GroupHop, HOP_CURSOR, WINDOW_FILTERED, WINDOW_INDEX_READY, WINDOW_LOCKED,
@@ -59,7 +57,7 @@ impl PgBoss {
     /// has committed.
     pub(crate) async fn fetch_inline(
         &self,
-        connection: &mut sqlx::PgConnection,
+        connection: &mut PgConnection,
         name: &str,
         options: FetchOptions,
     ) -> Result<Vec<Job>, Error> {
@@ -134,7 +132,7 @@ impl PgBoss {
         local: Option<LocalSnapshot>,
     ) -> Result<Vec<T>, Error>
     where
-        R: for<'r> FromRow<'r, PgRow> + Send + Unpin,
+        R: FromRow + Send,
         T: TryFrom<R, Error = Error> + Claimed,
     {
         let queue = self.queue_for(name).await?;
@@ -206,7 +204,7 @@ impl PgBoss {
         local: Option<LocalSnapshot>,
     ) -> Result<Vec<T>, Error>
     where
-        R: for<'r> FromRow<'r, PgRow> + Send + Unpin,
+        R: FromRow + Send,
         T: TryFrom<R, Error = Error> + Claimed,
     {
         let window = window_size(fetch.limit);
@@ -275,7 +273,7 @@ impl PgBoss {
         key: &FullScanKey,
     ) -> Result<Vec<T>, Error>
     where
-        R: for<'r> FromRow<'r, PgRow> + Send + Unpin,
+        R: FromRow + Send,
         T: TryFrom<R, Error = Error> + Claimed,
     {
         let rest_fetch = Fetch {
@@ -354,7 +352,7 @@ impl PgBoss {
                     .await?;
                 let cursor = rows
                     .first()
-                    .map(|row| row.try_get::<Option<String>, _>(HOP_CURSOR))
+                    .map(|row| row.get::<Option<String>>(HOP_CURSOR))
                     .transpose()?
                     .flatten();
                 self.with_group_fetch(|state| state.advance(queue.name(), cursor));
@@ -372,9 +370,9 @@ impl PgBoss {
         sql: String,
         filter: &JobFilter,
         params: Vec<HopParam>,
-    ) -> Result<Vec<PgRow>, Error> {
+    ) -> Result<Vec<Row>, Error> {
         let limits = filter.group_concurrency.as_ref();
-        let query = sqlx::query(safe(sql))
+        let query = Statement::new(sql)
             .bind(filter.min_priority)
             .bind(filter.max_priority)
             .bind(limits.map(|limits| i64::from(limits.default)))
@@ -384,13 +382,11 @@ impl PgBoss {
             HopParam::Text(text) => query.bind(text),
             HopParam::Int(int) => query.bind(int),
         });
-        match query.fetch_all(db.exec()).await {
+        match db.fetch_rows(query).await {
             Ok(rows) => Ok(rows),
             // Inside a caller's transaction the refusal aborted it: report it rather than an
             // empty fetch the caller could not build on.
-            Err(error)
-                if db.autocommits() && sql_state(&error).as_deref() == Some(UNIQUE_VIOLATION) =>
-            {
+            Err(error) if db.autocommits() && error.sql_state() == Some(UNIQUE_VIOLATION) => {
                 Ok(Vec::new())
             }
             Err(error) => Err(self.on_missing_table(queue, error)),
@@ -413,13 +409,12 @@ impl PgBoss {
         if groups.is_empty() {
             return Ok((claimed, HashSet::new()));
         }
-        let counts: Vec<(String, i32)> = sqlx::query_as(safe(
-            crate::plans::fetch::active_group_counts(self.schema(), queue.table()),
-        ))
-        .bind(queue.name().as_str())
-        .bind(&groups)
-        .fetch_all(db.exec())
-        .await?;
+        let counts: Vec<(String, i32)> =
+            Statement::new(crate::plans::fetch::active_group_counts(self.schema(), queue.table()))
+                .bind(queue.name().as_str())
+                .bind(&groups)
+                .fetch_all(db)
+                .await?;
         let running: HashMap<String, u32> = counts
             .into_iter()
             .map(|(group, count)| {
@@ -451,18 +446,16 @@ impl PgBoss {
         ids: &[JobId],
     ) -> Result<HashSet<JobId>, Error> {
         let sql = crate::plans::update::restore_jobs(self.schema(), queue.table());
-        let restored = sqlx::query(safe(sql.clone()))
+        let restored = Statement::new(sql.clone())
             .bind(queue.name().as_str())
             .bind(ids)
-            .execute(db.exec())
+            .execute(db)
             .await;
         match restored {
             Ok(_) => return Ok(ids.iter().copied().collect()),
             // A caller's transaction is aborted by the refusal: nothing else can run in it.
-            Err(error)
-                if !db.autocommits() || sql_state(&error).as_deref() != Some(UNIQUE_VIOLATION) =>
-            {
-                return Err(error.into());
+            Err(error) if !db.autocommits() || error.sql_state() != Some(UNIQUE_VIOLATION) => {
+                return Err(error);
             }
             Err(_) if ids.len() == 1 => return Ok(HashSet::new()),
             Err(_) => {}
@@ -470,10 +463,10 @@ impl PgBoss {
         let restore = |ids: Vec<JobId>| {
             let sql = sql.clone();
             async move {
-                sqlx::query(safe(sql))
+                Statement::new(sql)
                     .bind(queue.name().as_str())
                     .bind(ids)
-                    .execute(self.pool())
+                    .execute(&mut self.pool())
                     .await
             }
         };
@@ -483,10 +476,10 @@ impl PgBoss {
                 Ok(_) => {
                     given_back.insert(*id);
                 }
-                Err(error) => match sql_state(&error).as_deref() {
+                Err(error) => match error.sql_state() {
                     Some(UNIQUE_VIOLATION) => {}
                     Some(TRANSACTION_ABORTED) => break,
-                    _ => return Err(error.into()),
+                    _ => return Err(error),
                 },
             }
         }
@@ -497,11 +490,11 @@ impl PgBoss {
     /// does not wait out the polling interval.
     async fn announce_given_back(&self, db: &mut impl Db, queue: &Queue) -> Result<(), Error> {
         if queue.notify() && self.settings().listen {
-            sqlx::query(safe(notify_queue(
+            Statement::new(notify_queue(
                 self.schema(),
                 queue.name(),
-            )))
-            .execute(db.exec())
+            ))
+            .execute(db)
             .await?;
         }
         if db.autocommits() {
@@ -512,32 +505,32 @@ impl PgBoss {
 }
 
 /// The window's status, from the columns every row of it carries.
-fn window_status(row: &PgRow) -> Result<WindowStatus, Error> {
+fn window_status(row: &impl RowReader) -> Result<WindowStatus, Error> {
     let count = |column: &str| -> Result<Option<u32>, Error> {
         Ok(row
-            .try_get::<Option<i32>, _>(column)?
+            .get::<Option<i32>>(column)?
             .map(|count| u32::try_from(count).unwrap_or_default()))
     };
     Ok(WindowStatus {
         locked: count(WINDOW_LOCKED)?.unwrap_or_default(),
         read: count(WINDOW_READ)?,
         filtered: count(WINDOW_FILTERED)?,
-        index_ready: row.try_get(WINDOW_INDEX_READY)?,
+        index_ready: row.get(WINDOW_INDEX_READY)?,
     })
 }
 
 /// The claimed rows as jobs, leaving out a status-only row.
-fn decode_claims<R, T>(rows: Vec<PgRow>) -> Result<Vec<T>, Error>
+fn decode_claims<R, T>(rows: Vec<Row>) -> Result<Vec<T>, Error>
 where
-    R: for<'r> FromRow<'r, PgRow>,
+    R: FromRow,
     T: TryFrom<R, Error = Error>,
 {
     rows.iter()
         .filter_map(
-            |row| match row.try_get::<Option<JobId>, _>(ID) {
-                Ok(Some(_)) => Some(R::from_row(row).map_err(Error::from).and_then(T::try_from)),
+            |row| match row.get::<Option<JobId>>(ID) {
+                Ok(Some(_)) => Some(R::from_row(row).and_then(T::try_from)),
                 Ok(None) => None,
-                Err(error) => Some(Err(error.into())),
+                Err(error) => Some(Err(error)),
             },
         )
         .collect()

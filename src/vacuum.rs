@@ -3,11 +3,10 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use sqlx::{Row, postgres::PgRow};
 
 use crate::{
     Error, PgBoss,
-    db::safe,
+    db::{Db, RowReader, Statement},
     domain::{
         Timestamp, WarningType, XminSource,
         vacuum::{
@@ -17,6 +16,12 @@ use crate::{
     },
     plans::vacuum as plan,
 };
+
+/// Columns of the xmin horizon query besides one per source, named as `plans::vacuum` names them.
+const OLDEST_TRANSACTION_SECONDS: &str = "oldestTransactionSeconds";
+const BACKEND_HOLDER: &str = "backendHolder";
+const OPAQUE_BACKENDS: &str = "opaqueBackends";
+const SELF_APPLICATION_NAME: &str = "selfApplicationName";
 
 type GarbageRow = (
     String,
@@ -36,12 +41,11 @@ pub(crate) async fn apply_monitor_backoff(boss: &PgBoss, elapsed: Duration) -> R
         return Ok(());
     }
     let seconds = elapsed.as_secs_f64();
-    let engaged: Option<(f64, f64, Timestamp)> = sqlx::query_as(safe(plan::set_monitor_backoff(
-        boss.schema(),
-    )))
-    .bind(seconds)
-    .fetch_optional(boss.pool())
-    .await?;
+    let engaged: Option<(f64, f64, Timestamp)> =
+        Statement::new(plan::set_monitor_backoff(boss.schema()))
+            .bind(seconds)
+            .fetch_optional(&mut boss.pool())
+            .await?;
     let Some((naptime, backoff, until)) = engaged else {
         return Ok(());
     };
@@ -66,11 +70,9 @@ pub(crate) async fn check(boss: &PgBoss) -> Result<(), Error> {
     if !boss.settings().monitor_vacuum || boss.is_stopped() {
         return Ok(());
     }
-    let rows: Vec<GarbageRow> = sqlx::query_as(safe(plan::job_table_garbage(
-        boss.schema(),
-    )))
-    .fetch_all(boss.pool())
-    .await?;
+    let rows: Vec<GarbageRow> = Statement::new(plan::job_table_garbage(boss.schema()))
+        .fetch_all(&mut boss.pool())
+        .await?;
     let tables: Vec<TableStats> = rows.into_iter().map(table_stats).collect();
     let (unvacuumed, stuck, autovacuum) = {
         let Ok(mut watch) = boss.nurse().vacuum().lock() else {
@@ -239,47 +241,44 @@ async fn query_horizon(
     boss: &PgBoss,
     sources: &[XminSource],
     last_vacuum: Timestamp,
-) -> Result<XminHorizon, sqlx::Error> {
-    let sql = plan::xmin_horizon(sources);
-    let query = sqlx::query(safe(sql));
-    let query = match sources.contains(&XminSource::Backends) {
-        true => query.bind(last_vacuum),
-        false => query,
+) -> Result<XminHorizon, Error> {
+    let statement = Statement::new(plan::xmin_horizon(sources));
+    let statement = match sources.contains(&XminSource::Backends) {
+        true => statement.bind(last_vacuum),
+        false => statement,
     };
-    let row = query.fetch_one(boss.pool()).await?;
+    let row = boss.pool().fetch_row(statement).await?;
     horizon_from(&row, sources)
 }
 
-fn horizon_from(row: &PgRow, sources: &[XminSource]) -> Result<XminHorizon, sqlx::Error> {
+fn horizon_from(row: &impl RowReader, sources: &[XminSource]) -> Result<XminHorizon, Error> {
     let ages = sources
         .iter()
         .map(|source| {
             Ok((
                 *source,
-                row.try_get::<Option<i64>, _>(source.as_str())?,
+                row.get::<Option<i64>>(source.as_str())?,
             ))
         })
-        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        .collect::<Result<Vec<_>, Error>>()?;
     let backends = sources.contains(&XminSource::Backends);
-    let optional = |column: &str| -> Result<Option<Value>, sqlx::Error> {
+    let optional = |column: &str| -> Result<Option<Value>, Error> {
         match backends {
-            true => row.try_get(column),
+            true => row.get(column),
             false => Ok(None),
         }
     };
     Ok(XminHorizon {
         ages,
-        oldest_transaction_seconds: row.try_get("oldestTransactionSeconds")?,
-        backend_holder: optional("backendHolder")?
+        oldest_transaction_seconds: row.get(OLDEST_TRANSACTION_SECONDS)?,
+        backend_holder: optional(BACKEND_HOLDER)?
             .and_then(|holder| serde_json::from_value(holder).ok()),
         opaque_backends: match backends {
-            true => row
-                .try_get::<Option<i64>, _>("opaqueBackends")?
-                .unwrap_or_default(),
+            true => row.get::<Option<i64>>(OPAQUE_BACKENDS)?.unwrap_or_default(),
             false => 0,
         },
         self_application_name: match backends {
-            true => row.try_get("selfApplicationName")?,
+            true => row.get(SELF_APPLICATION_NAME)?,
             false => None,
         },
     })
@@ -303,12 +302,12 @@ mod tests {
             .monitor_vacuum(monitor)
             .build()
             .unwrap();
-        sqlx::raw_sql(safe(format!(
-            "DROP SCHEMA IF EXISTS {schema} CASCADE"
-        )))
-        .execute(boss.pool())
-        .await
-        .expect("test database must be running: docker compose up -d");
+        boss.pool()
+            .execute_raw(format!(
+                "DROP SCHEMA IF EXISTS {schema} CASCADE"
+            ))
+            .await
+            .expect("test database must be running: docker compose up -d");
         boss.start().await.unwrap();
         boss
     }
@@ -333,8 +332,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(backoffs(&boss).await, 1);
-        let deferred: bool = sqlx::query_scalar(safe("SELECT monitor_backoff_on > vac_backoff.job_now() + interval '90 seconds' FROM vac_backoff.version".to_string()))
-        .fetch_one(boss.pool())
+        let deferred: bool = Statement::new("SELECT monitor_backoff_on > vac_backoff.job_now() + interval '90 seconds' FROM vac_backoff.version")
+        .fetch_scalar(&mut boss.pool())
         .await
         .unwrap();
         assert!(deferred);

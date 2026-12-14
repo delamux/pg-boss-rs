@@ -4,13 +4,13 @@
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Value, json};
-use sqlx::Row;
 use tokio::task::JoinHandle;
 
 use crate::{
     Error, PgBoss, WorkOptions,
+    adapters::sql,
     client::every_until_shutdown,
-    db::safe,
+    db::{Db, RowReader, Statement, from_row},
     domain::{GroupConcurrency, Instance, InstancesQuery, QueueName},
     domain::{InstanceId, Timestamp, WorkerId},
     events::WipData,
@@ -20,8 +20,6 @@ use crate::{
 
 /// What the runtime column records for this port.
 const RUNTIME: &str = "rust";
-/// Recorded instead of connection details: which driver the pool comes from.
-const ADAPTER: &str = "sqlx";
 /// Host name when the system does not report one.
 const UNKNOWN_HOST: &str = "localhost";
 /// Column the registration returns.
@@ -107,9 +105,9 @@ pub(crate) fn spawn(boss: PgBoss) -> JoinHandle<()> {
 
 /// Marks this client stopped. Best effort: a row left behind goes quiet like a crashed one.
 pub(crate) async fn stop(boss: &PgBoss) {
-    let marked = sqlx::query(safe(plan::stop_instance(boss.schema())))
+    let marked = Statement::new(plan::stop_instance(boss.schema()))
         .bind(boss.registration().id)
-        .execute(boss.pool())
+        .execute(&mut boss.pool())
         .await;
     if let Err(error) = marked {
         tracing::debug!(%error, "marking this instance stopped failed");
@@ -120,33 +118,32 @@ pub(crate) async fn stop(boss: &PgBoss) {
 async fn try_register(boss: &PgBoss) -> Result<(), Error> {
     let schema = boss.schema();
     let registration = boss.registration();
-    let started_on: Timestamp = bind_columns(
-        sqlx::query(safe(plan::register_instance(schema))),
-        boss,
-    )
-    .fetch_one(boss.pool())
-    .await?
-    .try_get(STARTED_ON)?;
+    let started_on: Timestamp = boss
+        .pool()
+        .fetch_row(bind_columns(
+            Statement::new(plan::register_instance(schema)),
+            boss,
+        ))
+        .await?
+        .get(STARTED_ON)?;
     registration.set_started_on(Some(started_on));
 
     if let Some(at) = count_crash_restarts(boss).await? {
         recount_crash_restarts(boss.clone(), at);
     }
-    sqlx::query(safe(plan::prune_instance_lives(schema)))
+    Statement::new(plan::prune_instance_lives(schema))
         .bind(registration.id)
         .bind(registration.name.as_deref())
         .bind(hostname())
-        .execute(boss.pool())
+        .execute(&mut boss.pool())
         .await?;
     Ok(())
 }
 
-type CrashQuery<'q> = sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>;
-
 /// Binds `$1`..`$5` of the crash count: this instance's id, name, host, pid and process start.
-fn bind_crash_slot<'q>(query: CrashQuery<'q>, boss: &PgBoss) -> CrashQuery<'q> {
+fn bind_crash_slot(statement: Statement, boss: &PgBoss) -> Statement {
     let registration = boss.registration();
-    query
+    statement
         .bind(registration.id)
         .bind(registration.name.clone())
         .bind(hostname())
@@ -159,18 +156,19 @@ fn bind_crash_slot<'q>(query: CrashQuery<'q>, boss: &PgBoss) -> CrashQuery<'q> {
 async fn count_crash_restarts(boss: &PgBoss) -> Result<Option<Timestamp>, Error> {
     let schema = boss.schema();
     bind_crash_slot(
-        sqlx::query(safe(plan::count_crash_restarts(schema))),
+        Statement::new(plan::count_crash_restarts(schema)),
         boss,
     )
-    .execute(boss.pool())
+    .execute(&mut boss.pool())
     .await?;
-    let recount_at: Option<Timestamp> = bind_crash_slot(
-        sqlx::query(safe(plan::crash_recount_at(schema))),
-        boss,
-    )
-    .fetch_one(boss.pool())
-    .await?
-    .try_get(RECOUNT_AT)?;
+    let recount_at: Option<Timestamp> = boss
+        .pool()
+        .fetch_row(bind_crash_slot(
+            Statement::new(plan::crash_recount_at(schema)),
+            boss,
+        ))
+        .await?
+        .get(RECOUNT_AT)?;
     Ok(recount_at)
 }
 
@@ -209,27 +207,22 @@ async fn beat(boss: &PgBoss) -> Result<(), Error> {
     match boss.registration().started_on() {
         None => try_register(boss).await,
         Some(started_on) => bind_columns(
-            sqlx::query(safe(plan::heartbeat_instance(
-                boss.schema(),
-            ))),
+            Statement::new(plan::heartbeat_instance(boss.schema())),
             boss,
         )
         .bind(started_on)
-        .execute(boss.pool())
+        .execute(&mut boss.pool())
         .await
-        .map(drop)
-        .map_err(Error::from),
+        .map(drop),
     }
 }
 
-type InstanceQuery<'q> = sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>;
-
 /// Binds `$1`..`$19`, the instance's columns, in the order of the plans.
-fn bind_columns<'q>(query: InstanceQuery<'q>, boss: &PgBoss) -> InstanceQuery<'q> {
+fn bind_columns(statement: Statement, boss: &PgBoss) -> Statement {
     let settings = boss.settings();
-    let pool = boss.pool();
+    let pool = sql::pool_stats(boss.pool());
     let registration = boss.registration();
-    query
+    statement
         .bind(registration.id)
         .bind(registration.name.clone())
         .bind(hostname())
@@ -242,9 +235,9 @@ fn bind_columns<'q>(query: InstanceQuery<'q>, boss: &PgBoss) -> InstanceQuery<'q
         .bind(settings.migrate)
         .bind(settings.persist_queue_stats)
         .bind(settings.persist_warnings)
-        .bind(i32::try_from(pool.options().get_max_connections()).ok())
-        .bind(i32::try_from(pool.size()).ok())
-        .bind(i32::try_from(pool.num_idle()).ok())
+        .bind(i32::try_from(pool.max).ok())
+        .bind(i32::try_from(pool.size).ok())
+        .bind(i32::try_from(pool.idle).ok())
         .bind(None::<i32>)
         .bind(workers(boss).to_string())
         .bind(registration.sampler.check().to_string())
@@ -359,7 +352,7 @@ fn recorded_config(boss: &PgBoss) -> Value {
 fn configured_options(boss: &PgBoss) -> Value {
     let settings = boss.settings();
     json!({
-        "adapter": ADAPTER,
+        "adapter": sql::DRIVER,
         "useListenNotify": settings.listen,
         "instanceHeartbeatSeconds": seconds(settings.instance_heartbeat),
         "supervise": settings.supervise,
@@ -411,7 +404,6 @@ fn hostname() -> String {
         .unwrap_or_else(|| UNKNOWN_HOST.to_string())
 }
 
-#[derive(sqlx::FromRow)]
 struct InstanceRow {
     id: InstanceId,
     name: Option<String>,
@@ -440,6 +432,35 @@ struct InstanceRow {
     stopped_on: Option<Timestamp>,
     live: bool,
 }
+
+from_row!(InstanceRow {
+    id,
+    name,
+    host,
+    pid,
+    version,
+    node_version,
+    application_name,
+    heartbeat_seconds,
+    supervise,
+    schedule,
+    migrate,
+    persist_queue_stats,
+    persist_warnings,
+    pool_max,
+    pool_total,
+    pool_idle,
+    pool_waiting,
+    workers,
+    metrics,
+    config,
+    crash_restarts,
+    crash_restarts_since,
+    started_on,
+    heartbeat_on,
+    stopped_on,
+    live,
+});
 
 impl From<InstanceRow> for Instance {
     fn from(row: InstanceRow) -> Self {
@@ -478,18 +499,16 @@ impl PgBoss {
     /// The pg-boss clients registered on this database, by start then id, with whether each is
     /// still live.
     pub async fn get_instances(&self, query: InstancesQuery) -> Result<Vec<Instance>, Error> {
-        let rows: Vec<InstanceRow> = sqlx::query_as(safe(plan::get_instances(self.schema())))
+        let rows: Vec<InstanceRow> = Statement::new(plan::get_instances(self.schema()))
             .bind(query.after)
             .bind(i64::from(query.limit))
-            .fetch_all(self.pool())
+            .fetch_all(&mut self.pool())
             .await?;
         if let (Some(after), true) = (query.after, rows.is_empty()) {
-            let exists: bool = sqlx::query_scalar(safe(plan::instance_exists(
-                self.schema(),
-            )))
-            .bind(after)
-            .fetch_one(self.pool())
-            .await?;
+            let exists: bool = Statement::new(plan::instance_exists(self.schema()))
+                .bind(after)
+                .fetch_scalar(&mut self.pool())
+                .await?;
             if !exists {
                 return Err(Error::InvalidOption {
                     option: "after",
@@ -513,7 +532,7 @@ pub(crate) async fn maintain(boss: &PgBoss) {
         plan::delete_old_instances(boss.schema()),
         plan::trim_dead_instances(boss.schema()),
     ] {
-        if let Err(error) = sqlx::query(safe(sql)).execute(boss.pool()).await {
+        if let Err(error) = Statement::new(sql).execute(&mut boss.pool()).await {
             boss.event_bus().error("registrar", &error);
             return;
         }

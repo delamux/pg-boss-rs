@@ -1,11 +1,11 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
 use serde_json::Value;
-use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::{
     Error, PgBoss,
-    db::safe,
+    adapters::sql::{self, PgConnection, Postgres, Transaction},
+    db::Statement,
     domain::{Job, JobRefs, QueueName, WorkOptions, WorkerId, output_value},
     plans::jobs as plan,
     worker::{HandlerError, Reply},
@@ -82,7 +82,7 @@ impl PgBoss {
         };
         let attempts = JobRefs::from(&jobs);
         let ids = attempts.ids();
-        let mut transaction = self.pool().begin().await?;
+        let mut transaction = sql::begin(self.pool()).await?;
         if let Some(setting) = setting {
             apply_timeout(&mut transaction, setting, bound).await?;
         }
@@ -91,17 +91,17 @@ impl PgBoss {
             .then_some(output)
             .and_then(|output| output_value(Some(output)));
         let cached = self.queue_cache(queue).await?;
-        let completed: i64 = sqlx::query_scalar(safe(plan::complete_jobs(
+        let completed: i64 = Statement::new(plan::complete_jobs(
             self.schema(),
             cached.table(),
             false,
             true,
-        )))
+        ))
         .bind(queue.as_str())
         .bind(&ids)
         .bind(output)
         .bind(attempts.fence())
-        .fetch_one(&mut *transaction)
+        .fetch_scalar(&mut *transaction)
         .await?;
         let lost = ids
             .len()
@@ -110,16 +110,14 @@ impl PgBoss {
             // Dropping the transaction rolls the handler's writes back.
             return Err(claim_lost_message(lost, ids.len()).into());
         }
-        transaction.commit().await?;
+        sql::commit(transaction).await?;
         Ok(Reply::Committed)
     }
 
     /// The first setting this server knows that bounds a transaction, if any.
     async fn transaction_timeout_setting(&self) -> Result<Option<&'static str>, Error> {
-        let known: (Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT current_setting('transaction_timeout', true), current_setting('idle_in_transaction_session_timeout', true)",
-        )
-        .fetch_one(self.pool())
+        let known: (Option<String>, Option<String>) = Statement::new("SELECT current_setting('transaction_timeout', true), current_setting('idle_in_transaction_session_timeout', true)",)
+        .fetch_one(&mut self.pool())
         .await?;
         Ok(match known {
             (Some(_), _) => Some(TIMEOUT_SETTINGS[0]),
@@ -135,15 +133,12 @@ async fn apply_timeout(
     setting: &str,
     bound: Duration,
 ) -> Result<(), Error> {
-    sqlx::query(
-        "SELECT set_config($1, LEAST($2::bigint, NULLIF((SELECT s.setting::bigint FROM pg_settings s WHERE s.name = $1), 0))::text, true)",
-    )
+    Statement::new("SELECT set_config($1, LEAST($2::bigint, NULLIF((SELECT s.setting::bigint FROM pg_settings s WHERE s.name = $1), 0))::text, true)",)
     .bind(setting)
     .bind(i64::try_from(bound.as_millis()).unwrap_or(i64::MAX))
     .execute(connection)
     .await
     .map(drop)
-    .map_err(Error::from)
 }
 
 /// Why a transactional batch rolled back when some of its claims were gone at completion.

@@ -1,6 +1,7 @@
 use crate::{
     Error, PgBoss,
-    db::{Db, safe},
+    adapters::sql::{self, PgConnection},
+    db::{Db, Statement},
     domain::{
         FindJobs, JobDetails, JobId, JobTarget, JobUpdate, Queue, QueueName, QueuePolicy,
         Timestamp, UpsertResult,
@@ -45,7 +46,7 @@ impl PgBoss {
     ) -> Result<Vec<JobId>, Error> {
         let queue = self.queue_named(name).await?;
         let ids = run_update(
-            db.exec(),
+            db,
             self.schema(),
             &queue,
             target,
@@ -75,7 +76,7 @@ impl PgBoss {
         name: &str,
         target: &JobTarget,
         changes: &JobUpdate,
-        connection: Option<&mut sqlx::PgConnection>,
+        connection: Option<&mut PgConnection>,
     ) -> Result<UpsertResult, Error> {
         let queue = self.queue_named(name).await?;
         if queue.policy() == QueuePolicy::KeyStrictFifo && !target.by_key() {
@@ -146,7 +147,7 @@ impl PgBoss {
         changes: &JobUpdate,
         carrier: Option<&serde_json::Value>,
     ) -> Result<UpsertResult, Error> {
-        let mut transaction = self.pool().begin().await?;
+        let mut transaction = sql::begin(self.pool()).await?;
         let result = self
             .upsert_inline(
                 &mut transaction,
@@ -156,14 +157,14 @@ impl PgBoss {
                 carrier,
             )
             .await?;
-        transaction.commit().await?;
+        sql::commit(transaction).await?;
         Ok(result)
     }
 
     /// The upsert's statements on one connection, with no transaction of their own.
     async fn upsert_inline(
         &self,
-        connection: &mut sqlx::PgConnection,
+        connection: &mut PgConnection,
         queue: &Queue,
         target: &JobTarget,
         changes: &JobUpdate,
@@ -189,9 +190,9 @@ impl PgBoss {
                 );
                 let mut payload = serde_json::Value::Array(vec![changes.payload(target)]);
                 attach_carrier(&mut payload, carrier);
-                let inserted: Vec<JobId> = sqlx::query_scalar(safe(sql))
+                let inserted: Vec<JobId> = Statement::new(sql)
                     .bind(payload.to_string())
-                    .fetch_all(&mut *connection)
+                    .fetch_scalars(&mut *connection)
                     .await?;
                 match inserted.is_empty() {
                     false => upserted(inserted, 1),
@@ -224,13 +225,13 @@ impl PgBoss {
         ids: &[JobId],
     ) -> Result<(), Error> {
         let queue = self.queue_named(name).await?;
-        sqlx::query(safe(plan::restore_jobs(
+        Statement::new(plan::restore_jobs(
             self.schema(),
             queue.table(),
-        )))
+        ))
         .bind(queue.name().as_str())
         .bind(ids)
-        .execute(db.exec())
+        .execute(db)
         .await?;
         if db.autocommits() {
             self.wake_workers(queue.name());
@@ -246,11 +247,11 @@ impl PgBoss {
             Some(after) => Some(self.find_anchor(&queue, after).await?),
         };
         let columns = format!("{JOB_COLUMNS}, {DETAIL_COLUMNS}");
-        sqlx::query_as::<_, JobDetailsRow>(safe(plan::find_jobs(
+        Statement::new(plan::find_jobs(
             self.schema(),
             queue.table(),
             &columns,
-        )))
+        ))
         .bind(queue.name().as_str())
         .bind(filters.id)
         .bind(filters.key)
@@ -259,7 +260,7 @@ impl PgBoss {
         .bind(anchor)
         .bind(filters.after)
         .bind(i64::from(filters.limit))
-        .fetch_all(self.pool())
+        .fetch_all::<JobDetailsRow>(&mut self.pool())
         .await?
         .into_iter()
         .map(JobDetails::try_from)
@@ -282,13 +283,13 @@ impl PgBoss {
     }
 
     async fn find_anchor(&self, queue: &Queue, after: JobId) -> Result<Timestamp, Error> {
-        sqlx::query_scalar(safe(plan::find_anchor(
+        Statement::new(plan::find_anchor(
             self.schema(),
             queue.table(),
-        )))
+        ))
         .bind(queue.name().as_str())
         .bind(after)
-        .fetch_optional(self.pool())
+        .fetch_optional_scalar(&mut self.pool())
         .await?
         .ok_or(Error::InvalidOption {
             option: "after",
@@ -297,9 +298,9 @@ impl PgBoss {
     }
 }
 
-/// Edits the waiting jobs `target` names through `executor`, notifying when the queue asks for it.
-async fn run_update<'c>(
-    executor: impl sqlx::PgExecutor<'c>,
+/// Edits the waiting jobs `target` names on `db`, notifying when the queue asks for it.
+async fn run_update(
+    db: &mut impl Db,
     schema: &crate::SchemaName,
     queue: &Queue,
     target: &JobTarget,
@@ -312,21 +313,15 @@ async fn run_update<'c>(
         target,
         queue.notify(),
     );
-    sqlx::query_scalar(safe(sql))
+    Statement::new(sql)
         .bind(changes.payload(target).to_string())
-        .fetch_all(executor)
+        .fetch_scalars(db)
         .await
-        .map_err(Error::from)
 }
 
 /// Whether a serializable transaction was refused and may simply run again.
 fn is_serialization_failure(error: &Error) -> bool {
-    match error {
-        Error::Database(sqlx::Error::Database(database)) => {
-            database.code().as_deref() == Some(SERIALIZATION_FAILURE)
-        }
-        _ => false,
-    }
+    error.sql_state() == Some(SERIALIZATION_FAILURE)
 }
 
 fn upserted(jobs: Vec<JobId>, inserted: usize) -> UpsertResult {

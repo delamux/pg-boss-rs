@@ -44,7 +44,7 @@ pub(crate) type Handler<T = Job> =
 pub(crate) trait Fetched:
     Claimed + TryFrom<Self::Row, Error = Error> + Send + Sync + 'static
 {
-    type Row: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin;
+    type Row: crate::db::FromRow + Send;
     /// Whether the fetch reads every stored field.
     const DETAILS: bool;
     fn job_mut(&mut self) -> &mut Job;

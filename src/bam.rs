@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::{
     Error, PgBoss,
     claim_timer::{self, Anchor},
-    db::{Database, safe},
+    db::{Database, Db, Statement, from_row},
     domain::{BAM_CLAIM_LOCK, BamId, BamStatus, SchemaName, Timestamp},
     events::{BamEvent, Event},
     plans::migrations::{self, bam as plan},
@@ -28,7 +28,7 @@ impl Claim {
 }
 
 /// A command this instance claimed, with what it needs to run it or give it back.
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug)]
 struct Claim {
     id: BamId,
     name: String,
@@ -44,6 +44,19 @@ struct Claim {
     prior_started_on: Option<Timestamp>,
 }
 
+from_row!(Claim {
+    id,
+    name,
+    version,
+    table_name,
+    queue,
+    command,
+    started_on,
+    reattempt,
+    prior_status,
+    prior_started_on,
+});
+
 /// Why a build did not leave the index it was meant to.
 #[derive(Debug, thiserror::Error)]
 enum BuildFailure {
@@ -55,12 +68,6 @@ enum BuildFailure {
         "index {0} does not exist after the build. An earlier build of it may still be running."
     )]
     IndexMissing(String),
-}
-
-impl From<sqlx::Error> for BuildFailure {
-    fn from(error: sqlx::Error) -> Self {
-        BuildFailure::Database(Error::from(error))
-    }
 }
 
 /// Whether an index exists and a concurrent build of it finished.
@@ -77,11 +84,11 @@ pub(crate) async fn run_pending(boss: &PgBoss) -> Result<Option<Anchor>, Error> 
         return Ok(None);
     }
     let _running = boss.activity().enter(crate::activity::Pass::Bam);
-    let turn: Option<Timestamp> = sqlx::query_scalar(safe(plan::try_set_bam_time(
+    let turn: Option<Timestamp> = Statement::new(plan::try_set_bam_time(
         boss.schema(),
         boss.settings().bam_interval.as_secs(),
-    )))
-    .fetch_optional(boss.pool())
+    ))
+    .fetch_optional_scalar(&mut boss.pool())
     .await?;
     let anchor = Anchor::now(boss.settings().bam_interval);
     match turn {
@@ -137,26 +144,24 @@ async fn claim_next(
     db.locked(
         schema,
         BAM_CLAIM_LOCK,
-        async |connection| {
-            sqlx::query_as::<_, Claim>(safe(sql))
-                .fetch_optional(connection)
+        async |mut connection| {
+            Statement::new(sql)
+                .fetch_optional::<Claim>(&mut connection)
                 .await
-                .map_err(Error::from)
         },
     )
     .await
 }
 
 async fn release(db: &Database, schema: &SchemaName, claim: &Claim) -> Result<(), Error> {
-    sqlx::query(safe(plan::release(schema)))
+    Statement::new(plan::release(schema))
         .bind(claim.id)
         .bind(&claim.prior_status)
         .bind(claim.prior_started_on)
         .bind(claim.started_on)
-        .execute(db.pool())
+        .execute(&mut db.pool())
         .await
         .map(drop)
-        .map_err(Error::from)
 }
 
 async fn run(
@@ -178,19 +183,19 @@ async fn run(
     report(claim.event(BamStatus::InProgress));
     match build(db, schema, claim).await {
         Ok(()) => {
-            sqlx::query(safe(plan::set_completed(schema)))
+            Statement::new(plan::set_completed(schema))
                 .bind(claim.id)
-                .execute(db.pool())
+                .execute(&mut db.pool())
                 .await?;
             tracing::info!(id = %claim.id, name = %claim.name, table = %claim.table_name, status = %BamStatus::Completed, "bam");
             report(claim.event(BamStatus::Completed));
         }
         Err(failure) => {
             tracing::error!(id = %claim.id, name = %claim.name, table = %claim.table_name, status = %BamStatus::Failed, error = %failure, "bam");
-            sqlx::query(safe(plan::set_failed(schema)))
+            Statement::new(plan::set_failed(schema))
                 .bind(claim.id)
                 .bind(failure.to_string())
-                .execute(db.pool())
+                .execute(&mut db.pool())
                 .await?;
             report(BamEvent {
                 error: Some(failure.to_string()),
@@ -208,11 +213,10 @@ async fn reject(
     claim: &Claim,
     report: &impl Fn(BamEvent),
 ) -> Result<(), Error> {
-    let rejected: Option<(Option<String>, String)> =
-        sqlx::query_as(safe(plan::set_rejected(schema)))
-            .bind(claim.id)
-            .fetch_optional(db.pool())
-            .await?;
+    let rejected: Option<(Option<String>, String)> = Statement::new(plan::set_rejected(schema))
+        .bind(claim.id)
+        .fetch_optional(&mut db.pool())
+        .await?;
     let (error, sha256) = rejected.map_or((None, None), |(error, sha256)| {
         (error, Some(sha256))
     });
@@ -268,9 +272,9 @@ async fn index_state(
     schema: &SchemaName,
     index: &str,
 ) -> Result<Option<IndexState>, Error> {
-    let invalid: Option<bool> = sqlx::query_scalar(safe(plan::index_invalid(schema)))
+    let invalid: Option<bool> = Statement::new(plan::index_invalid(schema))
         .bind(index)
-        .fetch_optional(db.pool())
+        .fetch_optional_scalar(&mut db.pool())
         .await?;
     Ok(invalid.map(|invalid| {
         if invalid {
@@ -283,11 +287,7 @@ async fn index_state(
 
 /// Runs one command on its own, outside any transaction, tagged with the row it runs for.
 async fn execute(db: &Database, id: BamId, command: &str) -> Result<(), Error> {
-    sqlx::raw_sql(safe(plan::tagged(&id, command)))
-        .execute(db.pool())
-        .await
-        .map(drop)
-        .map_err(Error::from)
+    db.pool().execute_raw(plan::tagged(&id, command)).await
 }
 
 /// Runs pending BAM commands now and then every interval, until the client stops.
@@ -306,10 +306,8 @@ pub(crate) fn spawn(boss: PgBoss) -> tokio::task::JoinHandle<()> {
 mod tests {
     use std::cell::Cell;
 
-    use sqlx::{PgPool, postgres::PgPoolOptions};
-
     use super::*;
-    use crate::plans::install;
+    use crate::{adapters::sql, plans::install};
 
     const GROUP_FETCH_NAME: &str = "group_fetch_index_build";
     const GROUP_FETCH_VERSION: i32 = 49;
@@ -323,9 +321,7 @@ mod tests {
     async fn installed(schema: &str) -> (Database, SchemaName) {
         let url = std::env::var("PGBOSS_TEST_URL")
             .unwrap_or_else(|_| "postgres://postgres:postgres@127.0.0.1:54329/pgboss".to_string());
-        let pool: PgPool = PgPoolOptions::new()
-            .max_connections(3)
-            .connect(&url)
+        let pool = sql::connect(&url, 3)
             .await
             .expect("test database must be running: docker compose up -d");
         let db = Database::new(pool);
@@ -347,14 +343,14 @@ mod tests {
         version: i32,
         command: &str,
     ) -> BamId {
-        sqlx::query_scalar(safe(format!(
+        Statement::new(format!(
             "INSERT INTO {schema}.bam (name, version, status, table_name, command) VALUES ($1, $2, $3, 'job_common', $4) RETURNING id"
-        )))
+        ))
         .bind(name)
         .bind(version)
         .bind(status.as_str())
         .bind(command)
-        .fetch_one(db.pool())
+        .fetch_scalar(&mut db.pool())
         .await
         .unwrap()
     }
@@ -368,11 +364,11 @@ mod tests {
         Option<String>,
         Option<Timestamp>,
     ) {
-        sqlx::query_as(safe(format!(
+        Statement::new(format!(
             "SELECT status, error, started_on FROM {schema}.bam WHERE id = $1"
-        )))
+        ))
         .bind(id)
-        .fetch_one(db.pool())
+        .fetch_one(&mut db.pool())
         .await
         .unwrap()
     }
@@ -474,10 +470,10 @@ mod tests {
                 .unwrap()
                 .contains("does not match a pg-boss migration and was not run (command sha256 ")
         );
-        let warning: Option<String> = sqlx::query_scalar(safe(format!(
+        let warning: Option<String> = Statement::new(format!(
             "SELECT to_regclass('{schema}.warning')::text"
-        )))
-        .fetch_one(db.pool())
+        ))
+        .fetch_scalar(&mut db.pool())
         .await
         .unwrap();
         assert!(warning.is_some());
@@ -596,20 +592,20 @@ mod tests {
             .await
             .unwrap();
 
-        let statuses: Vec<String> = sqlx::query_scalar(safe(format!(
+        let statuses: Vec<String> = Statement::new(format!(
             "SELECT DISTINCT status FROM {schema}.bam"
-        )))
-        .fetch_all(db.pool())
+        ))
+        .fetch_scalars(&mut db.pool())
         .await
         .unwrap();
         assert_eq!(
             statuses,
             [BamStatus::Completed.as_str()]
         );
-        let partition: String = sqlx::query_scalar(safe(format!(
+        let partition: String = Statement::new(format!(
             "SELECT table_name FROM {schema}.queue WHERE name = 'chain'"
-        )))
-        .fetch_one(db.pool())
+        ))
+        .fetch_scalar(&mut db.pool())
         .await
         .unwrap();
         for index in [
@@ -628,17 +624,16 @@ mod tests {
 
     #[tokio::test]
     async fn only_one_run_per_interval_claims_the_turn() {
-        let pool = PgPoolOptions::new()
-            .max_connections(3)
-            .connect(
-                &std::env::var("PGBOSS_TEST_URL").unwrap_or_else(|_| {
-                    "postgres://postgres:postgres@127.0.0.1:54329/pgboss".to_string()
-                }),
-            )
-            .await
-            .unwrap();
-        sqlx::raw_sql("DROP SCHEMA IF EXISTS mig_bam_turn CASCADE")
-            .execute(&pool)
+        let pool = sql::connect(
+            &std::env::var("PGBOSS_TEST_URL").unwrap_or_else(|_| {
+                "postgres://postgres:postgres@127.0.0.1:54329/pgboss".to_string()
+            }),
+            3,
+        )
+        .await
+        .unwrap();
+        (&pool)
+            .execute_raw("DROP SCHEMA IF EXISTS mig_bam_turn CASCADE".to_string())
             .await
             .unwrap();
         let boss = PgBoss::builder()
@@ -700,9 +695,9 @@ mod tests {
         let cancel = crate::plans::migrations::bam::cancel_command();
         let mut cancelled = false;
         for _ in 0..50 {
-            cancelled = sqlx::query_scalar(safe(cancel.clone()))
+            cancelled = Statement::new(cancel.clone())
                 .bind(id.to_string())
-                .fetch_one(db.pool())
+                .fetch_scalar(&mut db.pool())
                 .await
                 .unwrap();
             if cancelled {
@@ -712,9 +707,9 @@ mod tests {
         }
         assert!(cancelled);
         assert!(sleeping.await.unwrap().is_err());
-        let other: bool = sqlx::query_scalar(safe(cancel))
+        let other: bool = Statement::new(cancel)
             .bind(BamId::random().to_string())
-            .fetch_one(db.pool())
+            .fetch_scalar(&mut db.pool())
             .await
             .unwrap();
         assert!(!other);

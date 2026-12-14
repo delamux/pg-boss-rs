@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{
     Error, Payload, PgBoss,
-    db::{Db, safe},
+    db::{Db, Statement},
     domain::{
         CommandResponse, CompleteOptions, JobDetails, JobId, JobRefs, Queue, QueueName,
         QueuePolicy, SendOptions, StartAfter, debounce_delay_seconds, output_value,
@@ -92,10 +92,10 @@ impl PgBoss {
         match (first, options.throttle) {
             (Some(id), _) => Ok(Some(id)),
             (None, Some(throttle)) if throttle.next_slot => {
-                let now: i64 = sqlx::query_scalar(safe(plan::database_epoch_millis(
+                let now: i64 = Statement::new(plan::database_epoch_millis(
                     self.schema(),
-                )))
-                .fetch_one(db.exec())
+                ))
+                .fetch_scalar(db)
                 .await?;
                 let delay = Duration::from_secs(debounce_delay_seconds(
                     throttle.seconds,
@@ -367,16 +367,14 @@ impl PgBoss {
         output: Option<Option<Value>>,
     ) -> Result<CommandResponse, Error> {
         let ids = jobs.ids();
-        let mut query = sqlx::query_as::<_, (i64, Vec<JobId>)>(safe(sql))
-            .bind(queue.name().as_str())
-            .bind(&ids);
+        let mut query = Statement::new(sql).bind(queue.name().as_str()).bind(&ids);
         if let Some(output) = output {
             query = query.bind(output);
         }
         if let Some(fence) = jobs.fence() {
             query = query.bind(fence);
         }
-        let (affected, settled) = query.fetch_one(db.exec()).await?;
+        let (affected, settled) = query.fetch_one::<(i64, Vec<JobId>)>(db).await?;
         Ok(CommandResponse::settled(
             &ids, affected, settled,
         ))
@@ -462,13 +460,12 @@ impl PgBoss {
                         queue.table(),
                         jobs.fence().is_some(),
                     );
-                    let mut query = sqlx::query_as::<_, (i64, Vec<JobId>, i64)>(safe(sql))
-                        .bind(queue.name().as_str())
-                        .bind(&ids);
+                    let mut query = Statement::new(sql).bind(queue.name().as_str()).bind(&ids);
                     if let Some(fence) = jobs.fence() {
                         query = query.bind(fence);
                     }
-                    let (affected, settled, retained) = query.fetch_one(db.exec()).await?;
+                    let (affected, settled, retained) =
+                        query.fetch_one::<(i64, Vec<JobId>, i64)>(db).await?;
                     if db.autocommits() {
                         self.reduce_retained(&queue, retained, retained).await?;
                     }
@@ -492,13 +489,13 @@ impl PgBoss {
         id: JobId,
     ) -> Result<Option<JobDetails>, Error> {
         let queue = self.queue_for(name).await?;
-        sqlx::query_as::<_, JobDetailsRow>(safe(plan::get_job(
+        Statement::new(plan::get_job(
             self.schema(),
             queue.table(),
-        )))
+        ))
         .bind(queue.name().as_str())
         .bind(id)
-        .fetch_optional(db.exec())
+        .fetch_optional::<JobDetailsRow>(db)
         .await?
         .map(JobDetails::try_from)
         .transpose()
@@ -541,9 +538,9 @@ impl PgBoss {
             queue.name(),
             queue.notify(),
         );
-        let ids: Vec<JobId> = sqlx::query_scalar(safe(sql))
+        let ids: Vec<JobId> = Statement::new(sql)
             .bind(payload.to_string())
-            .fetch_all(db.exec())
+            .fetch_scalars(db)
             .await
             .map_err(|error| self.insert_error(queue, dead_letter, error))?;
         if !ids.is_empty() && db.autocommits() {
@@ -552,26 +549,21 @@ impl PgBoss {
         Ok(ids)
     }
 
-    fn insert_error(
-        &self,
-        queue: &Queue,
-        dead_letter: Option<QueueName>,
-        error: sqlx::Error,
-    ) -> Error {
-        match constraint_of(&error).as_deref() {
+    fn insert_error(&self, queue: &Queue, dead_letter: Option<QueueName>, error: Error) -> Error {
+        match error.constraint() {
             Some(QUEUE_FOREIGN_KEY) => self.queue_gone(queue),
             Some(DEAD_LETTER_FOREIGN_KEY) => dead_letter
                 .or_else(|| queue.dead_letter().cloned())
                 .map(|name| Error::QueueNotFound(name.to_string()))
-                .unwrap_or(Error::Database(error)),
+                .unwrap_or(error),
             _ => self.on_missing_table(queue, error),
         }
     }
 
-    pub(crate) fn on_missing_table(&self, queue: &Queue, error: sqlx::Error) -> Error {
-        match sql_state(&error).as_deref() {
+    pub(crate) fn on_missing_table(&self, queue: &Queue, error: Error) -> Error {
+        match error.sql_state() {
             Some(UNDEFINED_TABLE) => self.queue_gone(queue),
-            _ => Error::Database(error),
+            _ => error,
         }
     }
 
@@ -588,10 +580,10 @@ impl PgBoss {
         plan: fn(&crate::SchemaName, &str) -> String,
     ) -> Result<CommandResponse, Error> {
         let queue = self.queue_for(name).await?;
-        let affected: i64 = sqlx::query_scalar(safe(plan(self.schema(), queue.table())))
+        let affected: i64 = Statement::new(plan(self.schema(), queue.table()))
             .bind(queue.name().as_str())
             .bind(ids)
-            .fetch_one(db.exec())
+            .fetch_scalar(db)
             .await?;
         Ok(CommandResponse::new(ids, affected))
     }
@@ -603,12 +595,11 @@ impl PgBoss {
         ids: &[JobId],
         sql: String,
     ) -> Result<(i64, i64), Error> {
-        sqlx::query_as(safe(sql))
+        Statement::new(sql)
             .bind(queue.name().as_str())
             .bind(ids)
-            .fetch_one(db.exec())
+            .fetch_one(db)
             .await
-            .map_err(Error::from)
     }
 
     async fn reduce_retained(
@@ -620,16 +611,13 @@ impl PgBoss {
         if retained == 0 {
             return Ok(());
         }
-        sqlx::query(safe(
-            crate::plans::queue::reduce_retained_count(self.schema()),
-        ))
-        .bind(queue.name().as_str())
-        .bind(retained)
-        .bind(deleted)
-        .execute(self.pool())
-        .await
-        .map(drop)
-        .map_err(Error::from)
+        Statement::new(crate::plans::queue::reduce_retained_count(self.schema()))
+            .bind(queue.name().as_str())
+            .bind(retained)
+            .bind(deleted)
+            .execute(&mut self.pool())
+            .await
+            .map(drop)
     }
 }
 
@@ -642,18 +630,4 @@ fn require_singleton_key(queue: &Queue, options: &SendOptions) -> Result<(), Err
         }),
         false => Ok(()),
     }
-}
-
-fn constraint_of(error: &sqlx::Error) -> Option<String> {
-    error
-        .as_database_error()
-        .and_then(|database_error| database_error.constraint())
-        .map(str::to_string)
-}
-
-pub(crate) fn sql_state(error: &sqlx::Error) -> Option<String> {
-    error
-        .as_database_error()
-        .and_then(|database_error| database_error.code())
-        .map(|code| code.into_owned())
 }

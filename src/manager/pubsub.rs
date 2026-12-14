@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use crate::{
     Error, Payload, PgBoss,
-    db::{Db, safe},
+    db::{Db, Statement},
     domain::{EventName, QueueName, SendOptions, Subscription, Timestamp},
     plans::pubsub as plan,
     telemetry::{Attempted, Operation},
@@ -42,15 +42,13 @@ impl PgBoss {
         limit: Option<u32>,
     ) -> Result<Vec<Subscription>, Error> {
         let event = event.map(EventName::try_from).transpose()?;
-        let rows: Vec<SubscriptionRow> = sqlx::query_as(safe(plan::get_subscriptions(
-            self.schema(),
-        )))
-        .bind(event.as_ref().map(EventName::as_str))
-        .bind(after.map(|(event, _)| event))
-        .bind(after.map(|(_, name)| name))
-        .bind(limit.map(i64::from))
-        .fetch_all(self.pool())
-        .await?;
+        let rows: Vec<SubscriptionRow> = Statement::new(plan::get_subscriptions(self.schema()))
+            .bind(event.as_ref().map(EventName::as_str))
+            .bind(after.map(|(event, _)| event))
+            .bind(after.map(|(_, name)| name))
+            .bind(limit.map(i64::from))
+            .fetch_all(&mut self.pool())
+            .await?;
         rows.into_iter()
             .map(
                 |(event, name, created_on, updated_on)| {
@@ -110,12 +108,10 @@ impl PgBoss {
         data: Option<Value>,
         options: SendOptions,
     ) -> Result<(), Error> {
-        let names: Vec<String> = sqlx::query_scalar(safe(plan::queues_for_event(
-            self.schema(),
-        )))
-        .bind(event.as_str())
-        .fetch_all(db.exec())
-        .await?;
+        let names: Vec<String> = Statement::new(plan::queues_for_event(self.schema()))
+            .bind(event.as_str())
+            .fetch_scalars(db)
+            .await?;
         let mut failures = Vec::new();
         for name in names {
             match self.send_on(db, &name, data.clone(), options.clone()).await {
@@ -140,20 +136,15 @@ impl PgBoss {
     ) -> Result<(), Error> {
         let event = EventName::try_from(event)?;
         let name = QueueName::try_from(name)?;
-        sqlx::query(safe(sql))
+        Statement::new(sql)
             .bind(event.as_str())
             .bind(name.as_str())
-            .execute(self.pool())
+            .execute(&mut self.pool())
             .await
             .map(drop)
-            .map_err(|error| {
-                match error
-                    .as_database_error()
-                    .and_then(|database| database.constraint())
-                {
-                    Some(SUBSCRIPTION_QUEUE_KEY) => Error::QueueNotFound(name.to_string()),
-                    _ => Error::from(error),
-                }
+            .map_err(|error| match error.constraint() {
+                Some(SUBSCRIPTION_QUEUE_KEY) => Error::QueueNotFound(name.to_string()),
+                _ => error,
             })
     }
 }

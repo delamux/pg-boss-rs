@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use crate::{
     Error, PgBoss, PgBossBuilder,
-    db::safe,
+    db::{Db, Statement},
     domain::{IndexBloat, ReindexOptions, ReindexReport, WarningType},
     plans::reindex as plan,
 };
@@ -267,9 +267,9 @@ pub(crate) async fn reindex_commands(
 }
 
 async fn claim_window(boss: &PgBoss, interval: Duration) -> Result<bool, Error> {
-    let claimed: Option<i32> = sqlx::query_scalar(safe(plan::claim_reindex(boss.schema())))
+    let claimed: Option<i32> = Statement::new(plan::claim_reindex(boss.schema()))
         .bind(interval.as_secs_f64())
-        .fetch_optional(boss.pool())
+        .fetch_optional_scalar(&mut boss.pool())
         .await?;
     Ok(claimed.is_some())
 }
@@ -292,35 +292,32 @@ async fn bloated_indexes(
     thresholds: &ReindexOptions,
     scope: Option<&[String]>,
 ) -> Result<Vec<IndexBloat>, Error> {
-    let rows: Vec<IndexRow> = sqlx::query_as(safe(plan::bloated_indexes(
-        boss.schema(),
-    )))
-    .bind(scope)
-    .bind(i64::from(thresholds.min_pages))
-    .bind(thresholds.max_entries_per_page)
-    .bind(thresholds.min_size_ratio)
-    .fetch_all(boss.pool())
-    .await?;
+    let rows: Vec<IndexRow> = Statement::new(plan::bloated_indexes(boss.schema()))
+        .bind(scope)
+        .bind(i64::from(thresholds.min_pages))
+        .bind(thresholds.max_entries_per_page)
+        .bind(thresholds.min_size_ratio)
+        .fetch_all(&mut boss.pool())
+        .await?;
     Ok(rows.into_iter().map(index_bloat).collect())
 }
 
 async fn job_indexes(boss: &PgBoss, scope: Option<&[String]>) -> Result<Vec<IndexBloat>, Error> {
-    let rows: Vec<IndexRow> = sqlx::query_as(safe(plan::job_indexes(boss.schema())))
+    let rows: Vec<IndexRow> = Statement::new(plan::job_indexes(boss.schema()))
         .bind(scope)
-        .fetch_all(boss.pool())
+        .fetch_all(&mut boss.pool())
         .await?;
     Ok(rows.into_iter().map(index_bloat).collect())
 }
 
 async fn leftover_names(boss: &PgBoss, any_owner: bool) -> Result<Vec<String>, Error> {
-    sqlx::query_scalar(safe(plan::reindex_leftovers(
+    Statement::new(plan::reindex_leftovers(
         boss.schema(),
         any_owner,
-    )))
+    ))
     .bind(Option::<Vec<String>>::None)
-    .fetch_all(boss.pool())
+    .fetch_scalars(&mut boss.pool())
     .await
-    .map_err(Error::from)
 }
 
 /// Drops invalid stubs of interrupted rebuilds. Best effort: a failure here must not stop the
@@ -351,18 +348,12 @@ async fn drop_leftovers(boss: &PgBoss) -> Vec<String> {
 }
 
 /// Runs a statement that must not be inside a transaction block, over the simple protocol.
-async fn execute_ddl(boss: &PgBoss, sql: String) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(safe(sql))
-        .execute(boss.pool())
-        .await
-        .map(drop)
+async fn execute_ddl(boss: &PgBoss, sql: String) -> Result<(), Error> {
+    boss.pool().execute_raw(sql).await
 }
 
-fn is_in_transaction(error: &sqlx::Error) -> bool {
-    error
-        .as_database_error()
-        .and_then(|database| database.code())
-        .is_some_and(|code| code == IN_TRANSACTION_ERROR)
+fn is_in_transaction(error: &Error) -> bool {
+    error.sql_state() == Some(IN_TRANSACTION_ERROR)
 }
 
 async fn warn_bloat(

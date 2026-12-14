@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::adapters::sql;
+
 /// Every error this crate returns.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -121,7 +123,7 @@ pub enum Error {
 
     /// The database driver failed.
     #[error(transparent)]
-    Database(#[from] sqlx::Error),
+    Database(#[from] sql::Error),
 
     /// A typed payload or output did not convert to or from JSON.
     #[error("invalid job payload: {0}")]
@@ -132,6 +134,9 @@ pub enum Error {
 /// cannot_connect_now. Class 08 (connection_exception) is matched by prefix.
 const CONNECTION_SQLSTATES: [&str; 3] = ["57P01", "57P02", "57P03"];
 const CONNECTION_EXCEPTION_CLASS: &str = "08";
+/// SQLSTATEs of a transaction the server refused but would accept on another try:
+/// serialization_failure and deadlock_detected.
+const RETRYABLE_SQLSTATES: [&str; 2] = ["40001", "40P01"];
 
 impl Error {
     /// Whether the error is a configuration pg-boss refuses, which fails the same way every time
@@ -151,17 +156,54 @@ impl Error {
     /// another connection.
     pub fn is_connection(&self) -> bool {
         match self {
-            Self::Database(
-                sqlx::Error::Io(_)
-                | sqlx::Error::PoolTimedOut
-                | sqlx::Error::PoolClosed
-                | sqlx::Error::WorkerCrashed,
-            ) => true,
-            Self::Database(sqlx::Error::Database(error)) => error.code().is_some_and(|code| {
-                CONNECTION_SQLSTATES.contains(&code.as_ref())
-                    || code.starts_with(CONNECTION_EXCEPTION_CLASS)
-            }),
+            Self::Database(error) => {
+                sql::is_connection(error)
+                    || sql::sql_state(error).is_some_and(|code| {
+                        CONNECTION_SQLSTATES.contains(&code)
+                            || code.starts_with(CONNECTION_EXCEPTION_CLASS)
+                    })
+            }
             _ => false,
+        }
+    }
+
+    /// Whether running the same statement again may succeed: the connection went away (see
+    /// [`Error::is_connection`]), or the server refused the transaction for a serialization
+    /// failure or a deadlock.
+    pub fn is_transient(&self) -> bool {
+        self.is_connection()
+            || self
+                .sql_state()
+                .is_some_and(|code| RETRYABLE_SQLSTATES.contains(&code))
+    }
+
+    /// The SQLSTATE code of an error the database server reported, such as `"23505"` for a
+    /// unique violation. `None` for every other error.
+    pub fn sql_state(&self) -> Option<&str> {
+        self.database().and_then(sql::sql_state)
+    }
+
+    /// The constraint an error the server reported names, such as a violated foreign key.
+    pub(crate) fn constraint(&self) -> Option<&str> {
+        self.database().and_then(sql::constraint)
+    }
+
+    /// Whether the message of an error the server reported contains `fragment`.
+    pub(crate) fn message_contains(&self, fragment: &str) -> bool {
+        self.database()
+            .and_then(sql::message)
+            .is_some_and(|message| message.contains(fragment))
+    }
+
+    /// A value read from the database that the crate does not understand.
+    pub(crate) fn undecodable(cause: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self::Database(sql::decode_error(cause))
+    }
+
+    fn database(&self) -> Option<&sql::Error> {
+        match self {
+            Self::Database(error) => Some(error),
+            _ => None,
         }
     }
 }

@@ -4,11 +4,10 @@
 //! A migration run here writes out the index builds it would otherwise leave for BAM, and runs them
 //! itself after the migration commits, since no client is left behind to run them.
 
-use sqlx::PgPool;
-
 use crate::{
     Error,
-    db::{Database, safe},
+    adapters::sql::PgPool,
+    db::{Database, Statement},
     domain::{IndexBloat, QueuePolicy, ReindexOptions, SchemaName, defaults::SCHEMA_VERSION},
     plans::{install, migrations, reindex},
 };
@@ -105,10 +104,10 @@ impl SchemaAdmin {
     /// The partitioned queues, whose tables a migration's index builds also target. Empty when
     /// the queue table cannot be read.
     pub async fn partitions(&self) -> Vec<Partition> {
-        sqlx::query_as::<_, (String, String)>(safe(install::partitioned_queue_tables(
+        Statement::new(install::partitioned_queue_tables(
             &self.schema,
-        )))
-        .fetch_all(self.db.pool())
+        ))
+        .fetch_all::<(String, String)>(&mut self.db.pool())
         .await
         .unwrap_or_default()
         .into_iter()
@@ -157,19 +156,18 @@ impl SchemaAdmin {
     /// Job indexes the density check finds bloated, or every job index with `all`.
     pub async fn indexes(&self, all: bool) -> Result<Vec<IndexBloat>, Error> {
         let thresholds = ReindexOptions::default();
-        let query = match all {
-            true => sqlx::query_as(safe(reindex::job_indexes(&self.schema)))
-                .bind(Option::<Vec<String>>::None),
-            false => sqlx::query_as(safe(reindex::bloated_indexes(
-                &self.schema,
-            )))
-            .bind(Option::<Vec<String>>::None)
-            .bind(i64::from(thresholds.min_pages))
-            .bind(thresholds.max_entries_per_page)
-            .bind(thresholds.min_size_ratio),
+        let statement = match all {
+            true => {
+                Statement::new(reindex::job_indexes(&self.schema)).bind(Option::<Vec<String>>::None)
+            }
+            false => Statement::new(reindex::bloated_indexes(&self.schema))
+                .bind(Option::<Vec<String>>::None)
+                .bind(i64::from(thresholds.min_pages))
+                .bind(thresholds.max_entries_per_page)
+                .bind(thresholds.min_size_ratio),
         };
         let rows: Vec<(String, String, i32, f64, i64, bool)> =
-            query.fetch_all(self.db.pool()).await?;
+            statement.fetch_all(&mut self.db.pool()).await?;
         Ok(rows
             .into_iter()
             .map(
@@ -192,12 +190,12 @@ impl SchemaAdmin {
         targets: &[IndexBloat],
         any_owner: bool,
     ) -> Result<Vec<String>, Error> {
-        let leftovers: Vec<String> = sqlx::query_scalar(safe(reindex::reindex_leftovers(
+        let leftovers: Vec<String> = Statement::new(reindex::reindex_leftovers(
             &self.schema,
             any_owner,
-        )))
+        ))
         .bind(Option::<Vec<String>>::None)
-        .fetch_all(self.db.pool())
+        .fetch_scalars(&mut self.db.pool())
         .await?;
         Ok(reindex::reindex_commands(
             &self.schema,
@@ -214,12 +212,12 @@ impl SchemaAdmin {
     /// Whether `job_now()` no longer reads the real clock: a test clock left installed by a run
     /// killed before it restored it.
     pub async fn clock_overridden(&self) -> Result<bool, Error> {
-        let body: Option<String> = sqlx::query_scalar(
+        let body: Option<String> = Statement::new(
             "SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1 AND p.proname = $2",
         )
         .bind(self.schema.as_str())
         .bind(CLOCK_FUNCTION)
-        .fetch_optional(self.db.pool())
+        .fetch_optional_scalar(&mut self.db.pool())
         .await?;
         Ok(body.is_some_and(|body| body.trim() != install::CLOCK_FUNCTION_BODY))
     }

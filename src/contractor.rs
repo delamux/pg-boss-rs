@@ -1,6 +1,6 @@
 use crate::{
     Error,
-    db::{Database, message_contains, safe},
+    db::{Database, Statement},
     domain::{SchemaName, defaults::SCHEMA_VERSION},
     plans::install,
 };
@@ -41,9 +41,9 @@ pub(crate) async fn start(
 /// Fails when pg-boss is installed in a schema whose name differs from `schema` only in case:
 /// installing beside it would leave its jobs out of sight. A probe that cannot run blocks nothing.
 async fn refuse_case_variants(db: &Database, schema: &SchemaName) -> Result<(), Error> {
-    let variants: Vec<String> = sqlx::query_scalar(safe(install::schema_case_variants()))
+    let variants: Vec<String> = Statement::new(install::schema_case_variants())
         .bind(schema.as_str())
-        .fetch_all(db.pool())
+        .fetch_scalars(&mut db.pool())
         .await
         .unwrap_or_default();
     match variants.is_empty() {
@@ -59,16 +59,14 @@ pub(crate) async fn installed_version(
     db: &Database,
     schema: &SchemaName,
 ) -> Result<Option<i32>, Error> {
-    let version_table: Option<String> = sqlx::query_scalar(safe(install::version_table_exists(
-        schema,
-    )))
-    .fetch_one(db.pool())
-    .await?;
+    let version_table: Option<String> = Statement::new(install::version_table_exists(schema))
+        .fetch_scalar(&mut db.pool())
+        .await?;
     match version_table {
         None => Ok(None),
         Some(_) => Ok(
-            sqlx::query_scalar(safe(install::get_version(schema)))
-                .fetch_optional(db.pool())
+            Statement::new(install::get_version(schema))
+                .fetch_optional_scalar(&mut db.pool())
                 .await?,
         ),
     }
@@ -85,7 +83,8 @@ async fn create_with(db: &Database, schema: &SchemaName, create_schema: bool) ->
     ))
     .await
     .or_else(|error| {
-        message_contains(&error, CREATE_RACE_MESSAGE)
+        error
+            .message_contains(CREATE_RACE_MESSAGE)
             .then_some(())
             .ok_or(error)
     })

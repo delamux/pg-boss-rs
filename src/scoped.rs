@@ -3,12 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use sqlx::PgConnection;
-
 use crate::{
     CommandResponse, CompleteOptions, DependencyRef, Error, FetchOptions, FlowJob, Job, JobDetails,
     JobRefs, JobTarget, JobUpdate, Payload, PgBoss, ScheduleOptions, SendOptions, UpsertResult,
-    domain::JobId, plans::flow as flow_plan,
+    adapters::sql::PgConnection, domain::JobId, plans::flow as flow_plan,
 };
 
 /// A [`PgBoss`] bound to a connection the caller holds, from [`PgBoss::on`].

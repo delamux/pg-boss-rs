@@ -2,7 +2,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     Error, Payload, PgBoss,
-    db::{Db, safe},
+    db::{Db, Statement},
     domain::{
         JobId, QueueName, Recurrence, SINGLETON_NEXT_SLOT, Schedule, ScheduleExpression,
         ScheduleKind, ScheduleOptions, SchedulePrecision, TimeZone, Timestamp,
@@ -71,7 +71,7 @@ impl PgBoss {
                 "{cron}: the rule has no occurrences left"
             )));
         }
-        sqlx::query(safe(plan::upsert(self.schema())))
+        Statement::new(plan::upsert(self.schema()))
             .bind(name.as_str())
             .bind(&options.key)
             .bind(recurrence.as_str())
@@ -79,17 +79,12 @@ impl PgBoss {
             .bind(data.filter(|value| !value.is_null()))
             .bind(stored_options(&options))
             .bind(recurrence.kind().as_str())
-            .execute(db.exec())
+            .execute(db)
             .await
             .map(drop)
-            .map_err(|error| {
-                match error
-                    .as_database_error()
-                    .and_then(|database| database.constraint())
-                {
-                    Some(SCHEDULE_QUEUE_KEY) => Error::QueueNotFound(name.to_string()),
-                    _ => Error::from(error),
-                }
+            .map_err(|error| match error.constraint() {
+                Some(SCHEDULE_QUEUE_KEY) => Error::QueueNotFound(name.to_string()),
+                _ => error,
             })
     }
 
@@ -105,13 +100,12 @@ impl PgBoss {
         key: &str,
     ) -> Result<(), Error> {
         let name = QueueName::try_from(name)?;
-        sqlx::query(safe(plan::delete(self.schema())))
+        Statement::new(plan::delete(self.schema()))
             .bind(name.as_str())
             .bind(key)
-            .execute(db.exec())
+            .execute(db)
             .await
             .map(drop)
-            .map_err(Error::from)
     }
 
     /// Lists schedules ordered by queue then key, optionally for one queue and a page after a
@@ -141,23 +135,23 @@ impl PgBoss {
         limit: Option<u32>,
     ) -> Result<Vec<Schedule>, Error> {
         let name = name.map(QueueName::try_from).transpose()?;
-        let rows: Vec<ScheduleRow> = sqlx::query_as(safe(plan::list(self.schema())))
+        let rows: Vec<ScheduleRow> = Statement::new(plan::list(self.schema()))
             .bind(name.as_ref().map(QueueName::as_str))
             .bind(key)
             .bind(after.map(|(name, _)| name))
             .bind(after.map(|(_, key)| key))
             .bind(limit.map(i64::from))
-            .fetch_all(self.pool())
+            .fetch_all(&mut self.pool())
             .await?;
         rows.into_iter().map(schedule_from_row).collect()
     }
 
     /// Schedules that send every occurrence, which the per-second tick serves.
     pub(crate) async fn second_precision_schedules(&self) -> Result<Vec<Schedule>, Error> {
-        let rows: Vec<ScheduleRow> = sqlx::query_as(safe(plan::list_second_precision(
+        let rows: Vec<ScheduleRow> = Statement::new(plan::list_second_precision(
             self.schema(),
-        )))
-        .fetch_all(self.pool())
+        ))
+        .fetch_all(&mut self.pool())
         .await?;
         rows.into_iter().map(schedule_from_row).collect()
     }

@@ -4,12 +4,12 @@
 use std::time::Duration;
 
 use serde_json::json;
-use sqlx::postgres::PgListener;
 use tokio::{task::JoinHandle, time::Instant};
 
 use crate::{
     Error, PgBoss,
-    db::safe,
+    adapters::sql::ListenConnection,
+    db::{Listener, Statement},
     domain::{QueueName, WarningType, lifecycle::listen_retry_delay},
     events::Event,
     plans::notify::channel_name,
@@ -82,10 +82,10 @@ async fn warn_unavailable(boss: &PgBoss, error: &Error) {
 }
 
 async fn listen(boss: &PgBoss, session: &mut Session) -> Result<(), Error> {
-    let channel: String = sqlx::query_scalar(safe(channel_name(boss.schema())))
-        .fetch_one(boss.pool())
+    let channel: String = Statement::new(channel_name(boss.schema()))
+        .fetch_scalar(&mut boss.pool())
         .await?;
-    let mut listener = PgListener::connect_with(boss.pool()).await?;
+    let mut listener = ListenConnection::connect(boss.pool()).await?;
     listener.listen(&channel).await?;
     session.failures = 0;
     boss.set_listening(true);
@@ -102,9 +102,9 @@ async fn listen(boss: &PgBoss, session: &mut Session) -> Result<(), Error> {
     let mut beats = tokio::time::interval_at(Instant::now() + every, every);
     loop {
         tokio::select! {
-            received = listener.try_recv() => match received? {
-                Some(notification) => {
-                    if let Some((name, delay)) = parse(notification.payload()) {
+            received = listener.recv() => match received? {
+                Some(payload) => {
+                    if let Some((name, delay)) = parse(&payload) {
                         wake(boss, name, delay);
                     }
                 }
@@ -119,15 +119,15 @@ async fn listen(boss: &PgBoss, session: &mut Session) -> Result<(), Error> {
 }
 
 async fn heartbeat(
-    listener: &mut PgListener,
+    listener: &mut impl Listener,
     channel: &str,
     within: Duration,
 ) -> Result<(), Error> {
     let listening = tokio::time::timeout(
         within,
-        sqlx::query_scalar::<_, bool>(HEARTBEAT)
+        Statement::new(HEARTBEAT)
             .bind(channel)
-            .fetch_one(&mut *listener),
+            .fetch_scalar::<bool>(listener),
     )
     .await
     .map_err(|_| Error::ListenerLost(HEARTBEAT_TIMED_OUT))??;

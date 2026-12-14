@@ -10,7 +10,7 @@ use sqlx::{
 };
 use uuid::Uuid;
 
-use super::time;
+use crate::adapters::time;
 use crate::domain::{BamId, InstanceId, JobId, Timestamp, WarningId, WorkerId};
 
 macro_rules! uuid_column {

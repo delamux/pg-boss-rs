@@ -6,7 +6,7 @@ use tokio::{task::JoinHandle, time::Instant};
 use crate::{
     Error, FetchOptions, PgBoss, QueueOptions,
     claim_timer::{self, Anchor},
-    db::safe,
+    db::Statement,
     domain::{
         JobId, QueueName, SEND_IT_QUEUE, SINGLETON_NEXT_SLOT, Schedule, ScheduleExpression,
         SchedulePrecision, Sending, Timestamp, WarningType, claim_retry_delay, due_occurrences,
@@ -156,8 +156,8 @@ const SKEW_MESSAGE: &str = "Warning: Clock skew between this instance and the da
 
 async fn check_clock(boss: &PgBoss) -> Result<(), Error> {
     let _running = boss.activity().enter(crate::activity::Pass::ClockCheck);
-    let database: Timestamp = sqlx::query_scalar(safe(plan::database_now(boss.schema())))
-        .fetch_one(boss.pool())
+    let database: Timestamp = Statement::new(plan::database_now(boss.schema()))
+        .fetch_scalar(&mut boss.pool())
         .await?;
     let skew_micros = database.micros_since(boss.clock().now());
     if u128::from(skew_micros.unsigned_abs()) >= SKEW_LIMIT.as_micros() {
@@ -179,9 +179,9 @@ async fn cron_pass(boss: &PgBoss) -> Result<CronClaim, Error> {
     ensure_send_it_queue(boss).await?;
     let interval = boss.settings().cron_interval;
     let (claimed, database_now, elapsed): (bool, Timestamp, Option<f64>) =
-        sqlx::query_as(safe(plan::claim_cron(boss.schema())))
+        Statement::new(plan::claim_cron(boss.schema()))
             .bind(interval.as_secs_f64())
-            .fetch_one(boss.pool())
+            .fetch_one(&mut boss.pool())
             .await?;
     let wait = match claimed {
         true => interval,
@@ -286,15 +286,14 @@ async fn send_schedule(
                 let mut payload = Value::Array(jobs.clone());
                 attach_carrier(&mut payload, carrier.as_ref());
                 async move {
-                    sqlx::query_as(safe(sql))
+                    Statement::new(sql)
                         .bind(schedule.name().as_str())
                         .bind(schedule.key())
                         .bind(schedule.sent_on())
                         .bind(now)
                         .bind(payload.to_string())
-                        .fetch_one(boss.pool())
+                        .fetch_one(&mut boss.pool())
                         .await
-                        .map_err(Error::from)
                 }
             },
         )
@@ -399,25 +398,25 @@ async fn send_next_slot(
 
 async fn insert(boss: &PgBoss, name: &QueueName, payload: Value) -> Result<Vec<JobId>, Error> {
     let queue = boss.queue_cache(name).await?;
-    let ids: Vec<JobId> = sqlx::query_scalar(safe(insert_jobs(
+    let ids: Vec<JobId> = Statement::new(insert_jobs(
         boss.schema(),
         queue.table(),
         queue.name(),
         queue.notify(),
-    )))
+    ))
     .bind(payload.to_string())
-    .fetch_all(boss.pool())
+    .fetch_scalars(&mut boss.pool())
     .await?;
     wake(boss, name, &ids);
     Ok(ids)
 }
 
 async fn set_last_job(boss: &PgBoss, name: &QueueName, key: &str, id: JobId) -> Result<(), Error> {
-    sqlx::query(safe(plan::set_last_job(boss.schema())))
+    Statement::new(plan::set_last_job(boss.schema()))
         .bind(name.as_str())
         .bind(key)
         .bind(id)
-        .execute(boss.pool())
+        .execute(&mut boss.pool())
         .await?;
     Ok(())
 }

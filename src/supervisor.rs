@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
-use sqlx::PgConnection;
 use tokio::task::JoinHandle;
 
 use crate::{
     Error, PgBoss,
+    adapters::sql::PgConnection,
     claim_timer::{self, Anchor},
-    db::safe,
+    db::Statement,
     domain::{JobId, Queue, SuperviseOptions, Timestamp, WarningType},
     plans::{
         queue::reduce_retained_count,
@@ -133,7 +133,7 @@ async fn maintain_observability(boss: &PgBoss) -> Result<(), Error> {
         timed(
             boss,
             &sql,
-            sqlx::query(safe(sql.clone())).execute(boss.pool()),
+            Statement::new(sql.clone()).execute(&mut boss.pool()),
         )
         .await?;
     }
@@ -189,10 +189,10 @@ async fn monitor(
     let claimed: Vec<(String, bool)> = timed(
         boss,
         &claim,
-        sqlx::query_as(safe(claim.clone()))
+        Statement::new(claim.clone())
             .bind(names)
             .bind(boss.settings().monitor_interval.as_secs_f64())
-            .fetch_all(boss.pool()),
+            .fetch_all(&mut boss.pool()),
     )
     .await?;
     let Some(refresh) = claimed.first().map(|(_, refresh)| *refresh) else {
@@ -211,11 +211,10 @@ async fn monitor(
                 schema,
                 QUEUE_STATS_LOCK,
                 async |connection: &mut PgConnection| {
-                    sqlx::query_as::<_, Counted>(safe(stats_sql))
+                    Statement::new(stats_sql)
                         .bind(&queues)
-                        .fetch_all(connection)
+                        .fetch_all::<Counted>(connection)
                         .await
-                        .map_err(Error::from)
                 },
             )
             .await?;
@@ -238,9 +237,9 @@ async fn monitor(
                 timed(
                     boss,
                     &release,
-                    sqlx::query(safe(release.clone()))
+                    Statement::new(release.clone())
                         .bind(&queues)
-                        .execute(boss.pool()),
+                        .execute(&mut boss.pool()),
                 )
                 .await?;
             }
@@ -263,12 +262,11 @@ async fn record_snapshots(boss: &PgBoss, rows: &[Counted]) -> Result<(), Error> 
         schema,
         QUEUE_STATS_INSERT_LOCK,
         async |connection: &mut PgConnection| {
-            sqlx::query(safe(sql))
+            Statement::new(sql)
                 .bind(written)
                 .execute(connection)
                 .await
                 .map(drop)
-                .map_err(Error::from)
         },
     );
     timed(boss, &statement, insert).await
@@ -299,11 +297,10 @@ async fn true_up(
             schema,
             QUEUE_STATS_LOCK,
             async |connection: &mut PgConnection| {
-                sqlx::query_scalar::<_, i32>(safe(sql))
+                Statement::new(sql)
                     .bind(late)
-                    .fetch_one(connection)
+                    .fetch_scalar::<i32>(connection)
                     .await
-                    .map_err(Error::from)
             },
         )
         .await?;
@@ -375,11 +372,11 @@ async fn warn_on_paused(boss: &PgBoss, rows: &[Counted]) -> Result<(), Error> {
         return Ok(());
     }
     let names: Vec<&str> = waiting.keys().copied().collect();
-    let paused: Vec<(String, Timestamp)> = sqlx::query_as(safe(
-        crate::plans::queue::paused_queues(boss.schema()),
+    let paused: Vec<(String, Timestamp)> = Statement::new(crate::plans::queue::paused_queues(
+        boss.schema(),
     ))
     .bind(names)
-    .fetch_all(boss.pool())
+    .fetch_all(&mut boss.pool())
     .await?;
     for (name, paused_on) in paused {
         let queued = waiting.get(name.as_str()).copied().unwrap_or_default();
@@ -421,11 +418,10 @@ async fn expire(
             schema,
             &key,
             async |connection: &mut PgConnection| {
-                sqlx::query_scalar(safe(sql))
+                Statement::new(sql)
                     .bind(queues)
-                    .fetch_one(connection)
+                    .fetch_scalar(connection)
                     .await
-                    .map_err(Error::from)
             },
         );
         let picked: i64 = timed(boss, &statement, batch).await?;
@@ -441,10 +437,10 @@ async fn maintain(boss: &PgBoss, table: &str, names: &[String]) -> Result<(), Er
     let claimed: Vec<(String, Timestamp)> = timed(
         boss,
         &claim,
-        sqlx::query_as(safe(claim.clone()))
+        Statement::new(claim.clone())
             .bind(names)
             .bind(boss.settings().maintenance_interval.as_secs_f64())
-            .fetch_all(boss.pool()),
+            .fetch_all(&mut boss.pool()),
     )
     .await?;
     for (index, (name, claimed_on)) in claimed.iter().enumerate() {
@@ -454,10 +450,10 @@ async fn maintain(boss: &PgBoss, table: &str, names: &[String]) -> Result<(), Er
             timed(
                 boss,
                 &release,
-                sqlx::query(safe(release.clone()))
+                Statement::new(release.clone())
                     .bind(unfinished)
                     .bind(claimed_on)
-                    .execute(boss.pool()),
+                    .execute(&mut boss.pool()),
             )
             .await?;
             return Err(error);
@@ -479,7 +475,7 @@ async fn maintain_queue(boss: &PgBoss, table: &str, name: &str) -> Result<(), Er
     let before: Timestamp = timed(
         boss,
         &lag,
-        sqlx::query_scalar(safe(lag.clone())).fetch_one(boss.pool()),
+        Statement::new(lag.clone()).fetch_scalar(&mut boss.pool()),
     )
     .await?;
     let walked = walk_deletion(boss, table, name, before).await;
@@ -489,11 +485,11 @@ async fn maintain_queue(boss: &PgBoss, table: &str, name: &str) -> Result<(), Er
             timed(
                 boss,
                 &count,
-                sqlx::query(safe(count.clone()))
+                Statement::new(count.clone())
                     .bind(name)
                     .bind(i32::try_from(walk.retained).unwrap_or(i32::MAX))
                     .bind(before)
-                    .execute(boss.pool()),
+                    .execute(&mut boss.pool()),
             )
             .await?;
         }
@@ -503,11 +499,11 @@ async fn maintain_queue(boss: &PgBoss, table: &str, name: &str) -> Result<(), Er
                 timed(
                     boss,
                     &reduce,
-                    sqlx::query(safe(reduce.clone()))
+                    Statement::new(reduce.clone())
                         .bind(name)
                         .bind(walk.deleted_retained)
                         .bind(walk.deleted)
-                        .execute(boss.pool()),
+                        .execute(&mut boss.pool()),
                 )
                 .await?;
             }
@@ -539,13 +535,12 @@ async fn walk_dependency_cleanup(
             schema,
             &key,
             async |connection: &mut PgConnection| {
-                sqlx::query_as::<_, (Option<JobId>, i64)>(safe(sql))
+                Statement::new(sql)
                     .bind(name)
                     .bind(after)
                     .bind(DEPENDENCY_CLEANUP_BATCH_SIZE)
-                    .fetch_one(connection)
+                    .fetch_one::<(Option<JobId>, i64)>(connection)
                     .await
-                    .map_err(Error::from)
             },
         );
         let (cursor, deleted) = timed(boss, &statement, batch).await?;
@@ -574,14 +569,13 @@ async fn walk_deletion(
             schema,
             &key,
             async |connection: &mut PgConnection| {
-                sqlx::query_as(safe(sql))
+                Statement::new(sql)
                     .bind(name)
                     .bind(after)
                     .bind(DELETION_BATCH_SIZE)
                     .bind(before)
                     .fetch_one(connection)
                     .await
-                    .map_err(Error::from)
             },
         );
         let batch: Result<(Option<JobId>, i64, i64, i64), Error> =

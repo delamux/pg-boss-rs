@@ -118,3 +118,28 @@ pub enum Error {
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
+
+/// SQLSTATEs that say the server dropped the connection: admin_shutdown, crash_shutdown,
+/// cannot_connect_now. Class 08 (connection_exception) is matched by prefix.
+const CONNECTION_SQLSTATES: [&str; 3] = ["57P01", "57P02", "57P03"];
+const CONNECTION_EXCEPTION_CLASS: &str = "08";
+
+impl Error {
+    /// Whether the error says the connection went away, so the statement can run again on
+    /// another connection.
+    pub fn is_connection(&self) -> bool {
+        match self {
+            Self::Database(
+                sqlx::Error::Io(_)
+                | sqlx::Error::PoolTimedOut
+                | sqlx::Error::PoolClosed
+                | sqlx::Error::WorkerCrashed,
+            ) => true,
+            Self::Database(sqlx::Error::Database(error)) => error.code().is_some_and(|code| {
+                CONNECTION_SQLSTATES.contains(&code.as_ref())
+                    || code.starts_with(CONNECTION_EXCEPTION_CLASS)
+            }),
+            _ => false,
+        }
+    }
+}

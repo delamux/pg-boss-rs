@@ -388,25 +388,62 @@ pub(crate) fn fetch_next_jobs(
     )
 }
 
-/// `$1` queue, `$2` ids, `$3` output. Returns `count`.
-pub(crate) fn complete_jobs(schema: &SchemaName, table: &str) -> String {
+/// The tail of every settle statement: how many rows `results` holds, and their ids.
+const SETTLED_COUNT_AND_IDS: &str =
+    "SELECT count(*), COALESCE(array_agg(id), '{}'::uuid[]) AS ids FROM results";
+
+/// Limits a statement to the attempts in parameter `param`: `id:retry_count` keys of active jobs.
+pub(crate) fn attempt_fence(param: u8) -> String {
+    format!(
+        "AND state = 'active' AND (id::text || ':' || retry_count::text) = ANY(${param}::text[])"
+    )
+}
+
+fn fence_if(fenced: bool, param: u8) -> String {
+    match fenced {
+        true => attempt_fence(param),
+        false => String::new(),
+    }
+}
+
+/// `$1` queue, `$2` ids, `$3` output, `$4` attempts when `fenced`. With `include_queued`, jobs not
+/// yet started complete too, and lose any pending dependency. Returns `count` and `ids`.
+pub(crate) fn complete_jobs(
+    schema: &SchemaName,
+    table: &str,
+    include_queued: bool,
+    fenced: bool,
+) -> String {
+    let (blocked, pending, states) = match include_queued {
+        true => ("false", "0", "state < 'completed'"),
+        false => (
+            "blocked",
+            "pending_dependencies",
+            "state = 'active'",
+        ),
+    };
+    let fence = fence_if(fenced, 4);
     format!(
         "WITH results AS (
       UPDATE {schema}.{table}
       SET completed_on = {schema}.job_now(),
         state = 'completed',
-        output = $3::jsonb
+        output = $3::jsonb,
+        blocked = {blocked},
+        pending_dependencies = {pending}
       WHERE name = $1
         AND id = ANY($2::uuid[])
-        AND state = 'active'
-      RETURNING 1
+        AND {states}
+        {fence}
+      RETURNING id
     )
-    SELECT count(*) FROM results"
+    {SETTLED_COUNT_AND_IDS}"
     )
 }
 
-/// `$1` queue, `$2` ids. Returns `count`.
-pub(crate) fn cancel_jobs(schema: &SchemaName, table: &str) -> String {
+/// `$1` queue, `$2` ids, `$3` attempts when `fenced`. Returns `count` and `ids`.
+pub(crate) fn cancel_jobs(schema: &SchemaName, table: &str, fenced: bool) -> String {
+    let fence = fence_if(fenced, 3);
     format!(
         "WITH results AS (
       UPDATE {schema}.{table}
@@ -415,9 +452,10 @@ pub(crate) fn cancel_jobs(schema: &SchemaName, table: &str) -> String {
       WHERE name = $1
         AND id = ANY($2::uuid[])
         AND state < 'completed'
-      RETURNING 1
+        {fence}
+      RETURNING id
     )
-    SELECT count(*) FROM results"
+    {SETTLED_COUNT_AND_IDS}"
     )
 }
 
@@ -463,41 +501,52 @@ pub(crate) fn retry_jobs(schema: &SchemaName, table: &str) -> String {
     )
 }
 
-/// `$1` queue, `$2` ids. Returns `count` and `retained`.
-pub(crate) fn delete_jobs(schema: &SchemaName, table: &str) -> String {
+/// `$1` queue, `$2` ids, `$3` attempts when `fenced`. Returns `count`, `ids` and `retained`.
+pub(crate) fn delete_jobs(schema: &SchemaName, table: &str, fenced: bool) -> String {
+    let fence = fence_if(fenced, 3);
     format!(
         "WITH results AS (
       DELETE FROM {schema}.{table}
       WHERE name = $1
         AND id = ANY($2::uuid[])
-      RETURNING state, completed_on
+        {fence}
+      RETURNING id, state, completed_on
     )
-    SELECT count(*),
+    SELECT count(*), COALESCE(array_agg(id), '{{}}'::uuid[]) AS ids,
       count(*) FILTER (WHERE {RETAINED_STATES}
         AND completed_on <= (SELECT retained_on FROM {schema}.queue WHERE name = $1)) AS retained
     FROM results"
     )
 }
 
-/// `$1` queue, `$2` ids, `$3` output. Moves each job to retry or failed, and copies the failed
-/// ones that have a dead letter queue into it. Returns `count`.
-pub(crate) fn fail_jobs(schema: &SchemaName, table: &str) -> String {
+/// `$1` queue, `$2` ids, `$3` output, `$4` attempts when `fenced`. Moves each job to retry or
+/// failed, and copies the failed ones that have a dead letter queue into it. Returns `count` and
+/// `ids`.
+pub(crate) fn fail_jobs(schema: &SchemaName, table: &str, fenced: bool) -> String {
+    let predicate = format!(
+        "name = $1 AND id = ANY($2::uuid[]) AND state < 'completed' {}",
+        fence_if(fenced, 4)
+    );
     let body = fail_body(
         schema,
         table,
-        "name = $1 AND id = ANY($2::uuid[]) AND state < 'completed'",
+        &predicate,
         "$3::jsonb",
         FailMode::Retry,
     );
-    format!("WITH {body} SELECT count(*) FROM results")
+    format!("WITH {body} {SETTLED_COUNT_AND_IDS}")
 }
 
-/// `$1` queue, `$2` JSON array of `{id, output}`. Completes active jobs, each with its own output.
+/// The per-job input of the `*_with_outputs` statements: the attempt each job was fetched at.
+const OUTPUTS_INPUT: &str = "outputs AS (
+      SELECT * FROM jsonb_to_recordset($2::text::jsonb) AS x (id uuid, retry_count int, output jsonb)
+    )";
+
+/// `$1` queue, `$2` JSON array of `{id, retry_count, output}`. Completes jobs still active under
+/// the attempt given, each with its own output. Returns `count` and `ids`.
 pub(crate) fn complete_jobs_with_outputs(schema: &SchemaName, table: &str) -> String {
     format!(
-        "WITH outputs AS (
-      SELECT id, output FROM jsonb_to_recordset($2::text::jsonb) AS x (id uuid, output jsonb)
-    ),
+        "WITH {OUTPUTS_INPUT},
     results AS (
       UPDATE {schema}.{table} j
       SET completed_on = {schema}.job_now(),
@@ -507,28 +556,24 @@ pub(crate) fn complete_jobs_with_outputs(schema: &SchemaName, table: &str) -> St
       WHERE j.name = $1
         AND j.id = o.id
         AND j.state = 'active'
-      RETURNING 1
+        AND j.retry_count = o.retry_count
+      RETURNING j.id
     )
-    SELECT count(*) FROM results"
+    {SETTLED_COUNT_AND_IDS}"
     )
 }
 
-/// `$1` queue, `$2` JSON array of `{id, output}`. Fails jobs, each with its own output.
+/// `$1` queue, `$2` JSON array of `{id, retry_count, output}`. Fails jobs still active under the
+/// attempt given, each with its own output. Returns `count` and `ids`.
 pub(crate) fn fail_jobs_with_outputs(schema: &SchemaName, table: &str, mode: FailMode) -> String {
     let body = fail_body(
         schema,
         table,
-        "name = $1 AND id IN (SELECT id FROM outputs) AND state < 'completed'",
+        "name = $1 AND (id, retry_count) IN (SELECT id, retry_count FROM outputs) AND state = 'active'",
         "(SELECT o.output FROM outputs o WHERE o.id = deleted_jobs.id)",
         mode,
     );
-    format!(
-        "WITH outputs AS (
-      SELECT id, output FROM jsonb_to_recordset($2::text::jsonb) AS x (id uuid, output jsonb)
-    ),
-    {body}
-    SELECT count(*) FROM results"
-    )
+    format!("WITH {OUTPUTS_INPUT},\n    {body}\n    {SETTLED_COUNT_AND_IDS}")
 }
 
 /// Whether a failure may use the job's remaining retries.
@@ -639,7 +684,8 @@ pub(crate) fn database_epoch_millis(schema: &SchemaName) -> String {
 }
 
 /// `$1` queue, `$2` ids. Refreshes the heartbeat of active jobs. Returns `count`.
-pub(crate) fn touch_jobs(schema: &SchemaName, table: &str) -> String {
+pub(crate) fn touch_jobs(schema: &SchemaName, table: &str, fenced: bool) -> String {
+    let fence = fence_if(fenced, 3);
     format!(
         "WITH results AS (
       UPDATE {schema}.{table}
@@ -647,9 +693,10 @@ pub(crate) fn touch_jobs(schema: &SchemaName, table: &str) -> String {
       WHERE name = $1
         AND id = ANY($2::uuid[])
         AND state = 'active'
-      RETURNING 1
+        {fence}
+      RETURNING id
     )
-    SELECT count(*) FROM results"
+    {SETTLED_COUNT_AND_IDS}"
     )
 }
 

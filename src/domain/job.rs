@@ -4,7 +4,8 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::{Backoff, JobState, QueueName, QueuePolicy};
+use super::{Backoff, JobAttempt, JobState, QueueName, QueuePolicy};
+use crate::signal::JobSignal;
 
 /// A job fetched by a worker.
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +20,7 @@ pub struct Job {
     pub(crate) group_tier: Option<String>,
     /// The trace context its send stored, when telemetry asked for it.
     pub(crate) trace_context: Option<Value>,
+    pub(crate) signal: JobSignal,
 }
 
 impl Job {
@@ -60,6 +62,16 @@ impl Job {
     /// Group tier, when the job's group has one.
     pub fn group_tier(&self) -> Option<&str> {
         self.group_tier.as_deref()
+    }
+
+    /// The signal that trips when the worker gives the job up: see [`JobSignal`].
+    pub fn signal(&self) -> &JobSignal {
+        &self.signal
+    }
+
+    /// The attempt this job was fetched as, for commands fenced to it.
+    pub fn attempt(&self) -> JobAttempt {
+        self.into()
     }
 }
 
@@ -215,6 +227,13 @@ impl JobDetails {
     }
 }
 
+/// Options of [`crate::PgBoss::complete_with`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CompleteOptions {
+    /// Complete jobs that have not started yet too, releasing any dependency they wait on.
+    pub include_queued: bool,
+}
+
 /// Outcome of a command on a set of jobs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandResponse {
@@ -224,6 +243,9 @@ pub struct CommandResponse {
     pub requested: usize,
     /// How many jobs it changed.
     pub affected: u64,
+    /// The ids the statement actually settled, where it reports them: the subset of `jobs` that
+    /// landed.
+    pub settled: Option<Vec<Uuid>>,
 }
 
 impl CommandResponse {
@@ -232,6 +254,15 @@ impl CommandResponse {
             jobs: jobs.to_vec(),
             requested: jobs.len(),
             affected: u64::try_from(affected).unwrap_or_default(),
+            settled: None,
+        }
+    }
+
+    /// A response that reports which ids the statement settled.
+    pub(crate) fn settled(jobs: &[Uuid], affected: i64, settled: Vec<Uuid>) -> Self {
+        Self {
+            settled: Some(settled),
+            ..Self::new(jobs, affected)
         }
     }
 }

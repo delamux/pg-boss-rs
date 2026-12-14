@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     CommandResponse, Error, PgBoss,
     db::safe,
-    domain::{Job, JobResult, QueueName, Settlement, WorkOptions},
+    domain::{Job, JobRefs, JobResult, QueueName, Settlement, WorkOptions},
     plans::jobs::{self as plan, FailMode},
     worker::{Handler, HandlerError, Reply, WorkerHandle},
 };
@@ -142,19 +142,23 @@ impl PgBoss {
         Ok(())
     }
 
-    /// Refreshes the heartbeat of active jobs, so the supervisor does not fail them.
-    pub async fn touch(&self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+    /// Refreshes the heartbeat of active jobs, so the supervisor does not fail them. Given
+    /// [`Job`]s or attempts, it only refreshes jobs still active under the attempt that was
+    /// fetched, and `settled` tells which.
+    pub async fn touch(
+        &self,
+        name: &str,
+        jobs: impl Into<JobRefs>,
+    ) -> Result<CommandResponse, Error> {
+        let jobs = jobs.into();
         let name = QueueName::try_from(name)?;
         let queue = self.queue_cache(&name).await?;
-        let affected: i64 = sqlx::query_scalar(safe(plan::touch_jobs(
+        let sql = plan::touch_jobs(
             self.schema(),
             queue.table(),
-        )))
-        .bind(queue.name().as_str())
-        .bind(ids)
-        .fetch_one(self.pool())
-        .await?;
-        Ok(CommandResponse::new(ids, affected))
+            jobs.fence().is_some(),
+        );
+        self.settle_command(sql, &queue, &jobs, None).await
     }
 
     pub(crate) async fn next_deferred_delay(&self, name: &QueueName) -> Option<Duration> {

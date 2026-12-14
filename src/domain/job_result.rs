@@ -52,7 +52,7 @@ impl JobResult {
 }
 
 /// A batch split by outcome, each entry the `{id, output}` the settle statements read.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Settlement {
     pub(crate) completed: Vec<Value>,
     pub(crate) failed: Vec<Value>,
@@ -76,7 +76,7 @@ impl Settlement {
             Self::default(),
             |mut settlement, job| {
                 let entry =
-                    |output: Option<Value>| json!({"id": job.id(), "output": output_value(output)});
+                    |output: Option<Value>| json!({"id": job.id(), "retry_count": job.retry_count(), "output": output_value(output)});
                 match outcomes.get(&job.id()).cloned().unwrap_or_else(missing) {
                     JobOutcome::Completed(output) => settlement.completed.push(entry(output)),
                     JobOutcome::Failed(output) => settlement.failed.push(entry(output)),

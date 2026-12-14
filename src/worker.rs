@@ -11,11 +11,13 @@ use tokio::{sync::watch, task::JoinHandle, time::Instant};
 use uuid::Uuid;
 
 use crate::{
-    PgBoss,
+    Error, PgBoss,
     domain::{
-        FetchOptions, Job, JobResult, LocalGroups, QueueName, Settlement, WarningType, WorkOptions,
+        FetchOptions, Job, JobAttempt, JobRefs, JobResult, LocalGroups, QueueName, Settlement,
+        WarningType, WorkOptions,
     },
     events::WorkerState,
+    signal::{BatchSignal, CancelReason, JobSignal},
 };
 
 /// Job ids a handler overrun warning lists.
@@ -23,6 +25,8 @@ const OVERRUN_SAMPLE_JOBS: usize = 10;
 /// Least time between two written handler overrun warnings of one queue.
 const OVERRUN_WRITE_EVERY: Duration = Duration::from_secs(60);
 const MIN_SLEEP: Duration = Duration::from_millis(100);
+/// Waits before a settle that lost its connection runs again, once each.
+const SETTLE_RETRY_DELAYS: [Duration; 2] = [Duration::from_millis(250), Duration::from_secs(1)];
 const ERROR_NAME: &str = "Error";
 
 /// Error a job handler returns to fail its jobs.
@@ -52,8 +56,8 @@ pub(crate) struct WorkerHandle {
     in_flight: InFlight,
 }
 
-/// Ids of the jobs a handle's loops hold, for a stop past its deadline to fail.
-type InFlight = Arc<Mutex<std::collections::HashSet<Uuid>>>;
+/// The jobs a handle's loops hold and their signals, for a stop past its deadline to fail.
+type InFlight = Arc<Mutex<std::collections::HashMap<JobAttempt, JobSignal>>>;
 
 /// Output a job gets when a stop's deadline passes while its handler runs.
 const SHUTDOWN_MESSAGE: &str = "pg-boss shut down while active";
@@ -121,14 +125,21 @@ impl WorkerHandle {
         if in_time {
             return;
         }
-        let held: Vec<Uuid> = self
+        let held: Vec<JobAttempt> = self
             .in_flight
             .lock()
-            .map(|held| held.iter().copied().collect())
+            .map(|held| {
+                held.iter()
+                    .map(|(attempt, signal)| {
+                        signal.cancel(CancelReason::Shutdown);
+                        *attempt
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         if !held.is_empty() {
             let output = error_output(SHUTDOWN_MESSAGE);
-            if let Err(error) = boss.fail(self.name.as_str(), &held, Some(output)).await {
+            if let Err(error) = boss.fail(self.name.as_str(), held, Some(output)).await {
                 tracing::error!(%error, queue = %self.name, "failing jobs held at shutdown failed");
             }
         }
@@ -270,7 +281,9 @@ impl Worker {
         events.leave(key);
     }
 
-    async fn process(&self, jobs: Vec<Job>) {
+    async fn process(&self, mut jobs: Vec<Job>) {
+        let signal = BatchSignal::default();
+        jobs.iter_mut().for_each(|job| job.signal = signal.job());
         let ids: Vec<Uuid> = jobs.iter().map(Job::id).collect();
         let limit = jobs.iter().map(Job::expire_in).max().unwrap_or_default();
         let heartbeat = jobs
@@ -279,14 +292,19 @@ impl Worker {
             .min()
             .map(|interval| {
                 self.spawn_heartbeat(
-                    ids.clone(),
+                    &jobs,
                     self.options.heartbeat_refresh.unwrap_or(interval / 2),
                 )
             });
 
         let batch = jobs.clone();
+        let attempts = JobRefs::from(&batch);
         if let Ok(mut held) = self.in_flight.lock() {
-            held.extend(ids.iter().copied());
+            held.extend(
+                batch
+                    .iter()
+                    .map(|job| (job.attempt(), job.signal().clone())),
+            );
         }
         self.boss.spy_on(&self.name, &ids).await;
         let began = Instant::now();
@@ -302,6 +320,7 @@ impl Worker {
                 "handler panicked: {join_error}"
             ))),
             Err(_) => {
+                signal.cancel(CancelReason::Timeout);
                 running.abort();
                 self.warn_overrun(&ids, limit).await;
                 Err(error_output(&format!(
@@ -326,10 +345,15 @@ impl Worker {
                 Ok(Reply::Batch(output)) => {
                     let output = single.then_some(output).filter(|value| !value.is_null());
                     (
-                        self.boss
-                            .complete(self.name.as_str(), &ids, output)
-                            .await
-                            .map(drop),
+                        settle_retrying(|| {
+                            self.boss.complete(
+                                self.name.as_str(),
+                                attempts.clone(),
+                                output.clone(),
+                            )
+                        })
+                        .await
+                        .map(drop),
                         0,
                     )
                 }
@@ -338,15 +362,23 @@ impl Worker {
                     let settlement = Settlement::of(&batch, results);
                     let failures = settlement.failures();
                     (
-                        self.boss.settle_per_job(&self.name, settlement).await,
+                        settle_retrying(|| {
+                            self.boss.settle_per_job(&self.name, settlement.clone())
+                        })
+                        .await,
                         failures,
                     )
                 }
                 Err(output) => (
-                    self.boss
-                        .fail(self.name.as_str(), &ids, output)
-                        .await
-                        .map(drop),
+                    settle_retrying(|| {
+                        self.boss.fail(
+                            self.name.as_str(),
+                            attempts.clone(),
+                            output.clone(),
+                        )
+                    })
+                    .await
+                    .map(drop),
                     ids.len(),
                 ),
             }
@@ -357,8 +389,8 @@ impl Worker {
             self.boss.event_bus().error("worker", &error);
         }
         if let Ok(mut held) = self.in_flight.lock() {
-            ids.iter().for_each(|id| {
-                held.remove(id);
+            batch.iter().for_each(|job| {
+                held.remove(&job.attempt());
             });
         }
         self.boss.spy_on(&self.name, &ids).await;
@@ -413,19 +445,62 @@ impl Worker {
         }
     }
 
-    fn spawn_heartbeat(&self, ids: Vec<Uuid>, every: Duration) -> JoinHandle<()> {
+    /// Refreshes the batch's heartbeats, fenced to the attempts fetched. A job the refresh did
+    /// not reach is no longer active under this worker's claim, so its signal trips; the rest of
+    /// the batch runs on.
+    fn spawn_heartbeat(&self, jobs: &[Job], every: Duration) -> JoinHandle<()> {
         let boss = self.boss.clone();
         let name = self.name.clone();
         let every = every.max(MIN_SLEEP);
+        let claims: Vec<(JobAttempt, JobSignal)> = jobs
+            .iter()
+            .map(|job| (job.attempt(), job.signal().clone()))
+            .collect();
         tokio::spawn(async move {
             let mut ticks = tokio::time::interval_at(Instant::now() + every, every);
             loop {
                 ticks.tick().await;
-                if let Err(error) = boss.touch(name.as_str(), &ids).await {
-                    boss.event_bus().error("worker", &error);
+                let held: Vec<JobAttempt> = claims
+                    .iter()
+                    .filter(|(_, signal)| !signal.is_cancelled())
+                    .map(|(attempt, _)| *attempt)
+                    .collect();
+                if held.is_empty() {
+                    continue;
+                }
+                match boss.touch(name.as_str(), held).await {
+                    Ok(touched) => {
+                        let refreshed = touched.settled.unwrap_or_default();
+                        claims
+                            .iter()
+                            .filter(|(attempt, signal)| {
+                                !signal.is_cancelled() && !refreshed.contains(&attempt.id)
+                            })
+                            .for_each(|(_, signal)| signal.cancel(CancelReason::ClaimLost));
+                    }
+                    // A heartbeat that could not run says nothing about the claims.
+                    Err(error) => boss.event_bus().error("worker", &error),
                 }
             }
         })
+    }
+}
+
+/// Runs a settle, again after a short wait when it failed because the connection went away.
+async fn settle_retrying<T, F, Fut>(mut settle: F) -> Result<T, Error>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, Error>>,
+{
+    let mut delays = SETTLE_RETRY_DELAYS.iter();
+    loop {
+        match settle().await {
+            Err(error) if error.is_connection() => match delays.next() {
+                Some(delay) => tokio::time::sleep(*delay).await,
+                None => return Err(error),
+            },
+            settled => return settled,
+        }
     }
 }
 

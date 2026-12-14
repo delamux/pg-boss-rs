@@ -7,8 +7,9 @@ use crate::{
     Error, PgBoss,
     db::safe,
     domain::{
-        CommandResponse, FetchOptions, GroupConcurrency, Job, JobDetails, JobFilter, Queue,
-        QueueName, QueuePolicy, SendOptions, StartAfter, debounce_delay_seconds, output_value,
+        CommandResponse, CompleteOptions, FetchOptions, GroupConcurrency, Job, JobDetails,
+        JobFilter, JobRefs, Queue, QueueName, QueuePolicy, SendOptions, StartAfter,
+        debounce_delay_seconds, output_value,
     },
     plans::jobs::{self as plan, Fetch},
     rows::{JobDetailsRow, JobRow},
@@ -218,73 +219,135 @@ impl PgBoss {
     }
 
     /// Marks active jobs as completed, storing `output` on them.
+    ///
+    /// Given [`Job`]s or [`JobAttempt`](crate::JobAttempt)s rather than ids, it only completes
+    /// jobs still active under the attempt that was fetched.
     pub async fn complete(
         &self,
         name: &str,
-        ids: &[Uuid],
+        jobs: impl Into<JobRefs>,
         output: impl Into<Option<Value>>,
     ) -> Result<CommandResponse, Error> {
+        self.complete_with(
+            name,
+            jobs,
+            output,
+            CompleteOptions::default(),
+        )
+        .await
+    }
+
+    /// Like [`PgBoss::complete`], with options: `include_queued` completes jobs that have not
+    /// started yet too.
+    pub async fn complete_with(
+        &self,
+        name: &str,
+        jobs: impl Into<JobRefs>,
+        output: impl Into<Option<Value>>,
+        options: CompleteOptions,
+    ) -> Result<CommandResponse, Error> {
+        let jobs = jobs.into();
         let queue = self.queue_for(name).await?;
         let output = output_value(output.into());
+        let ids = jobs.ids();
         self.telemetry()
             .settle(
                 Operation::Complete,
                 queue.name().as_str(),
-                ids,
-                || async {
-                    let affected: i64 = sqlx::query_scalar(safe(plan::complete_jobs(
+                &ids,
+                || {
+                    let sql = plan::complete_jobs(
                         self.schema(),
                         queue.table(),
-                    )))
-                    .bind(queue.name().as_str())
-                    .bind(ids)
-                    .bind(output)
-                    .fetch_one(self.pool())
-                    .await?;
-                    Ok(CommandResponse::new(ids, affected))
+                        options.include_queued,
+                        jobs.fence().is_some(),
+                    );
+                    self.settle_command(sql, &queue, &jobs, Some(output))
                 },
             )
             .await
     }
 
     /// Fails jobs: each is retried while it has retries left, and is otherwise failed and copied
-    /// to its dead letter queue.
+    /// to its dead letter queue. Given [`Job`]s or attempts, it is fenced like
+    /// [`PgBoss::complete`].
     pub async fn fail(
         &self,
         name: &str,
-        ids: &[Uuid],
+        jobs: impl Into<JobRefs>,
         output: impl Into<Option<Value>>,
     ) -> Result<CommandResponse, Error> {
+        let jobs = jobs.into();
         let queue = self.queue_for(name).await?;
         let output = output_value(output.into());
+        let ids = jobs.ids();
         self.telemetry()
             .settle(
                 Operation::Fail,
                 queue.name().as_str(),
-                ids,
-                || async {
-                    let affected: i64 = sqlx::query_scalar(safe(plan::fail_jobs(
+                &ids,
+                || {
+                    let sql = plan::fail_jobs(
                         self.schema(),
                         queue.table(),
-                    )))
-                    .bind(queue.name().as_str())
-                    .bind(ids)
-                    .bind(output)
-                    .fetch_one(self.pool())
-                    .await?;
-                    Ok(CommandResponse::new(ids, affected))
+                        jobs.fence().is_some(),
+                    );
+                    self.settle_command(sql, &queue, &jobs, Some(output))
                 },
             )
             .await
     }
 
-    /// Cancels jobs that have not finished.
-    pub async fn cancel(&self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+    /// Cancels jobs that have not finished. Given [`Job`]s or attempts, it is fenced like
+    /// [`PgBoss::complete`].
+    pub async fn cancel(
+        &self,
+        name: &str,
+        jobs: impl Into<JobRefs>,
+    ) -> Result<CommandResponse, Error> {
+        let jobs = jobs.into();
+        let ids = jobs.ids();
         self.telemetry()
-            .settle(Operation::Cancel, name, ids, || {
-                self.count_command(name, ids, plan::cancel_jobs)
-            })
+            .settle(
+                Operation::Cancel,
+                name,
+                &ids,
+                || async {
+                    let queue = self.queue_for(name).await?;
+                    let sql = plan::cancel_jobs(
+                        self.schema(),
+                        queue.table(),
+                        jobs.fence().is_some(),
+                    );
+                    self.settle_command(sql, &queue, &jobs, None).await
+                },
+            )
             .await
+    }
+
+    /// Runs a settle statement, binding `$1` queue, `$2` ids, the output when there is one, and
+    /// the attempt fence last.
+    pub(crate) async fn settle_command(
+        &self,
+        sql: String,
+        queue: &Queue,
+        jobs: &JobRefs,
+        output: Option<Option<Value>>,
+    ) -> Result<CommandResponse, Error> {
+        let ids = jobs.ids();
+        let mut query = sqlx::query_as::<_, (i64, Vec<Uuid>)>(safe(sql))
+            .bind(queue.name().as_str())
+            .bind(&ids);
+        if let Some(output) = output {
+            query = query.bind(output);
+        }
+        if let Some(fence) = jobs.fence() {
+            query = query.bind(fence);
+        }
+        let (affected, settled) = query.fetch_one(self.pool()).await?;
+        Ok(CommandResponse::settled(
+            &ids, affected, settled,
+        ))
     }
 
     /// Moves failed jobs back to retry, granting each one more retry.
@@ -306,21 +369,40 @@ impl PgBoss {
         Ok(CommandResponse::new(ids, affected))
     }
 
-    /// Deletes jobs, whatever their state.
-    pub async fn delete_job(&self, name: &str, ids: &[Uuid]) -> Result<CommandResponse, Error> {
+    /// Deletes jobs, whatever their state. Given [`Job`]s or attempts, it only deletes jobs
+    /// still active under the attempt that was fetched.
+    pub async fn delete_job(
+        &self,
+        name: &str,
+        jobs: impl Into<JobRefs>,
+    ) -> Result<CommandResponse, Error> {
+        let jobs = jobs.into();
+        let ids = jobs.ids();
         self.telemetry()
-            .settle(Operation::Delete, name, ids, || async {
-                let queue = self.queue_for(name).await?;
-                let (affected, retained) = self
-                    .counted_with_retained(
-                        &queue,
-                        ids,
-                        plan::delete_jobs(self.schema(), queue.table()),
-                    )
-                    .await?;
-                self.reduce_retained(&queue, retained, retained).await?;
-                Ok(CommandResponse::new(ids, affected))
-            })
+            .settle(
+                Operation::Delete,
+                name,
+                &ids,
+                || async {
+                    let queue = self.queue_for(name).await?;
+                    let sql = plan::delete_jobs(
+                        self.schema(),
+                        queue.table(),
+                        jobs.fence().is_some(),
+                    );
+                    let mut query = sqlx::query_as::<_, (i64, Vec<Uuid>, i64)>(safe(sql))
+                        .bind(queue.name().as_str())
+                        .bind(&ids);
+                    if let Some(fence) = jobs.fence() {
+                        query = query.bind(fence);
+                    }
+                    let (affected, settled, retained) = query.fetch_one(self.pool()).await?;
+                    self.reduce_retained(&queue, retained, retained).await?;
+                    Ok(CommandResponse::settled(
+                        &ids, affected, settled,
+                    ))
+                },
+            )
             .await
     }
 

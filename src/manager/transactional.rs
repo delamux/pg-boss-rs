@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::{
     Error, PgBoss,
     db::safe,
-    domain::{Job, QueueName, WorkOptions, output_value},
+    domain::{Job, JobRefs, QueueName, WorkOptions, output_value},
     plans::jobs as plan,
     worker::{HandlerError, Reply},
 };
@@ -81,7 +81,8 @@ impl PgBoss {
             true => None,
             false => self.transaction_timeout_setting().await?,
         };
-        let ids: Vec<Uuid> = jobs.iter().map(Job::id).collect();
+        let attempts = JobRefs::from(&jobs);
+        let ids = attempts.ids();
         let mut transaction = self.pool().begin().await?;
         if let Some(setting) = setting {
             apply_timeout(&mut transaction, setting, bound).await?;
@@ -91,15 +92,25 @@ impl PgBoss {
             .then_some(output)
             .and_then(|output| output_value(Some(output)));
         let cached = self.queue_cache(queue).await?;
-        sqlx::query(safe(plan::complete_jobs(
+        let completed: i64 = sqlx::query_scalar(safe(plan::complete_jobs(
             self.schema(),
             cached.table(),
+            false,
+            true,
         )))
         .bind(queue.as_str())
         .bind(&ids)
         .bind(output)
-        .execute(&mut *transaction)
+        .bind(attempts.fence())
+        .fetch_one(&mut *transaction)
         .await?;
+        let lost = ids
+            .len()
+            .saturating_sub(usize::try_from(completed).unwrap_or_default());
+        if lost > 0 {
+            // Dropping the transaction rolls the handler's writes back.
+            return Err(claim_lost_message(lost, ids.len()).into());
+        }
         transaction.commit().await?;
         Ok(Reply::Committed)
     }
@@ -134,4 +145,14 @@ async fn apply_timeout(
     .await
     .map(drop)
     .map_err(Error::from)
+}
+
+/// Why a transactional batch rolled back when some of its claims were gone at completion.
+fn claim_lost_message(lost: usize, total: usize) -> String {
+    format!(
+        "{lost} of {total} job(s) were no longer claimed by this worker when the handler returned, \
+so the transaction was rolled back. Something took the claim away: expiration, a heartbeat the \
+database stopped seeing, an operator's cancel() or fail(), another instance's supervisor, or SQL \
+of the handler's own that settled the job"
+    )
 }

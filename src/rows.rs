@@ -102,6 +102,7 @@ impl TryFrom<JobRow> for Job {
             group_id: row.group_id,
             group_tier: row.group_tier,
             trace_context: row.trace_context,
+            signal: Default::default(),
         })
     }
 }

@@ -18,6 +18,7 @@ mod nurse;
 mod plans;
 mod registrar;
 mod rows;
+mod signal;
 mod spy;
 mod supervisor;
 mod telemetry;
@@ -28,14 +29,15 @@ mod worker;
 pub use client::{PgBoss, PgBossBuilder};
 pub use domain::StopOptions;
 pub use domain::{
-    Backoff, CommandResponse, CronExpression, DependencyRef, EventName, FetchOptions,
-    FetchOptionsBuilder, FindJobs, FindJobsBuilder, FlowJob, GroupConcurrency, Job, JobDetails,
-    JobGroup, JobOutcome, JobResult, JobSource, JobState, JobTarget, JobUpdate, JobUpdateBuilder,
-    KeyMatch, MissedPolicy, Patch, Queue, QueueCounts, QueueName, QueueOptions,
-    QueueOptionsBuilder, QueuePolicy, RecurrenceRule, RedriveOptions, RedriveOptionsBuilder,
-    RedrivePreview, Schedule, ScheduleKind, ScheduleOptions, ScheduleOptionsBuilder,
-    SchedulePrecision, SchemaName, SendOptions, SendOptionsBuilder, StartAfter, Subscription,
-    UpdateQueueOptions, UpdateQueueOptionsBuilder, UpsertResult, WorkOptions, WorkOptionsBuilder,
+    Backoff, CommandResponse, CompleteOptions, CronExpression, DependencyRef, EventName,
+    FetchOptions, FetchOptionsBuilder, FindJobs, FindJobsBuilder, FlowJob, GroupConcurrency, Job,
+    JobAttempt, JobDetails, JobGroup, JobOutcome, JobRefs, JobResult, JobSource, JobState,
+    JobTarget, JobUpdate, JobUpdateBuilder, KeyMatch, MissedPolicy, Patch, Queue, QueueCounts,
+    QueueName, QueueOptions, QueueOptionsBuilder, QueuePolicy, RecurrenceRule, RedriveOptions,
+    RedriveOptionsBuilder, RedrivePreview, Schedule, ScheduleKind, ScheduleOptions,
+    ScheduleOptionsBuilder, SchedulePrecision, SchemaName, SendOptions, SendOptionsBuilder,
+    StartAfter, Subscription, UpdateQueueOptions, UpdateQueueOptionsBuilder, UpsertResult,
+    WorkOptions, WorkOptionsBuilder,
 };
 pub use domain::{BamEntriesQuery, BamEntry, BamStatus, BamStatusSummary, UnknownBamStatus};
 pub use domain::{
@@ -52,6 +54,7 @@ pub use drain::DrainResult;
 pub use error::Error;
 pub use events::{Event, WipData, WorkerState};
 pub use manager::JobTransaction;
+pub use signal::{CancelReason, JobSignal};
 pub use spy::{JobSpy, SpyJob, SpyState};
 #[cfg(feature = "opentelemetry")]
 pub use telemetry::TelemetryOptions;

@@ -114,3 +114,45 @@ async fn an_error_rolls_the_writes_back_and_fails_the_job() {
         json!("refused")
     );
 }
+
+#[tokio::test]
+async fn a_claim_lost_before_completion_rolls_the_writes_back() {
+    let schema = "tx_claim_lost";
+    let boss = boss_with_queue(schema).await;
+    let id = boss
+        .send("q", None, SendOptions::default())
+        .await
+        .unwrap()
+        .unwrap();
+    let canceller = boss.clone();
+    boss.work_transactional(
+        "q",
+        WorkOptions::default(),
+        move |jobs, mut tx| {
+            let canceller = canceller.clone();
+            async move {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "INSERT INTO {schema}.ledger VALUES ('lost')"
+                )))
+                .execute(&mut *tx)
+                .await?;
+                canceller.cancel("q", &[jobs[0].id()]).await?;
+                Ok((tx, Value::Null))
+            }
+        },
+    )
+    .await
+    .unwrap();
+
+    let cancelled = common::eventually(Duration::from_secs(5), || async {
+        boss.get_job_by_id("q", id)
+            .await
+            .unwrap()
+            .is_some_and(|job| job.state() == JobState::Cancelled)
+    })
+    .await;
+    assert!(cancelled);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    boss.stop().await.unwrap();
+    assert!(ledger(schema).await.is_empty());
+}

@@ -11,9 +11,49 @@ pg-boss-rs covers pg-boss 12.42.0 end to end: jobs, queue policies, workers, flo
 
 ## Phase 1: remaining parity with pg-boss
 
-- [ ] Per-job cancellation token, tripped by the handler timeout and by a lost claim in the heartbeat (upstream `job.signal`). Today the handler task is aborted at the deadline.
+A behavioural audit against pg-boss 12.42.0 found these runtime gaps, most important first.
+
+Correctness and interoperability:
+
+- [x] Per-job cancellation signal (`job.signal()`), tripped by the handler timeout, by a stop past its grace period, and by a lost claim in the heartbeat
+- [x] Attempt fencing: `JobAttempt`, commands taking `Job`s or attempts, `CommandResponse::settled`, fenced worker settles and heartbeats, fenced transactional completion that rolls back when a claim is gone
+- [x] Settle retries on connection errors (250 ms, then 1 s)
+- [x] `complete_with` and `CompleteOptions::include_queued`
+- [ ] Caller-supplied connection or transaction for send, insert, fetch, complete, fail, cancel, update, upsert, flows and schedules (upstream `ConnectionOptions.db`)
+- [ ] Clean up `job_dependency` rows whose jobs were deleted
+- [ ] Group concurrency re-checked after fetch, the excess handed back, and the window/hop fetch for large backlogs
+- [ ] Scheduled jobs: throttle slot pinned to the occurrence time, `singleton_next_slot`, send-it bridge rows and drain for Node instances older than 12.40, `schedule()` checks
+- [ ] `update()` sends NOTIFY
+- [ ] `upsert()` in one transaction with retries on serialization failure
+
+Lifecycle, LISTEN and events:
+
+- [ ] LISTEN/NOTIFY: exponential backoff, `listen_notify_unavailable` warning, forced fetch after reconnect, heartbeat, `Listening { attempts }`
+- [ ] Start retries (`StartOptions.attempts`), `start_retry` and `schema_newer` warnings, serialized start/stop, stop guarded when already stopped
+- [ ] `Event::Bam`
+- [ ] `Event::Warning` carries its data
+
+API options and methods:
+
+- [ ] `work` with job details (`include_metadata`)
+- [ ] `burst_when_ready_exceeds`
+- [ ] `supervise(name, reindex options)`
+- [ ] `delete_all_jobs()` with no name, and truncation for partitioned queues
+- [ ] Instance registry: crash recount, worker fold, metrics, config labels
+- [ ] Queue fields: deltas, wait and run bins, `ready_oldest_seconds`, `singletons_active`, `table`
+- [ ] Job details: `blocked`, `blocking`, `pending_dependencies`
+- [ ] `get_queues(names)`, `off_work` without waiting, `notify_worker` by worker id, schedule key filters
+
+Behaviour and validation:
+
+- [ ] `slow_query` warnings around every maintenance statement
+- [ ] Only the cron claim holder ticks second-precision schedules
+- [ ] Claim timers anchored to the claim, and monitor `trueUp`
+- [ ] Option checks: `bam_interval` at least 10 s, `clock_monitor_interval` 1 to 600 s, fractional percentiles
+
+Telemetry and tests:
+
 - [ ] `send` span for jobs created by the scheduler, and per-job settle spans
-- [ ] `trueUp` of the monitor backoff interval
 - [ ] Integration test for the `IndexBloat` warning
 - [ ] Injectable `Clock` for time-dependent tests
 
@@ -40,6 +80,7 @@ pg-boss-rs covers pg-boss 12.42.0 end to end: jobs, queue policies, workers, flo
 
 ## Open questions
 
+- chrono and chrono-tz are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0555, ignored in `deny.toml` for now). Moving to jiff changes the public timestamp types and needs croner and rrule alternatives.
 - Whether the typed API replaces or sits beside the `Value` API (proposal: beside it).
 - The crate name on crates.io: `pg-boss` may clash with the original project's name.
 - The xmin horizon test assumes its transaction is the oldest on the server, so CI needs a dedicated database.

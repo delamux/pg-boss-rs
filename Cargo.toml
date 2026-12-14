@@ -24,10 +24,19 @@ tracing = "0.1.44"
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 opentelemetry = { version = "0.33.1", optional = true, default-features = false, features = ["trace", "metrics"] }
 tokio-util = "0.7"
+metrics = { version = "0.24", optional = true }
 
 [dev-dependencies]
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
 opentelemetry_sdk = { version = "0.33", features = ["testing"] }
+criterion = { version = "0.7", features = ["async_tokio"] }
+metrics-util = { version = "0.20", features = ["debugging"] }
+metrics = "0.24"
 
 [features]
 opentelemetry = ["dep:opentelemetry"]
+metrics = ["dep:metrics"]
+
+[[bench]]
+name = "queue"
+harness = false

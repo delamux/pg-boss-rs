@@ -26,4 +26,6 @@ Compatible with pg-boss 12.42.0, schema version 49.
 - Typed API: `send_typed`, `work_typed`, `TypedJob` and `Job::data_as`.
 - Middleware around handlers: `middleware::Stack`, `Middleware`, `from_fn` and `Tracing`.
 - Examples: basic, typed, flows, cron, shutdown and transactional.
+- `metrics` feature: the messaging metrics through the `metrics` facade.
+- Criterion benchmarks: `cargo bench --bench queue`.
 - CI: fmt, clippy, tests on Postgres 18, MSRV 1.94, docs, cargo-deny and cargo-audit.

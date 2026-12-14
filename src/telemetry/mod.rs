@@ -3,6 +3,8 @@
 //! records nothing.
 
 pub(crate) mod conventions;
+#[cfg(feature = "metrics")]
+mod metrics;
 #[cfg(feature = "opentelemetry")]
 mod otel;
 
@@ -71,6 +73,10 @@ impl Telemetry {
 
     /// Reports `pgboss.queue.jobs` from these queues until [`Telemetry::unobserve_queues`].
     pub(crate) fn observe_queues(&self, _queues: &[Queue]) {
+        #[cfg(feature = "metrics")]
+        _queues
+            .iter()
+            .for_each(|queue| metrics::queue_jobs(queue.name().as_str(), &queue.counts()));
         #[cfg(feature = "opentelemetry")]
         if let Some(otel) = &self.otel {
             otel.observe_queues(
@@ -92,6 +98,39 @@ impl Telemetry {
     /// Runs a job-creating operation in a PRODUCER span and hands it the trace context to store
     /// on each job, or `None` when there is nothing to propagate.
     pub(crate) async fn send<T, F, Fut>(
+        &self,
+        operation: Operation,
+        destination: Option<&str>,
+        attempted: Attempted<T>,
+        ids_of: fn(&T) -> Vec<Uuid>,
+        send: F,
+    ) -> Result<T, Error>
+    where
+        F: FnOnce(Option<Value>) -> Fut,
+        Fut: Future<Output = Result<T, Error>>,
+    {
+        #[cfg(feature = "metrics")]
+        let started = std::time::Instant::now();
+        let result = self
+            .send_traced(
+                operation,
+                destination,
+                attempted,
+                ids_of,
+                send,
+            )
+            .await;
+        #[cfg(feature = "metrics")]
+        metrics::sent(
+            operation,
+            destination,
+            result.as_ref().ok().map(|sent| ids_of(sent).len()),
+            started.elapsed(),
+        );
+        result
+    }
+
+    async fn send_traced<T, F, Fut>(
         &self,
         operation: Operation,
         destination: Option<&str>,
@@ -146,6 +185,8 @@ impl Telemetry {
     /// Counts jobs a worker claimed. A worker's own fetch has no span: it polls on a timer, and a
     /// span per empty poll would bury the traces that matter.
     pub(crate) fn consumed(&self, _destination: &str, _count: usize) {
+        #[cfg(feature = "metrics")]
+        metrics::consumed(_destination, _count);
         #[cfg(feature = "opentelemetry")]
         if let Some(otel) = &self.otel {
             otel.consumed(_destination, _count);
@@ -155,6 +196,11 @@ impl Telemetry {
     /// Starts the span a worker's batch is processed in.
     pub(crate) fn process(&self, _destination: &str, _jobs: &[Job]) -> Process {
         Process {
+            #[cfg(feature = "metrics")]
+            metrics: (
+                _destination.to_string(),
+                std::time::Instant::now(),
+            ),
             #[cfg(feature = "opentelemetry")]
             otel: self
                 .otel
@@ -165,6 +211,32 @@ impl Telemetry {
 
     /// Wraps a call that settles or removes jobs in a CLIENT span.
     pub(crate) async fn settle<T, F, Fut>(
+        &self,
+        operation: Operation,
+        destination: &str,
+        ids: &[Uuid],
+        settle: F,
+    ) -> Result<T, Error>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<T, Error>>,
+    {
+        #[cfg(feature = "metrics")]
+        let started = std::time::Instant::now();
+        let result = self
+            .settle_traced(operation, destination, ids, settle)
+            .await;
+        #[cfg(feature = "metrics")]
+        metrics::settled(
+            operation,
+            destination,
+            started.elapsed(),
+            result.is_err(),
+        );
+        result
+    }
+
+    async fn settle_traced<T, F, Fut>(
         &self,
         operation: Operation,
         destination: &str,
@@ -186,6 +258,8 @@ impl Telemetry {
 
 /// A batch being processed, traced while telemetry is on.
 pub(crate) struct Process {
+    #[cfg(feature = "metrics")]
+    metrics: (String, std::time::Instant),
     #[cfg(feature = "opentelemetry")]
     otel: Option<otel::OtelProcess>,
 }
@@ -208,6 +282,12 @@ impl Process {
 
     /// Ends the span, with the batch's failure message when it failed.
     pub(crate) fn finish(self, _failure: Option<String>) {
+        #[cfg(feature = "metrics")]
+        metrics::processed(
+            &self.metrics.0,
+            self.metrics.1.elapsed(),
+            _failure.is_some(),
+        );
         #[cfg(feature = "opentelemetry")]
         if let Some(otel) = self.otel {
             otel.finish(_failure);

@@ -54,6 +54,7 @@ More in [`examples/`](examples): `basic`, `typed` (serde and middleware), `flows
 | Feature | What it adds |
 |---|---|
 | `opentelemetry` | Producer, receive, process and settle spans, trace context propagation through the `trace_context` column, and the messaging metrics |
+| `metrics` | The same messaging metrics through the [`metrics`](https://crates.io/crates/metrics) facade, for any exporter such as Prometheus, without OpenTelemetry |
 
 ## Development
 
@@ -64,6 +65,8 @@ cargo test --all-features
 ```
 
 Set `PGBOSS_TEST_URL` to use another database.
+
+Benchmarks run against the same database with `cargo bench --bench queue`: `send`, `insert_100`, `fetch_and_complete` and a worker draining 1,000 jobs.
 
 ## Versioning
 

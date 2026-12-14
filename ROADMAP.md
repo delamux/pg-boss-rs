@@ -66,8 +66,9 @@ Telemetry and tests:
 
 ## Phase 3: production and publishing
 
-- [ ] Throughput and latency benchmarks (criterion), compared with pg-boss on Node.js
-- [ ] `metrics` feature that does not require OpenTelemetry
+- [x] Throughput and latency benchmarks (criterion)
+- [ ] The same benchmarks against pg-boss on Node.js
+- [x] `metrics` feature that does not require OpenTelemetry
 - [ ] Per-queue rate limit (jobs per second)
 - [x] CHANGELOG and semver policy
 - [ ] 0.1.0 on crates.io (needs the crate name decided)

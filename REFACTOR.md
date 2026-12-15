@@ -223,7 +223,7 @@ Ground rules for every item:
 
 ## 5. Module boundaries: domain, adapters, shared
 
-### 5.1 Domain ports, not engine names — [ ]
+### 5.1 Domain ports, not engine names — [x]
 
 - **Now:** the domain already owns its types and ports:
   - `Timestamp` and `TimeZone` are value objects;
@@ -240,6 +240,12 @@ Ground rules for every item:
   port if the architecture test pins it.
 - **Done when:** the architecture test (5.5) allows `domain → adapters` only through the named
   port aliases.
+- **Done as:** `domain/engines.rs` is the one domain file that names `crate::adapters`. It
+  re-exports `CronEngine`, `RuleEngine` and the `calendar` adapter. `time.rs`, `schedule.rs` and
+  `recurrence.rs` go through it.
+- **Not done:** a `dyn Recurrence` behind the domain types. `RecurrenceRule` and `Schedule` derive
+  `Eq`/`Hash`/`Clone` over the engine, so dynamic dispatch would mean hand-written equality for
+  no gain: the engines are already our own adapter types, and no library type reaches the domain.
 
 ### 5.2 `Job` depends on the runtime — [ ]
 

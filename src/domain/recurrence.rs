@@ -1,7 +1,7 @@
 //! iCalendar recurrence rules (RFC 5545), the other kind of schedule beside cron.
 
-use super::{TimeZone, Timestamp};
-use crate::{Error, adapters::RuleEngine};
+use super::{TimeZone, Timestamp, engines::RuleEngine};
+use crate::Error;
 
 const PROPERTIES: [&str; 4] = ["DTSTART", "RRULE", "RDATE", "EXDATE"];
 

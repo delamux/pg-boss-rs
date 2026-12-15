@@ -12,10 +12,8 @@ use std::{
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-use crate::{
-    Error,
-    adapters::time::{self as adapter, Zone},
-};
+use super::engines::calendar::{self as adapter, Zone};
+use crate::Error;
 
 const MICROS_PER_SECOND: i64 = 1_000_000;
 const MICROS_PER_MILLI: i64 = 1_000;

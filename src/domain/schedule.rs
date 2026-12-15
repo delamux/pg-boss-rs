@@ -2,11 +2,12 @@ use std::{str::FromStr, time::Duration};
 
 use serde_json::{Value, json};
 
+use super::engines::CronEngine;
 use super::{
     JobId, QueueName, Recurrence, RecurrenceRule, SendOptions, TimeZone, Timestamp,
     queue_name::is_object_name, recurrence::is_rule,
 };
-use crate::{Error, adapters::CronEngine};
+use crate::Error;
 
 /// Timezone schedules use when none is given.
 pub(crate) const DEFAULT_TIMEZONE: &str = "UTC";

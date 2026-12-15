@@ -2,6 +2,7 @@ mod bam;
 mod claim;
 pub(crate) mod defaults;
 mod drift;
+mod engines;
 mod fetch_options;
 mod find_jobs;
 mod flow;

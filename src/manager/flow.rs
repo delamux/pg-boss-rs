@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Error, PgBoss,
-    adapters::sql::{self, PgConnection},
+    adapters::sql::PgConnection,
     claim_timer::Anchor,
     db::{Db, Statement},
     domain::{DependencyOutput, DependencyRef, Flow, FlowJob, JobId, QueueName},
@@ -105,16 +105,18 @@ impl PgBoss {
                 .await?;
             }
             None => {
-                let mut transaction = sql::begin(self.pool()).await?;
-                self.insert_flow_rows(
-                    &mut transaction,
-                    &queues,
-                    &by_queue,
-                    dependencies,
-                    carrier.as_ref(),
-                )
-                .await?;
-                sql::commit(transaction).await?;
+                self.db()
+                    .in_transaction(async |transaction| {
+                        self.insert_flow_rows(
+                            transaction,
+                            &queues,
+                            &by_queue,
+                            dependencies,
+                            carrier.as_ref(),
+                        )
+                        .await
+                    })
+                    .await?;
                 queues
                     .iter()
                     .for_each(|queue| self.wake_workers(queue.name()));

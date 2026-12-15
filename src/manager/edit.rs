@@ -1,6 +1,6 @@
 use crate::{
     Error, PgBoss,
-    adapters::sql::{self, PgConnection},
+    adapters::sql::PgConnection,
     db::{Db, Statement},
     domain::{FindJobs, JobDetails, JobId, JobTarget, JobUpdate, Queue, Timestamp, UpsertResult},
     plans::{
@@ -139,18 +139,18 @@ impl PgBoss {
         changes: &JobUpdate,
         carrier: Option<&serde_json::Value>,
     ) -> Result<UpsertResult, Error> {
-        let mut transaction = sql::begin(self.pool()).await?;
-        let result = self
-            .upsert_inline(
-                &mut transaction,
-                queue,
-                target,
-                changes,
-                carrier,
-            )
-            .await?;
-        sql::commit(transaction).await?;
-        Ok(result)
+        self.db()
+            .in_transaction(async |transaction| {
+                self.upsert_inline(
+                    transaction,
+                    queue,
+                    target,
+                    changes,
+                    carrier,
+                )
+                .await
+            })
+            .await
     }
 
     /// The upsert's statements on one connection, with no transaction of their own.

@@ -249,11 +249,15 @@ Ground rules for every item:
   defines a small cancellation port that `signal.rs` implements. Pick whichever keeps the public
   `Job::signal()` working.
 
-### 5.3 Transactions only in `db/` — [ ]
+### 5.3 Transactions only in `db/` — [x]
 
 - **Now:** `sql::begin` and `sql::commit` are called in `manager/flow.rs:108,117`,
   `manager/transactional.rs:97,133` and `manager/edit.rs:150,160`.
 - **Replace with:** `Database::in_transaction(|tx| ...)`.
+- **Done:** `Database::in_transaction` commits when the work succeeds and rolls back when it fails.
+  `locked`, `try_locked`, the upsert and the flow insert use it.
+- **Kept:** `manager/transactional.rs` opens its transaction by hand. It hands the transaction to
+  the caller's handler and gets it back, which a scoped closure cannot express.
 
 ### 5.4 Libraries outside `adapters/` — [ ]
 

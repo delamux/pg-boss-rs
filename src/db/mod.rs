@@ -41,6 +41,18 @@ impl Database {
         sql::execute_script(&self.pool, sql).await
     }
 
+    /// Runs `work` in a transaction, committed when `work` succeeds and rolled back when it
+    /// fails.
+    pub(crate) async fn in_transaction<T>(
+        &self,
+        work: impl AsyncFnOnce(&mut PgConnection) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut transaction = sql::begin(&self.pool).await?;
+        let value = work(&mut transaction).await?;
+        sql::commit(transaction).await?;
+        Ok(value)
+    }
+
     /// Runs `work` in a transaction holding the advisory lock `key`, waiting for it.
     pub(crate) async fn locked<T>(
         &self,
@@ -48,11 +60,11 @@ impl Database {
         key: &str,
         work: impl AsyncFnOnce(&mut PgConnection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let mut transaction = sql::begin(&self.pool).await?;
-        transaction.execute_raw(lock_prelude(schema, key)).await?;
-        let value = work(&mut transaction).await?;
-        sql::commit(transaction).await?;
-        Ok(value)
+        self.in_transaction(async |transaction| {
+            transaction.execute_raw(lock_prelude(schema, key)).await?;
+            work(transaction).await
+        })
+        .await
     }
 
     /// Like [`Database::locked`], but gives up and returns `None` when another session holds the lock.
@@ -62,17 +74,17 @@ impl Database {
         key: &str,
         work: impl AsyncFnOnce(&mut PgConnection) -> Result<T, Error>,
     ) -> Result<Option<T>, Error> {
-        let mut transaction = sql::begin(&self.pool).await?;
-        transaction.execute_raw(session_limits()).await?;
-        let got: bool = Statement::new(try_lock(schema, key))
-            .fetch_scalar(&mut transaction)
-            .await?;
-        if !got {
-            return Ok(None);
-        }
-        let value = work(&mut transaction).await?;
-        sql::commit(transaction).await?;
-        Ok(Some(value))
+        self.in_transaction(async |transaction| {
+            transaction.execute_raw(session_limits()).await?;
+            let got: bool = Statement::new(try_lock(schema, key))
+                .fetch_scalar(&mut *transaction)
+                .await?;
+            if !got {
+                return Ok(None);
+            }
+            work(transaction).await.map(Some)
+        })
+        .await
     }
 }
 

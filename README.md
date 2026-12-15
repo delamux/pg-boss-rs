@@ -2,7 +2,7 @@
 
 A PostgreSQL job queue for Rust, **inspired by [pg-boss](https://github.com/timgit/pg-boss)**, the job queue for Node.js by Tim Jones.
 
-This is an independent project, not affiliated with or endorsed by pg-boss. It follows pg-boss's design and is database-compatible with **pg-boss 12.42.0 (schema version 49)**, so Rust and Node.js workers can share the same queues. The API is idiomatic Rust rather than a line-by-line copy: options are typed, nullable values are `Option`s, and domain rules live in pure, separately tested modules.
+This is an independent project, not affiliated with or endorsed by pg-boss. It covers everything pg-boss does and is database-compatible with **pg-boss 12.42.0 (schema version 49)**, so Rust and Node.js workers can share the same queues; a test runs both libraries on one database to keep it that way. From there it goes further, with what a Rust library can offer: typed queues checked by the compiler, permanent errors, middleware, attempt fencing. The API is idiomatic Rust rather than a line-by-line copy: options are typed, nullable values are `Option`s, and domain rules live in pure, separately tested modules.
 
 ```toml
 [dependencies]
@@ -24,7 +24,7 @@ The package is `pg-boss-rs`; the library is imported as `pg_boss`. See [ROADMAP.
 - **Maintenance**: expiration, retention, queue stats, instances registry, warnings (backlog, paused queue, slow query, clock skew, invalid schedule, handler overrun, vacuum health, index bloat), schema drift detection and reindexing.
 - **Migrations**: from schema 25 up to 49, including the deferred concurrent index builds (BAM), and rollback from 49 down to 25.
 - **Observability**: an event stream (`events()`), work-in-progress data, status flags, test spies, and optional OpenTelemetry traces and metrics.
-- **Rust API**: typed queues that bind a queue to its payload type (`boss.queue::<Email>("emails")`) and typed payloads with serde (`send_typed`, `work_typed`), middleware around handlers, per-job cancellation signals, and attempt-fenced commands.
+- **Rust API**: typed queues that bind a queue to its payload type (`boss.queue::<Email>("emails")`) and typed payloads with serde (`send_typed`, `work_typed`), middleware around handlers, permanent errors that skip the remaining retries (`Permanent::new(error)`), per-job cancellation signals, and attempt-fenced commands.
 - **CLI**: `pg-boss` binary with `version`, `doctor`, `create`, `migrate`, `rollback`, `plans` and `reindex`.
 
 Conformance is checked by behaviour against upstream: fresh installs, every migration and every rollback step are compared with what pg-boss itself produces in the same database.

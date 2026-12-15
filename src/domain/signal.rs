@@ -47,15 +47,6 @@ impl JobSignal {
         self.own.get().or_else(|| self.batch.get()).copied()
     }
 
-    /// A token that trips with the signal, for APIs built on `tokio_util`.
-    #[deprecated(
-        since = "0.2.0",
-        note = "use `JobSignal::cancelled` or `JobSignal::is_cancelled`; the token ties callers to tokio-util"
-    )]
-    pub fn token(&self) -> CancellationToken {
-        self.token.clone()
-    }
-
     /// Trips this job's signal alone.
     pub(crate) fn cancel(&self, reason: CancelReason) {
         let _ = self.own.set(reason);

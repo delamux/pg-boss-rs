@@ -10,6 +10,15 @@ it is compatible with.
 
 ## [Unreleased]
 
+### Breaking
+
+- `JobSignal::token()` is removed, as announced when it was deprecated in 0.2.0. Use
+  `JobSignal::cancelled()` or `JobSignal::is_cancelled()`; the signal no longer exposes
+  tokio-util.
+- Parsing an id (`JobId`, `WorkerId`, `InstanceId`, `WarningId`, `BamId`) from text fails with
+  the new `ParseIdError` instead of `uuid::Error`. Its message names the text it refused. The
+  conversions to and from `uuid::Uuid` stay.
+
 ### Added
 
 - CPU-bound handlers: `boss.work_blocking(name, options, handler)` and

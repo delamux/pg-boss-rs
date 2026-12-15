@@ -52,16 +52,16 @@ pub use drift::{
     ColumnMismatch, ConstraintDrift, DefinitionMismatch, EnumDrift, IndexRef, InvalidIndex,
     PartitionDrift, SchemaDriftReport, TableColumnDrift,
 };
+pub(crate) use fetch_options::JobFilter;
 pub(crate) use fetch_options::debounce_delay_seconds;
 pub use fetch_options::{FetchOptions, FetchOptionsBuilder};
-pub(crate) use fetch_options::JobFilter;
 pub use find_jobs::{FindJobs, FindJobsBuilder};
 pub(crate) use flow::Flow;
 pub use flow::{DependencyOutput, DependencyRef, FlowJob};
 pub use group_concurrency::GroupConcurrency;
 pub(crate) use group_concurrency::LocalGroups;
 pub(crate) use handler_batches::{BatchTicket, HandlerBatches, SessionId, unaccounted};
-pub use ids::{BamId, InstanceId, JobId, WarningId, WorkerId};
+pub use ids::{BamId, InstanceId, JobId, ParseIdError, WarningId, WorkerId};
 pub use instance::{Instance, InstancesQuery};
 pub(crate) use job::output_value;
 pub use job::{CommandResponse, CompleteOptions, Job, JobDetails, JobSource};

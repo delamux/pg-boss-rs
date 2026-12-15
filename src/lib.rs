@@ -84,7 +84,7 @@ pub use domain::{
     WorkOptions, WorkOptionsBuilder,
 };
 pub use domain::{BamEntriesQuery, BamEntry, BamStatus, BamStatusSummary, UnknownBamStatus};
-pub use domain::{BamId, InstanceId, JobId, WarningId, WorkerId};
+pub use domain::{BamId, InstanceId, JobId, ParseIdError, WarningId, WorkerId};
 pub use domain::{
     ColumnMismatch, ConstraintDrift, DefinitionMismatch, EnumDrift, IndexBloat, IndexRef,
     InvalidIndex, PartitionDrift, ReindexOptions, ReindexOptionsBuilder, ReindexReport,

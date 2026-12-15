@@ -361,9 +361,10 @@ Ground rules for every item:
 - [x] `JobFilter` is `pub` but not re-exported. Make it `pub(crate)`. Done: no public path
   reached it, so nothing breaks.
 - [x] ~~`rows::count` should be private~~: it now has callers in `manager/fetch.rs` (3.3).
-- [ ] `JobSignal::token()` has been deprecated since 0.2, has no callers and exposes tokio-util.
-  Remove it in 0.3.
-- [ ] `JobId::FromStr::Err = uuid::Error` leaks uuid. Use our own error in 0.3.
+- [x] `JobSignal::token()` has been deprecated since 0.2, has no callers and exposes tokio-util.
+  Remove it in 0.3. Done (breaking, in the CHANGELOG).
+- [x] `JobId::FromStr::Err = uuid::Error` leaks uuid. Use our own error in 0.3. Done:
+  `ParseIdError`, shared by every id type (breaking, in the CHANGELOG).
 - [x] Review whether `add_bins` belongs in the public surface. Kept: upstream exports `addBins`
   and `percentile` from `index.ts`, so it is parity API.
 

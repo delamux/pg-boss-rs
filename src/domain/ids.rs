@@ -7,6 +7,20 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Text that is not a UUID, so no id of any kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseIdError {
+    text: String,
+}
+
+impl fmt::Display for ParseIdError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "not a UUID: {}", self.text)
+    }
+}
+
+impl std::error::Error for ParseIdError {}
+
 macro_rules! id_type {
     ($(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
@@ -50,10 +64,13 @@ macro_rules! id_type {
         }
 
         impl FromStr for $name {
-            type Err = uuid::Error;
+            type Err = ParseIdError;
 
+            /// Reads a UUID in any of its usual forms, such as the hyphenated one.
             fn from_str(text: &str) -> Result<Self, Self::Err> {
-                Uuid::from_str(text).map(Self)
+                Uuid::from_str(text).map(Self).map_err(|_| ParseIdError {
+                    text: text.to_string(),
+                })
             }
         }
 
@@ -106,6 +123,13 @@ mod tests {
     use super::*;
 
     const TEXT: &str = "a1b2c3d4-0000-4000-8000-000000000001";
+
+    #[test]
+    fn text_that_is_no_uuid_names_itself_in_the_error() {
+        let error: ParseIdError = "nope".parse::<JobId>().unwrap_err();
+        assert_eq!(error.to_string(), "not a UUID: nope");
+        assert_eq!("nope".parse::<WorkerId>(), Err(error));
+    }
 
     #[test]
     fn reads_and_writes_the_hyphenated_form() {

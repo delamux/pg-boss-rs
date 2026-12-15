@@ -4,13 +4,13 @@ use serde_json::Value;
 
 use crate::{
     Error, Payload, PgBoss,
+    db::rows::JobDetailsRow,
     db::{Db, Statement},
     domain::{
         CommandResponse, CompleteOptions, JobDetails, JobId, JobRefs, Queue, QueueName,
         SendOptions, StartAfter, debounce_delay_seconds, output_value,
     },
     plans::jobs as plan,
-    rows::JobDetailsRow,
     telemetry::{Attempted, Operation, conventions::attach_carrier},
 };
 

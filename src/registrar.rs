@@ -11,13 +11,13 @@ use serde_json::{Value, json};
 
 use crate::{
     Error, PgBoss, WorkOptions,
+    adapters::host::Sampler,
     adapters::sql,
     client::every_until_shutdown,
     db::{Db, RowReader, Statement, from_row},
     domain::{GroupConcurrency, Instance, InstancesQuery, QueueName},
     domain::{InstanceId, Timestamp, WorkerId},
     events::{EventSource, WipData},
-    host_metrics::Sampler,
     plans::instances as plan,
 };
 

@@ -259,11 +259,13 @@ Ground rules for every item:
 - **Kept:** `manager/transactional.rs` opens its transaction by hand. It hands the transaction to
   the caller's handler and gets it back, which a scoped closure cannot express.
 
-### 5.4 Libraries outside `adapters/` — [ ]
+### 5.4 Libraries outside `adapters/` — [x]
 
 - `telemetry/metrics.rs` uses the `metrics` crate: move it to `adapters/metrics_*.rs`.
 - `host_metrics.rs` reads `/proc` and cgroups. That is environment, so it moves to `adapters/`.
 - `rows.rs` moves to `db/rows.rs`, next to the driver that produces the rows.
+- **Done:** `adapters/telemetry_metrics.rs`, `adapters/host_procfs.rs` (aliased
+  `adapters::host`) and `db/rows.rs`.
 
 ### 5.5 Architecture test covers internal rules — [ ]
 

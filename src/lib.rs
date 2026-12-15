@@ -61,7 +61,6 @@ mod events;
 #[cfg(fuzzing)]
 #[doc(hidden)]
 pub mod fuzzing;
-mod host_metrics;
 mod manager;
 pub mod middleware;
 mod migrations;
@@ -69,7 +68,6 @@ mod notifier;
 mod nurse;
 mod plans;
 mod registrar;
-mod rows;
 mod rt;
 mod scoped;
 mod signal;

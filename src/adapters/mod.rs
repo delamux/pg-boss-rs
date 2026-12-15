@@ -6,18 +6,23 @@
 //! the aliases below at it.
 
 pub(crate) mod cron_croner;
+pub(crate) mod host_procfs;
 #[cfg(feature = "chrono")]
 pub(crate) mod interop_chrono;
 pub(crate) mod random_uuid;
 pub(crate) mod rrule_rrule;
 pub(crate) mod rt_tokio;
 pub(crate) mod sql_sqlx;
+#[cfg(feature = "metrics")]
+pub(crate) mod telemetry_metrics;
 #[cfg(feature = "opentelemetry")]
 pub(crate) mod telemetry_otel;
 pub(crate) mod time_jiff;
 
 /// The cron engine in use.
 pub(crate) use cron_croner::CronerSchedule as CronEngine;
+/// Where this process reads its own resource use and limits.
+pub(crate) use host_procfs as host;
 #[cfg(feature = "chrono")]
 pub use interop_chrono::TimestampOutOfRange;
 /// The source of random draws in use.

@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use metrics::{Label, counter, gauge, histogram};
 
-use super::conventions::{
+use crate::domain::QueueCounts;
+use crate::telemetry::conventions::{
     MESSAGING_SYSTEM, OTHER_ERROR, Operation, attr, metric, queue_job_states,
 };
-use crate::domain::QueueCounts;
 
 fn labels(operation: Operation, destination: Option<&str>, failed: bool) -> Vec<Label> {
     [

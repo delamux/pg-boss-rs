@@ -3,13 +3,13 @@ use std::time::Duration;
 use crate::{
     Error, PgBoss,
     adapters::random,
+    db::rows::QueueRow,
     db::{Statement, from_row},
     domain::{JobId, Patch, Queue, QueueName, QueueOptions, UpdateQueueOptions, retry::doubled},
     plans::{
         job_table::BASE_JOB_TABLE,
         queue::{self as plan, JobSelection, ZeroedQueues},
     },
-    rows::QueueRow,
 };
 
 const DELETE_QUEUE_ATTEMPTS: u32 = 12;

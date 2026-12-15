@@ -9,13 +9,13 @@ use serde_json::{Value, json};
 
 use crate::{
     Error, PgBoss,
+    db::rows::{JobDetailsRow, JobRow},
     domain::{
         FetchOptions, Job, JobAttempt, JobDetails, JobId, JobRefs, JobResult, LocalGroups,
         QueueName, Settlement, Timestamp, TokenBucket, WarningType, WorkOptions, WorkerId,
         group_fetch::Claimed, is_permanent,
     },
     events::{EventSource, WorkerState},
-    rows::{JobDetailsRow, JobRow},
     rt::{self, Instant, Notify, Task, watch},
     signal::{BatchSignal, CancelReason, JobSignal},
     sync::Locked,

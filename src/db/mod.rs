@@ -3,6 +3,7 @@
 //! [`FromRow`]. The adapter in `crate::adapters::sql` implements it.
 
 mod row;
+pub(crate) mod rows;
 mod statement;
 
 use std::future::Future;

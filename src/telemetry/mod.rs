@@ -3,13 +3,13 @@
 //! records nothing.
 
 pub(crate) mod conventions;
-#[cfg(feature = "metrics")]
-mod metrics;
 
 use std::future::Future;
 
 use serde_json::Value;
 
+#[cfg(feature = "metrics")]
+use crate::adapters::telemetry_metrics as metrics;
 #[cfg(feature = "opentelemetry")]
 use crate::adapters::telemetry_otel;
 use crate::{

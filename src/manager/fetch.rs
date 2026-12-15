@@ -9,6 +9,7 @@ use std::{
 use crate::{
     Error, PgBoss,
     adapters::{random, sql::PgConnection},
+    db::rows::{JobDetailsRow, JobRow, count},
     db::{Db, FromRow, Row, RowReader, Statement},
     domain::{
         FetchOptions, GroupConcurrency, Job, JobDetails, JobFilter, JobId, Queue, QueuePolicy,
@@ -25,7 +26,6 @@ use crate::{
         },
         notify::notify_queue,
     },
-    rows::{JobDetailsRow, JobRow, count},
 };
 
 /// A unique violation from a policy or singleton index: a concurrent fetch won the same slot, so

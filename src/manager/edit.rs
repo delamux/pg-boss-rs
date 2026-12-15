@@ -1,13 +1,13 @@
 use crate::{
     Error, PgBoss,
     adapters::sql::PgConnection,
+    db::rows::JobDetailsRow,
     db::{Db, Statement},
     domain::{FindJobs, JobDetails, JobId, JobTarget, JobUpdate, Queue, Timestamp, UpsertResult},
     plans::{
         jobs::{DETAIL_COLUMNS, JOB_COLUMNS, insert_jobs_marked},
         update as plan,
     },
-    rows::JobDetailsRow,
     telemetry::{Attempted, Operation, conventions::attach_carrier},
 };
 

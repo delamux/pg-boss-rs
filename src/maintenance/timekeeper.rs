@@ -4,7 +4,6 @@ use serde_json::{Value, json};
 
 use crate::{
     Error, FetchOptions, PgBoss, QueueOptions,
-    claim_timer::{self, Anchor},
     db::Statement,
     domain::{
         JobId, QueueName, SEND_IT_QUEUE, SINGLETON_NEXT_SLOT, Schedule, ScheduleExpression,
@@ -12,6 +11,7 @@ use crate::{
         next_slot_payload, occurrence_key, throttle_slot,
     },
     events::EventSource,
+    maintenance::claim_timer::{self, Anchor},
     manager::{job_from_options, scheduled_job},
     plans::{jobs::insert_jobs, schedule as plan},
     rt::{self, Instant, Task},

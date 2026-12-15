@@ -11,7 +11,7 @@ use crate::{
         CommandResponse, FetchOptions, FlowJob, Job, JobId, JobResult, QueueName, SendOptions,
         WorkOptions, WorkerId, is_permanent,
     },
-    worker::HandlerError,
+    work::worker::HandlerError,
 };
 
 use super::blocking::run_blocking;

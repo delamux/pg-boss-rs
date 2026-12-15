@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use crate::{
     Error, PgBoss,
     adapters::sql::PgConnection,
-    claim_timer::Anchor,
     db::{Db, Statement},
     domain::{DependencyOutput, DependencyRef, Flow, FlowJob, JobId, QueueName},
+    maintenance::claim_timer::Anchor,
     plans::{
         flow::{self as plan, FLOW_BATCH_SIZE, MAX_BATCHES_PER_PASS},
         jobs::{insert_jobs, job_payload},

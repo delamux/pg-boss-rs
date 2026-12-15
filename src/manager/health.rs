@@ -1,7 +1,8 @@
 use crate::{
     Error, PgBoss,
     domain::{ReindexOptions, ReindexReport, SchemaDriftReport},
-    drifter, nurse,
+    maintenance::nurse,
+    schema::drifter,
 };
 
 impl PgBoss {

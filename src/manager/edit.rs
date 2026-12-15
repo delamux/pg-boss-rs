@@ -266,7 +266,7 @@ impl PgBoss {
 
     /// The installed schema version, if the schema is installed.
     pub async fn schema_version(&self) -> Result<Option<i32>, Error> {
-        crate::contractor::installed_version(self.db(), self.schema()).await
+        crate::schema::contractor::installed_version(self.db(), self.schema()).await
     }
 
     async fn find_anchor(&self, queue: &Queue, after: JobId) -> Result<Timestamp, Error> {

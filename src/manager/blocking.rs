@@ -9,7 +9,7 @@ use crate::{
     Error, PgBoss,
     domain::{Job, WorkOptions, WorkerId},
     rt,
-    worker::HandlerError,
+    work::worker::HandlerError,
 };
 
 impl PgBoss {

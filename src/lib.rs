@@ -47,36 +47,25 @@
 mod activity;
 mod adapters;
 pub mod admin;
-mod bam;
-mod claim_timer;
 mod client;
 mod clock;
-mod contractor;
 mod db;
 mod domain;
-mod drain;
-mod drifter;
 mod error;
 mod events;
 #[cfg(fuzzing)]
 #[doc(hidden)]
 pub mod fuzzing;
+mod maintenance;
 mod manager;
 pub mod middleware;
-mod migrations;
-mod notifier;
-mod nurse;
 mod plans;
-mod registrar;
 mod rt;
+mod schema;
 mod scoped;
-mod spy;
-mod supervisor;
 mod sync;
 mod telemetry;
-mod timekeeper;
-mod vacuum;
-mod worker;
+mod work;
 
 #[cfg(feature = "chrono")]
 pub use adapters::TimestampOutOfRange;
@@ -109,8 +98,8 @@ pub use domain::{
 pub use domain::{ParseTimestampError, TimeZone, Timestamp};
 pub use domain::{StartOptions, StopOptions};
 pub use domain::{SuperviseOptions, SuperviseOptionsBuilder};
-pub use drain::DrainResult;
 pub use error::Error;
+pub use work::drain::DrainResult;
 
 /// A job's payload, output or any other JSON value pg-boss stores. JSON is the database contract,
 /// so this is `serde_json::Value` itself.
@@ -119,7 +108,7 @@ pub use domain::{CancelReason, JobSignal};
 pub use events::{BamEvent, Event, EventStream, EventStreamError, WipData, WorkerState};
 pub use manager::{JobLease, JobTransaction, TypedJob, TypedLease, TypedQueue};
 pub use scoped::Scoped;
-pub use spy::{JobSpy, SpyJob, SpyState};
 #[cfg(feature = "opentelemetry")]
 pub use telemetry::TelemetryOptions;
-pub use worker::HandlerError;
+pub use work::spy::{JobSpy, SpyJob, SpyState};
+pub use work::worker::HandlerError;

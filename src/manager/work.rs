@@ -11,7 +11,7 @@ use crate::{
     },
     plans::jobs::{self as plan, FailMode},
     telemetry::Operation,
-    worker::{Fetched, Handler, HandlerError, Reply, WorkerHandle},
+    work::worker::{Fetched, Handler, HandlerError, Reply, WorkerHandle},
 };
 
 impl PgBoss {

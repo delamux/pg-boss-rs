@@ -23,7 +23,7 @@ pub(crate) async fn start(
 ) -> Result<Option<i32>, Error> {
     match installed_version(db, schema).await? {
         Some(version) if version < SCHEMA_VERSION => {
-            crate::migrations::migrate(db, schema, version).await?;
+            crate::schema::migrations::migrate(db, schema, version).await?;
             Ok(Some(version))
         }
         Some(version) => Ok(Some(version)),

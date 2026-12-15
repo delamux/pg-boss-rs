@@ -93,12 +93,12 @@ impl SchemaAdmin {
 
     /// The installed schema version, or `None` when pg-boss is not installed.
     pub async fn installed_version(&self) -> Result<Option<i32>, Error> {
-        crate::contractor::installed_version(&self.db, &self.schema).await
+        crate::schema::contractor::installed_version(&self.db, &self.schema).await
     }
 
     /// Installs the latest schema. Another installer winning the race is not an error.
     pub async fn create(&self) -> Result<(), Error> {
-        crate::contractor::create(&self.db, &self.schema).await
+        crate::schema::contractor::create(&self.db, &self.schema).await
     }
 
     /// The partitioned queues, whose tables a migration's index builds also target. Empty when

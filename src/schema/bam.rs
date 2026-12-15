@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use crate::{
     Error, PgBoss,
-    claim_timer::{self, Anchor},
     db::{Database, Db, Statement, from_row},
     domain::{BAM_CLAIM_LOCK, BamId, BamStatus, SchemaName, Timestamp},
     events::{BamEvent, Event, EventSource},
+    maintenance::claim_timer::{self, Anchor},
     plans::migrations::{self, bam as plan},
 };
 
@@ -573,7 +573,8 @@ mod tests {
 
     #[crate::rt::test]
     async fn runs_every_command_a_migration_from_25_enqueues() {
-        const UPSTREAM_V25: &str = include_str!("../tests/fixtures/upstream_v25_by_rollback.sql");
+        const UPSTREAM_V25: &str =
+            include_str!("../../tests/fixtures/upstream_v25_by_rollback.sql");
         let (db, schema) = installed("mig_bam_chain").await;
         db.execute_script(format!("DROP SCHEMA {schema} CASCADE"))
             .await
@@ -586,7 +587,9 @@ mod tests {
         ))
         .await
         .unwrap();
-        crate::migrations::migrate(&db, &schema, 25).await.unwrap();
+        crate::schema::migrations::migrate(&db, &schema, 25)
+            .await
+            .unwrap();
 
         run_commands(&db, &schema, || false, |_| (), |_| ())
             .await

@@ -287,14 +287,16 @@ Ground rules for every item:
     `plans` uses only `domain`; raw SQL runs only in `db/`.
   - Today's exceptions are listed explicitly and shrink as items land.
 
-### 5.6 Group the crate root — [ ] (internal paths only)
+### 5.6 Group the crate root — [x] (internal paths only)
 
 - `schema/`: contractor, migrations, drifter, bam.
 - `maintenance/`: supervisor, vacuum, nurse, timekeeper, claim_timer, registrar, notifier.
-- `work/`: worker, signal, drain, spy.
+- `work/`: worker, drain, spy. (`signal` went to `domain/` in 5.2.)
 - `sync.rs` stays at the root as shared code. No catch-all `util/`: each helper lives next to its
   concept.
 - Public paths (`admin`, `middleware`, re-exports in `lib.rs`) do not change.
+- **Done:** 14 files moved. `lib.rs` re-exports from the new paths; CLAUDE.md's architecture map
+  follows.
 
 ---
 

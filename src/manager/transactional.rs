@@ -14,7 +14,7 @@ use crate::{
         jobs as plan,
         sql::{OPEN_BATCH, SESSION_ID},
     },
-    worker::{HandlerError, Reply},
+    work::worker::{HandlerError, Reply},
 };
 
 /// The transaction a transactional handler writes through; its work commits with the batch.

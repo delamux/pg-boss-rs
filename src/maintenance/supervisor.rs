@@ -5,10 +5,10 @@ use crate::rt::Task;
 use crate::{
     Error, PgBoss,
     adapters::sql::PgConnection,
-    claim_timer::{self, Anchor},
     db::Statement,
     domain::{JobId, Queue, SuperviseOptions, Timestamp, WarningType},
     events::EventSource,
+    maintenance::claim_timer::{self, Anchor},
     plans::{
         queue::reduce_retained_count,
         stats::{
@@ -64,8 +64,8 @@ async fn background_pass(boss: &PgBoss, every: std::time::Duration) -> Option<An
         .ok()
         .flatten();
     let tables = tables_of(&queues);
-    let reindex = crate::nurse::configured_options(boss);
-    if let Err(error) = crate::nurse::run(boss, reindex, tables.as_deref()).await {
+    let reindex = crate::maintenance::nurse::configured_options(boss);
+    if let Err(error) = crate::maintenance::nurse::run(boss, reindex, tables.as_deref()).await {
         boss.event_bus().error(EventSource::Reindex, &error);
     }
     anchor
@@ -111,8 +111,8 @@ async fn supervise_anchored(
     }
     let anchor = Anchor::now(every);
     if !boss.is_stopped() {
-        crate::vacuum::apply_monitor_backoff(boss, stats_elapsed).await?;
-        crate::vacuum::check(boss).await?;
+        crate::maintenance::vacuum::apply_monitor_backoff(boss, stats_elapsed).await?;
+        crate::maintenance::vacuum::check(boss).await?;
         maintain_observability(boss).await?;
     }
     Ok(Some(anchor))
@@ -150,7 +150,7 @@ async fn maintain_observability(boss: &PgBoss) -> Result<(), Error> {
         )
         .await?;
     }
-    crate::registrar::maintain(boss).await;
+    crate::maintenance::registrar::maintain(boss).await;
     Ok(())
 }
 
@@ -617,9 +617,9 @@ impl PgBoss {
         if self.is_stopped() {
             return Ok(());
         }
-        let reindex = options.reindex(crate::nurse::configured_options(self));
+        let reindex = options.reindex(crate::maintenance::nurse::configured_options(self));
         let tables = tables_of(&queues);
-        crate::nurse::run(self, reindex, tables.as_deref())
+        crate::maintenance::nurse::run(self, reindex, tables.as_deref())
             .await
             .map(drop)
     }

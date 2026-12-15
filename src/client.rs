@@ -10,7 +10,6 @@ use std::{
 use crate::{
     Error,
     adapters::sql::{self, PgPool},
-    contractor,
     db::{Database, Statement},
     domain::{
         Queue, QueueName, SchemaName, StartOptions, WarningType,
@@ -18,12 +17,13 @@ use crate::{
         lifecycle::{is_newer_schema, start_retry_delay},
     },
     events::EventSource,
-    notifier,
+    maintenance::notifier,
+    maintenance::supervisor,
     plans::notify,
     rt::{self, Notify, Task, watch},
-    supervisor,
+    schema::contractor,
     sync::{Locked, Shared},
-    worker::WorkerHandle,
+    work::worker::WorkerHandle,
 };
 
 const MAX_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -138,12 +138,12 @@ struct Inner {
     started: AtomicBool,
     stopped: AtomicBool,
     listening: AtomicBool,
-    drains: crate::drain::DrainBoard,
-    registration: crate::registrar::Registration,
-    nurse: crate::nurse::Nurse,
+    drains: crate::work::drain::DrainBoard,
+    registration: crate::maintenance::registrar::Registration,
+    nurse: crate::maintenance::nurse::Nurse,
     events: crate::events::EventBus,
     activity: crate::activity::Activity,
-    spies: crate::spy::Spies,
+    spies: crate::work::spy::Spies,
     bam_claim: Mutex<Option<crate::BamId>>,
     owns_pool: bool,
     /// Held while starting or stopping, so the two never interleave.
@@ -225,7 +225,7 @@ impl PgBoss {
         self.inner.shutdown.send_replace(false);
         if self.inner.settings.register_instance {
             self.registration().set_start_attempt(attempt);
-            crate::registrar::register(self).await;
+            crate::maintenance::registrar::register(self).await;
         }
         if !self.inner.started.swap(true, Ordering::SeqCst) {
             self.spawn_background();
@@ -324,7 +324,7 @@ impl PgBoss {
             tasks.iter().for_each(Task::abort);
         }
         if self.inner.settings.register_instance {
-            crate::registrar::stop(self).await;
+            crate::maintenance::registrar::stop(self).await;
         }
         if options.closes() && self.inner.owns_pool {
             sql::close(self.pool()).await;
@@ -368,11 +368,11 @@ impl PgBoss {
         &self.inner.db
     }
 
-    pub(crate) fn registration(&self) -> &crate::registrar::Registration {
+    pub(crate) fn registration(&self) -> &crate::maintenance::registrar::Registration {
         &self.inner.registration
     }
 
-    pub(crate) fn nurse(&self) -> &crate::nurse::Nurse {
+    pub(crate) fn nurse(&self) -> &crate::maintenance::nurse::Nurse {
         &self.inner.nurse
     }
 
@@ -457,7 +457,7 @@ impl PgBoss {
     }
 
     /// The spy of a queue, created on first use. Needs `enable_spies(true)`; meant for tests.
-    pub fn get_spy(&self, name: &str) -> Result<std::sync::Arc<crate::spy::JobSpy>, Error> {
+    pub fn get_spy(&self, name: &str) -> Result<std::sync::Arc<crate::work::spy::JobSpy>, Error> {
         let name = QueueName::try_from(name)?;
         self.inner
             .settings
@@ -475,7 +475,7 @@ impl PgBoss {
     }
 
     /// The spy of a queue, if spies are on and one was asked for.
-    pub(crate) fn spy(&self, name: &QueueName) -> Option<std::sync::Arc<crate::spy::JobSpy>> {
+    pub(crate) fn spy(&self, name: &QueueName) -> Option<std::sync::Arc<crate::work::spy::JobSpy>> {
         self.inner
             .settings
             .spies
@@ -492,13 +492,13 @@ impl PgBoss {
         data: Option<&serde_json::Value>,
     ) {
         if let Some(spy) = self.spy(name) {
-            spy.record(crate::spy::SpyJob {
+            spy.record(crate::work::spy::SpyJob {
                 id,
                 name: name.clone(),
                 data: data
                     .cloned()
                     .unwrap_or_else(|| serde_json::Value::Object(Default::default())),
-                state: crate::spy::SpyState::Created,
+                state: crate::work::spy::SpyState::Created,
                 output: None,
             });
         }
@@ -515,14 +515,14 @@ impl PgBoss {
                 continue;
             };
             let state = match details.state() {
-                crate::domain::JobState::Created => Some(crate::spy::SpyState::Created),
-                crate::domain::JobState::Active => Some(crate::spy::SpyState::Active),
-                crate::domain::JobState::Completed => Some(crate::spy::SpyState::Completed),
-                crate::domain::JobState::Failed => Some(crate::spy::SpyState::Failed),
+                crate::domain::JobState::Created => Some(crate::work::spy::SpyState::Created),
+                crate::domain::JobState::Active => Some(crate::work::spy::SpyState::Active),
+                crate::domain::JobState::Completed => Some(crate::work::spy::SpyState::Completed),
+                crate::domain::JobState::Failed => Some(crate::work::spy::SpyState::Failed),
                 crate::domain::JobState::Retry | crate::domain::JobState::Cancelled => None,
             };
             if let Some(state) = state {
-                spy.record(crate::spy::SpyJob {
+                spy.record(crate::work::spy::SpyJob {
                     id: *id,
                     name: name.clone(),
                     data: details.job().data().clone(),
@@ -550,7 +550,7 @@ impl PgBoss {
         &self.inner.events
     }
 
-    pub(crate) fn drains(&self) -> &crate::drain::DrainBoard {
+    pub(crate) fn drains(&self) -> &crate::work::drain::DrainBoard {
         &self.inner.drains
     }
 
@@ -574,17 +574,17 @@ impl PgBoss {
             )),
             settings
                 .schedule
-                .then(|| crate::timekeeper::spawn(self.clone())),
-            (settings.migrate && settings.bam).then(|| crate::bam::spawn(self.clone())),
+                .then(|| crate::maintenance::timekeeper::spawn(self.clone())),
+            (settings.migrate && settings.bam).then(|| crate::schema::bam::spawn(self.clone())),
             settings
                 .schedule
-                .then(|| crate::timekeeper::spawn_clock_monitor(self.clone())),
+                .then(|| crate::maintenance::timekeeper::spawn_clock_monitor(self.clone())),
             settings
                 .supervise
                 .then(|| spawn_flow_resolver(self.clone())),
             settings
                 .register_instance
-                .then(|| crate::registrar::spawn(self.clone())),
+                .then(|| crate::maintenance::registrar::spawn(self.clone())),
         ];
         self.inner
             .background
@@ -755,7 +755,7 @@ impl PgBoss {
 
 fn spawn_flow_resolver(boss: PgBoss) -> Task<()> {
     let every = boss.settings().flow_interval;
-    crate::claim_timer::spawn(
+    crate::maintenance::claim_timer::spawn(
         boss,
         EventSource::Flow,
         every,
@@ -806,7 +806,7 @@ pub struct PgBossBuilder {
     settings: Settings,
     instance_name: Option<String>,
     application_name: Option<String>,
-    pub(crate) reindex: crate::nurse::ReindexConfig,
+    pub(crate) reindex: crate::maintenance::nurse::ReindexConfig,
     #[cfg(feature = "opentelemetry")]
     telemetry: crate::telemetry::TelemetryOptions,
     clock: Option<Arc<dyn crate::Clock>>,
@@ -1084,12 +1084,12 @@ impl PgBossBuilder {
                 started: AtomicBool::new(false),
                 stopped: AtomicBool::new(false),
                 listening: AtomicBool::new(false),
-                drains: crate::drain::DrainBoard::default(),
-                registration: crate::registrar::Registration::new(self.instance_name),
-                nurse: crate::nurse::Nurse::new(self.reindex),
+                drains: crate::work::drain::DrainBoard::default(),
+                registration: crate::maintenance::registrar::Registration::new(self.instance_name),
+                nurse: crate::maintenance::nurse::Nurse::new(self.reindex),
                 events: crate::events::EventBus::default(),
                 activity: crate::activity::Activity::default(),
-                spies: crate::spy::Spies::default(),
+                spies: crate::work::spy::Spies::default(),
                 bam_claim: Mutex::default(),
                 owns_pool,
                 lifecycle: rt::Mutex::default(),

@@ -23,7 +23,7 @@ use std::{future::Future, pin::Pin, sync::Arc, time::Instant};
 
 use serde_json::Value;
 
-use crate::{domain::Job, worker::HandlerError};
+use crate::{domain::Job, work::worker::HandlerError};
 
 /// The future a handler or middleware returns for a batch.
 pub type BatchFuture = Pin<Box<dyn Future<Output = Result<Value, HandlerError>> + Send>>;

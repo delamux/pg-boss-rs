@@ -12,7 +12,7 @@ use crate::{
 const MIGRATE_RACE_MESSAGE: &str = "division by zero";
 
 /// Runs every migration from `installed` to the latest version in one transaction. Index builds
-/// that cannot run in a transaction are left in the `bam` table for [`crate::bam`] to run.
+/// that cannot run in a transaction are left in the `bam` table for [`crate::schema::bam`] to run.
 pub(crate) async fn migrate(
     db: &Database,
     schema: &SchemaName,

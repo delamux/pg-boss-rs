@@ -1,7 +1,7 @@
 //! Schema migrations from version 25, the oldest pg-boss 12 can migrate, up to the latest.
 //!
 //! A migration is the DDL its version adds, run in one locked transaction with every other pending
-//! migration, plus the index builds it enqueues for BAM to run afterwards (see [`crate::bam`]).
+//! migration, plus the index builds it enqueues for BAM to run afterwards (see [`crate::schema::bam`]).
 
 pub(crate) mod bam;
 mod history;

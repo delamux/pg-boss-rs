@@ -14,6 +14,8 @@ use crate::{
     worker::HandlerError,
 };
 
+use super::blocking::run_blocking;
+
 /// The name the failure output of a job whose payload did not deserialize carries.
 const PAYLOAD_ERROR: &str = "PayloadError";
 
@@ -214,6 +216,27 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
             }
         }
         Ok(typed)
+    }
+
+    /// Works the queue with a synchronous handler on the blocking pool, like
+    /// [`PgBoss::work_blocking`], its jobs deserialized as in [`PgBoss::work_typed`].
+    pub async fn work_blocking<R, H>(
+        &self,
+        options: WorkOptions,
+        handler: H,
+    ) -> Result<WorkerId, Error>
+    where
+        R: Serialize + Send + 'static,
+        H: Fn(Vec<TypedJob<T>>) -> Result<R, HandlerError> + Send + Sync + 'static,
+    {
+        let handler = Arc::new(handler);
+        self.boss
+            .work_typed(
+                self.name.as_str(),
+                options,
+                move |jobs| run_blocking(handler.clone(), jobs),
+            )
+            .await
     }
 
     /// Works the queue like [`PgBoss::work_typed`].

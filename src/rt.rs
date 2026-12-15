@@ -10,7 +10,8 @@
 
 pub(crate) use crate::adapters::rt::{
     Broadcast, CancellationToken, Instant, Mutex, MutexGuard, Notify, Subscription, Task,
-    interval_at, oneshot, select, sleep, sleep_until, spawn, timeout, timeout_at, try_spawn, watch,
+    interval_at, oneshot, select, sleep, sleep_until, spawn, spawn_blocking, timeout, timeout_at,
+    try_spawn, watch,
 };
 #[cfg(test)]
 pub(crate) use crate::adapters::rt::{test, yield_now};

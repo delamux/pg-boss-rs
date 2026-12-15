@@ -47,6 +47,31 @@ permanent. The output stores the wrapped error's message, as for any failure. Ty
 behave the same; a per-job handler can return `JobResult::dead_letter` for the same effect on a
 single job.
 
+## CPU-bound handlers
+
+An async handler that crunches numbers for seconds holds an async worker thread all that time,
+and with it every other task scheduled there. `work_blocking` takes a **synchronous** handler and
+runs each batch on the runtime's blocking pool instead:
+
+```rust
+boss.work_blocking("thumbnails", WorkOptions::default(), |jobs| {
+    let image = render(jobs[0].data())?; // plain, blocking code
+    Ok::<Value, HandlerError>(json!({ "bytes": image.len() }))
+})
+.await?;
+
+// with a typed queue
+thumbnails.work_blocking(WorkOptions::default(), |jobs| {
+    Ok::<_, HandlerError>(render(jobs[0].data())?.len())
+})
+.await?;
+```
+
+Results, errors, `Permanent` errors and panics are handled as for async handlers, and
+`local_concurrency` sets how many batches run at once. A blocking handler cannot be interrupted:
+when a batch outlives its expiration its jobs fail as usual, but the handler keeps running until
+it returns, so check `job.signal().is_cancelled()` in long loops to stop early.
+
 ## Work options
 
 ```rust

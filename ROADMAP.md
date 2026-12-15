@@ -112,8 +112,8 @@ current API, so none of them needs a breaking release.
   when dropped unsettled, fail their job at once (fenced by the attempt) instead of waiting for
   the expiration
 - [x] Typed leases: `TypedQueue::lease` returns `TypedLease<T>`s, leases over typed jobs
-- [ ] CPU-bound handlers: `WorkOptions::blocking()` runs the handler on the blocking pool (or
-  rayon), so heavy jobs use every core without starving the async workers
+- [x] CPU-bound handlers: `work_blocking` (and `TypedQueue::work_blocking`) runs a synchronous
+  handler on the blocking pool, so heavy jobs use every core without starving the async workers
 - [ ] Bulk insert through `COPY ... FROM STDIN BINARY` for very large batches
 - [ ] Pipelined statements: a second SQL adapter on `tokio-postgres`, which pipelines queries, so
   settling a job and fetching the next share one round trip

@@ -12,6 +12,10 @@ it is compatible with.
 
 ### Added
 
+- CPU-bound handlers: `boss.work_blocking(name, options, handler)` and
+  `TypedQueue::work_blocking` take a synchronous handler and run each batch on the runtime's
+  blocking pool, so heavy jobs do not stall the async workers. Errors, permanent errors and
+  panics are handled as for async handlers.
 - Typed flows: `TypedQueue::flow_job(reference, &data)` builds a `FlowJob` whose payload is
   checked by the compiler, and `boss.dependency_outputs(name, id, after, limit)` lists the jobs a
   job waits for with the output each completed with, in one query. `DependencyOutput::output_as`

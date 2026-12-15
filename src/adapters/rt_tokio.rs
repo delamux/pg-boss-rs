@@ -108,6 +108,16 @@ where
     Task(tokio::spawn(future))
 }
 
+/// Runs the blocking `work` on the runtime's pool of threads for blocking code, off the async
+/// workers.
+pub(crate) fn spawn_blocking<F, T>(work: F) -> Task<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    Task(tokio::task::spawn_blocking(work))
+}
+
 /// Like [`spawn`], but gives up and returns `None` when called outside the runtime, where
 /// [`spawn`] would panic.
 pub(crate) fn try_spawn<F>(future: F) -> Option<Task<F::Output>>

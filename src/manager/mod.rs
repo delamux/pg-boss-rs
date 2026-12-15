@@ -1,4 +1,5 @@
 mod bam;
+mod blocking;
 mod edit;
 mod fetch;
 mod flow;

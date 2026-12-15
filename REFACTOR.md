@@ -80,29 +80,39 @@ Ground rules for every item:
 
 ## 3. Latent panics, casts and swallowed errors
 
-### 3.1 Flow validation indexes maps — [ ]
+### 3.1 Flow validation indexes maps — [x]
 
 - **Now:** `domain/flow.rs:157-160` uses `ids[...]` and `names[parent]`. These are safe only
   because a check in another block ran first.
 - **Replace with:** `.get(..)` with `?` into `Error`. While at it, split the ~90-line `try_from`
   (lines 75–165) into named steps: uniqueness, parents known, no cycles, ids assigned. Each step
   uses iterators with `try_for_each` and `?`.
+- **Done:** lookups return `Error::InvalidFlow` instead of panicking, and `try_from` reads as
+  named steps. A job's parents now keep their declared order. They were deduplicated through a
+  `HashSet`, so the order was random; a test pins the new order.
 
-### 3.2 `attempt - 1` underflow — [ ]
+### 3.2 `attempt - 1` underflow — [x]
 
 - **Now:** `manager/queues.rs:340-341`; with `attempt == 0` it panics in debug and wraps in
   release.
 - **Replace with:** `attempt.saturating_sub(1)` as part of 4.4 (one backoff helper), with a test
   for attempt 0.
 
-### 3.3 Truncating `as` casts — [ ]
+### 3.3 Truncating `as` casts — [x]
 
 - **Now:** `manager/fetch.rs:280` has `len() as u32`, and `worker.rs:599-600` has `as u32/u64`.
 - **Replace with:** `u32::try_from(..).unwrap_or(u32::MAX)`, or the like, behind one helper
   where it repeats. About 8 copies of `try_from(i64).unwrap_or_default()` become one
   `non_negative(i64) -> u64`, kept beside the row mapping.
+- **Done:** these now use `try_from` with an explicit bound: `fetch.rs` (window limit),
+  `worker.rs` (drain counts) and `telemetry/metrics.rs`. The `f64 as i64` in `vacuum.rs` is gone
+  with 3.4. The `i32 → u32` count conversions reuse `rows::count`.
+- **Kept:** three `u64::try_from(i64).unwrap_or_default()` one-liners (redrive, delete queue,
+  `CommandResponse`). One of them is in the domain, which cannot use `rows`, and a helper would
+  save nothing. Integer-to-`f64` casts in statistics are kept: they lose only precision, which
+  those figures do not need.
 
-### 3.4 Errors read as "nothing" — [ ]
+### 3.4 Errors read as "nothing" — [x]
 
 - `manager/work.rs:238-250`: `.ok().flatten()` cannot tell "no job" from "query failed". It should
   propagate the error.
@@ -111,6 +121,14 @@ Ground rules for every item:
   case.
 - `nurse.rs:279`: the 6-tuple of evidence should be a named struct.
 - The lease `Drop` without a runtime should log that the job was left to expire.
+- **Done:**
+  - `next_deferred_delay` returns `Result`, and the worker reports a failure on the event bus
+    (`source: "worker"`) like its other errors before falling back to its polling interval.
+  - The flow resolver keeps `QueueName`s instead of reparsing strings.
+  - The last vacuum is an `Option<Timestamp>`, read as `timestamptz` straight from the catalog.
+  - A lease dropped outside a runtime logs a warning.
+- **Not needed:** the `nurse.rs` and `vacuum.rs` row tuples are only how the driver decodes a
+  row. Each is turned into a named struct (`IndexBloat`, `TableStats`) in the same function.
 
 ---
 
@@ -135,13 +153,16 @@ Ground rules for every item:
 - `manager/edit.rs:280` and `manager/jobs.rs:534` are identical. Keep `queue_for` and delete the
   other.
 
-### 4.4 Backoff and jitter — [ ]
+### 4.4 Backoff and jitter — [x]
 
 - **Now:** exponential backoff with a cap appears three times (`domain/lifecycle.rs:44,54`,
   `manager/queues.rs:340`). Jitter taken from a UUID appears twice (`manager/fetch.rs:540`,
   `manager/queues.rs:342`).
 - **Replace with:** one pure `domain::retry::backoff(attempt, base, cap)`, and one
   `rt::random_below(n)` behind the runtime port, so tests can stub it.
+- **Done as:** `domain::retry::doubled(base, doublings, max)`, pure and saturating, which the
+  start, listen and delete-queue waits now use. Randomness is `adapters::random::below(n)`, in its
+  own adapter (`random_uuid.rs`) rather than the runtime port, since it is not the runtime's.
 
 ### 4.5 Waiting for shutdown — [ ]
 
@@ -254,7 +275,7 @@ Ground rules for every item:
 ## 7. Dead or over-exposed API
 
 - [ ] `JobFilter` is `pub` but not re-exported. Make it `pub(crate)`.
-- [ ] `rows::count` should be private.
+- [x] ~~`rows::count` should be private~~: it now has callers in `manager/fetch.rs` (3.3).
 - [ ] `JobSignal::token()` has been deprecated since 0.2, has no callers and exposes tokio-util.
   Remove it in 0.3.
 - [ ] `JobId::FromStr::Err = uuid::Error` leaks uuid. Use our own error in 0.3.

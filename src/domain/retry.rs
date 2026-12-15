@@ -69,6 +69,13 @@ impl<T> Patch<T> {
     }
 }
 
+/// `base` doubled `doublings` times, at most `max`; where doubling would overflow it is `max`.
+pub(crate) fn doubled(base: Duration, doublings: u32, max: Duration) -> Duration {
+    2u32.checked_pow(doublings)
+        .and_then(|factor| base.checked_mul(factor))
+        .map_or(max, |delay| delay.min(max))
+}
+
 pub(crate) fn seconds(value: i32) -> Duration {
     Duration::from_secs(u64::try_from(value).unwrap_or_default())
 }
@@ -76,6 +83,26 @@ pub(crate) fn seconds(value: i32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_doubled_delay_grows_from_its_base_up_to_its_max() {
+        let base = Duration::from_millis(25);
+        let max = Duration::from_millis(400);
+        let delays: Vec<u128> = (0..6)
+            .map(|doublings| doubled(base, doublings, max).as_millis())
+            .collect();
+        assert_eq!(delays, [25, 50, 100, 200, 400, 400]);
+    }
+
+    #[test]
+    fn a_doubled_delay_stays_at_its_max_where_doubling_would_overflow() {
+        let max = Duration::from_secs(30);
+        assert_eq!(
+            doubled(Duration::from_secs(1), u32::MAX, max),
+            max
+        );
+        assert_eq!(doubled(Duration::MAX, 1, max), max);
+    }
 
     #[test]
     fn fixed_backoff_has_no_max_delay() {

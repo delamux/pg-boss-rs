@@ -160,10 +160,17 @@ impl Drop for Guard {
         let name = self.name.clone();
         let attempt = self.attempt;
         let output = json!({"name": LEASE_DROPPED, "message": "job lease dropped unsettled"});
-        let _detached = rt::try_spawn(async move {
+        let failing = rt::try_spawn(async move {
             if let Err(error) = boss.fail(name.as_str(), attempt, Some(output)).await {
                 boss.event_bus().error("lease", &error);
             }
         });
+        if failing.is_none() {
+            tracing::warn!(
+                queue = %self.name,
+                job = %self.attempt.id,
+                "job lease dropped unsettled outside a runtime; the job stays active until it expires"
+            );
+        }
     }
 }

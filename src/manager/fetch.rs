@@ -8,7 +8,7 @@ use std::{
 
 use crate::{
     Error, PgBoss,
-    adapters::sql::PgConnection,
+    adapters::{random, sql::PgConnection},
     db::{Db, FromRow, Row, RowReader, Statement},
     domain::{
         FetchOptions, GroupConcurrency, Job, JobDetails, JobFilter, JobId, Queue, QueuePolicy,
@@ -24,7 +24,7 @@ use crate::{
         },
         notify::notify_queue,
     },
-    rows::{JobDetailsRow, JobRow},
+    rows::{JobDetailsRow, JobRow, count},
 };
 
 /// A unique violation from a policy or singleton index: a concurrent fetch won the same slot, so
@@ -277,7 +277,10 @@ impl PgBoss {
         T: TryFrom<R, Error = Error> + Claimed,
     {
         let rest_fetch = Fetch {
-            limit: fetch.limit.saturating_sub(first.len() as u32).max(1),
+            limit: fetch
+                .limit
+                .saturating_sub(u32::try_from(first.len()).unwrap_or(u32::MAX))
+                .max(1),
             ..fetch
         };
         // The window's claims are not in the worker's local counts yet.
@@ -417,12 +420,7 @@ impl PgBoss {
                 .await?;
         let running: HashMap<String, u32> = counts
             .into_iter()
-            .map(|(group, count)| {
-                (
-                    group,
-                    u32::try_from(count).unwrap_or_default(),
-                )
-            })
+            .map(|(group, running)| (group, count(running)))
             .collect();
         let excess = crate::domain::group_fetch::excess_claims(&claimed, running, limits);
         if excess.is_empty() {
@@ -506,15 +504,13 @@ impl PgBoss {
 
 /// The window's status, from the columns every row of it carries.
 fn window_status(row: &impl RowReader) -> Result<WindowStatus, Error> {
-    let count = |column: &str| -> Result<Option<u32>, Error> {
-        Ok(row
-            .get::<Option<i32>>(column)?
-            .map(|count| u32::try_from(count).unwrap_or_default()))
+    let counted = |column: &str| -> Result<Option<u32>, Error> {
+        Ok(row.get::<Option<i32>>(column)?.map(count))
     };
     Ok(WindowStatus {
-        locked: count(WINDOW_LOCKED)?.unwrap_or_default(),
-        read: count(WINDOW_READ)?,
-        filtered: count(WINDOW_FILTERED)?,
+        locked: counted(WINDOW_LOCKED)?.unwrap_or_default(),
+        read: counted(WINDOW_READ)?,
+        filtered: counted(WINDOW_FILTERED)?,
         index_ready: row.get(WINDOW_INDEX_READY)?,
     })
 }
@@ -538,8 +534,6 @@ where
 
 /// A random pause up to [`RACE_JITTER`], so one of the racing fetches wins.
 fn jitter() -> std::time::Duration {
-    let millis = u64::try_from(RACE_JITTER.as_millis()).unwrap_or(1).max(1);
-    let random =
-        u64::try_from(uuid::Uuid::new_v4().as_u128() % u128::from(millis)).unwrap_or_default();
-    std::time::Duration::from_millis(random)
+    let millis = u32::try_from(RACE_JITTER.as_millis()).unwrap_or(u32::MAX);
+    std::time::Duration::from_millis(u64::from(random::below(millis)))
 }

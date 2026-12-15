@@ -228,39 +228,38 @@ impl PgBoss {
     /// the same on its interval. Returns how many completed parents it processed.
     pub async fn resolve_flow(&self) -> Result<u64, Error> {
         let _running = self.activity().enter(crate::activity::Pass::Flow);
-        let mut by_table: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut by_table: BTreeMap<String, Vec<QueueName>> = BTreeMap::new();
         for queue in self.get_queues().await? {
             by_table
                 .entry(queue.table().to_string())
                 .or_default()
-                .push(queue.name().to_string());
+                .push(queue.name().clone());
         }
         let mut total = 0;
         for (table, names) in by_table {
             for chunk in names.chunks(QUEUE_CHUNK) {
+                let bound: Vec<String> = chunk.iter().map(ToString::to_string).collect();
                 for _ in 0..MAX_BATCHES_PER_PASS {
                     let resolved: i32 = Statement::new(plan::resolve_flow_jobs(
                         self.schema(),
                         &table,
                     ))
-                    .bind(chunk)
+                    .bind(&bound)
                     .fetch_scalar(&mut self.pool())
                     .await?;
-                    total += u64::try_from(resolved).unwrap_or_default();
-                    if resolved > 0 {
+                    let count = u64::try_from(resolved).unwrap_or_default();
+                    total += count;
+                    if count > 0 {
                         self.event_bus().emit(crate::events::Event::Flow {
                             table: table.clone(),
-                            resolved: u64::try_from(resolved).unwrap_or_default(),
+                            resolved: count,
                         });
                     }
                     if resolved < FLOW_BATCH_SIZE {
                         break;
                     }
                 }
-                chunk
-                    .iter()
-                    .filter_map(|name| QueueName::try_from(name.as_str()).ok())
-                    .for_each(|name| self.wake_workers(&name));
+                chunk.iter().for_each(|name| self.wake_workers(name));
             }
         }
         Ok(total)

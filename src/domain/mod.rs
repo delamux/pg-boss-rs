@@ -28,7 +28,7 @@ mod rate_limit;
 mod recurrence;
 mod redrive;
 mod reindex;
-mod retry;
+pub(crate) mod retry;
 mod schedule;
 mod schema_name;
 mod send_options;

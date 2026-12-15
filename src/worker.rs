@@ -420,7 +420,14 @@ impl<T: Fetched> Worker<T> {
                 continue;
             }
             let due = match notify_active {
-                true => self.boss.next_deferred_delay(&self.name).await,
+                true => self
+                    .boss
+                    .next_deferred_delay(&self.name)
+                    .await
+                    .unwrap_or_else(|error| {
+                        events.error("worker", &error);
+                        None
+                    }),
                 false => None,
             };
             let wait = due.map_or(remaining, |due| due.min(remaining));
@@ -575,8 +582,8 @@ impl<T: Fetched> Worker<T> {
         });
         self.boss.drains().settled(
             &self.name,
-            ids.len() as u64,
-            failures as u64,
+            u64::try_from(ids.len()).unwrap_or(u64::MAX),
+            u64::try_from(failures).unwrap_or(u64::MAX),
         );
     }
 

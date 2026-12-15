@@ -72,6 +72,13 @@ it is compatible with.
 
 ### Fixed
 
+- Retrying a queue delete no longer overflows on attempt 0, and its waits, like those between
+  start and listener attempts, double through one saturating helper.
+- The jobs a flow job depends on keep the order they were declared in.
+- A failed lookup of a queue's next deferred job is reported as an `Error` event from the
+  worker, not only logged. A job lease dropped outside a runtime logs that its job stays active
+  until it expires.
+
 - A panic while the client held one of its in-memory locks (workers, wakers, the queue cache,
   drain and spy state, group and rate limits) no longer turns later uses of that state into
   silent no-ops: a drain could report done early, local group concurrency and the rate limit

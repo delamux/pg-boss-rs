@@ -43,7 +43,7 @@ pub(crate) fn sent(
     )
     .record(elapsed.as_secs_f64());
     if let Some(count) = sent.filter(|count| *count > 0) {
-        counter!(metric::SENT_MESSAGES, labels).increment(count as u64);
+        counter!(metric::SENT_MESSAGES, labels).increment(u64::try_from(count).unwrap_or(u64::MAX));
     }
 }
 
@@ -58,7 +58,7 @@ pub(crate) fn consumed(destination: &str, count: usize) {
                 false
             )
         )
-        .increment(count as u64);
+        .increment(u64::try_from(count).unwrap_or(u64::MAX));
     }
 }
 

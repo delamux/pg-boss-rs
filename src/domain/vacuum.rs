@@ -5,6 +5,8 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 
+use super::Timestamp;
+
 /// Opening of the warning for a horizon pinned by some holder.
 pub(crate) const XMIN_HORIZON_MESSAGE: &str =
     "Warning: the database transaction horizon is pinned, so completed jobs cannot be cleaned up";
@@ -26,8 +28,8 @@ pub(crate) struct TableStats {
     pub(crate) name: String,
     pub(crate) live_tuples: i64,
     pub(crate) dead_tuples: i64,
-    /// Epoch milliseconds of the latest vacuum, manual or auto; `None` when never vacuumed.
-    pub(crate) last_vacuum: Option<f64>,
+    /// The latest vacuum, manual or auto; `None` when never vacuumed.
+    pub(crate) last_vacuum: Option<Timestamp>,
     pub(crate) vacuum_age_seconds: Option<i64>,
     pub(crate) threshold: i64,
     pub(crate) scale_factor: f64,
@@ -49,7 +51,7 @@ pub(crate) struct Garbage {
     pub(crate) dead_tuples: i64,
     pub(crate) budget: f64,
     pub(crate) vacuum_age_seconds: Option<i64>,
-    pub(crate) last_vacuum: f64,
+    pub(crate) last_vacuum: Option<Timestamp>,
 }
 
 /// What one pass found: tables a vacuum ran on and left as dirty, and tables nothing vacuumed.
@@ -62,7 +64,7 @@ pub(crate) struct Diagnosis {
 /// Evidence carried between passes, and the latches that keep a standing condition to one warning.
 #[derive(Debug, Default)]
 pub(crate) struct VacuumWatch {
-    evidence: HashMap<String, (i64, f64)>,
+    evidence: HashMap<String, (i64, Option<Timestamp>)>,
     warned_xmin: bool,
     warned_autovacuum: bool,
     /// The horizon sources this role can read, once a read failed and they were narrowed.
@@ -79,7 +81,7 @@ impl VacuumWatch {
         let (mut vacuumed_over, mut disabled_over) = (false, false);
         for row in rows {
             let budget = row.budget();
-            let last_vacuum = row.last_vacuum.unwrap_or_default();
+            let last_vacuum = row.last_vacuum;
             if row.dead_tuples as f64 <= budget {
                 self.evidence.remove(&row.name);
                 continue;
@@ -350,7 +352,9 @@ pub(crate) fn monitor_backoff_message(elapsed_seconds: f64, naptime_seconds: f64
 mod tests {
     use super::*;
 
-    fn table(name: &str, dead: i64, last_vacuum: Option<f64>, enabled: bool) -> TableStats {
+    fn table(name: &str, dead: i64, vacuumed_at_millis: Option<i64>, enabled: bool) -> TableStats {
+        let last_vacuum =
+            vacuumed_at_millis.map(|millis| Timestamp::from_unix_millis(millis).unwrap());
         TableStats {
             name: name.to_string(),
             live_tuples: 100,
@@ -392,18 +396,18 @@ mod tests {
     #[test]
     fn a_manual_vacuum_keeps_a_disabled_table_quiet() {
         let mut watch = VacuumWatch::default();
-        watch.observe(&[table("job", 100, Some(1.0), false)]);
-        let second = watch.observe(&[table("job", 120, Some(2.0), false)]);
+        watch.observe(&[table("job", 100, Some(1), false)]);
+        let second = watch.observe(&[table("job", 120, Some(2), false)]);
         assert!(second.unvacuumed.is_empty());
     }
 
     #[test]
     fn a_vacuum_that_reclaims_nothing_is_stuck() {
         let mut watch = VacuumWatch::default();
-        watch.observe(&[table("job", 100, Some(1.0), true)]);
-        let second = watch.observe(&[table("job", 100, Some(2.0), true)]);
+        watch.observe(&[table("job", 100, Some(1), true)]);
+        let second = watch.observe(&[table("job", 100, Some(2), true)]);
         assert_eq!(second.stuck.len(), 1);
-        let reclaimed = watch.observe(&[table("job", 90, Some(3.0), true)]);
+        let reclaimed = watch.observe(&[table("job", 90, Some(3), true)]);
         assert!(reclaimed.stuck.is_empty());
     }
 
@@ -487,7 +491,7 @@ mod tests {
             dead_tuples: 500,
             budget: 70.4,
             vacuum_age_seconds: None,
-            last_vacuum: 0.0,
+            last_vacuum: None,
         };
         assert_eq!(
             autovacuum_disabled_message(&worst),

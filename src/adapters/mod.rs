@@ -8,6 +8,7 @@
 pub(crate) mod cron_croner;
 #[cfg(feature = "chrono")]
 pub(crate) mod interop_chrono;
+pub(crate) mod random_uuid;
 pub(crate) mod rrule_rrule;
 pub(crate) mod rt_tokio;
 pub(crate) mod sql_sqlx;
@@ -19,6 +20,8 @@ pub(crate) mod time_jiff;
 pub(crate) use cron_croner::CronerSchedule as CronEngine;
 #[cfg(feature = "chrono")]
 pub use interop_chrono::TimestampOutOfRange;
+/// The source of random draws in use.
+pub(crate) use random_uuid as random;
 /// The recurrence-rule engine in use.
 pub(crate) use rrule_rrule::RruleSchedule as RuleEngine;
 /// The async runtime in use.

@@ -14,15 +14,15 @@ const MONITOR_BACKOFF_MAX_SECONDS: u32 = 600;
 const MONITOR_BACKOFF_CAP_SECONDS: u32 = 3600;
 
 /// Dead-tuple accounting of the job tables with the autovacuum settings each is measured against,
-/// per-table reloptions winning over the cluster settings: `name, live, dead, last vacuum (epoch
-/// ms), vacuum age (s), threshold, scale factor, autovacuum enabled`.
+/// per-table reloptions winning over the cluster settings: `name, live, dead, last vacuum, vacuum age
+/// (s), threshold, scale factor, autovacuum enabled`.
 pub(crate) fn job_table_garbage(schema: &SchemaName) -> String {
     let namespace = literal(schema.resolved());
     format!(
         "SELECT t.relname::text,
       s.n_live_tup,
       s.n_dead_tup,
-      (extract(epoch from GREATEST(s.last_autovacuum, s.last_vacuum)) * 1000)::float8,
+      GREATEST(s.last_autovacuum, s.last_vacuum),
       extract(epoch from (now() - GREATEST(s.last_autovacuum, s.last_vacuum)))::int8,
       coalesce((SELECT option_value::int8 FROM pg_options_to_table(t.reloptions)
                  WHERE option_name = 'autovacuum_vacuum_threshold'),

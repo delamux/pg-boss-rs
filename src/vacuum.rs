@@ -28,7 +28,7 @@ type GarbageRow = (
     String,
     i64,
     i64,
-    Option<f64>,
+    Option<Timestamp>,
     Option<i64>,
     i64,
     f64,
@@ -136,11 +136,11 @@ async fn warn_autovacuum_disabled(boss: &PgBoss, table: &Garbage, unvacuumed: &[
 }
 
 async fn warn_xmin_horizon(boss: &PgBoss, stuck: &[Garbage]) -> Result<(), Error> {
-    let newest = stuck
+    let last_vacuum = stuck
         .iter()
-        .map(|table| table.last_vacuum)
-        .fold(f64::MIN, f64::max);
-    let last_vacuum = Timestamp::from_unix_millis(newest as i64).unwrap_or(Timestamp::UNIX_EPOCH);
+        .filter_map(|table| table.last_vacuum)
+        .max()
+        .unwrap_or(Timestamp::UNIX_EPOCH);
     let Some((horizon, unreadable)) = read_horizon(boss, last_vacuum).await? else {
         return Ok(());
     };

@@ -73,98 +73,115 @@ impl TryFrom<Vec<FlowJob>> for Flow {
     type Error = Error;
 
     fn try_from(jobs: Vec<FlowJob>) -> Result<Self, Self::Error> {
-        let invalid = |rule: String| Error::InvalidFlow(rule);
         if jobs.len() < 2 {
-            return Err(invalid(
-                "a flow needs at least 2 jobs".into(),
-            ));
+            return Err(invalid("a flow needs at least 2 jobs"));
         }
-        let mut references = HashSet::new();
-        for job in &jobs {
-            if job.reference.is_empty() {
-                return Err(invalid(
-                    "every job needs a non-empty reference".into(),
-                ));
-            }
-            if !references.insert(job.reference.as_str()) {
-                return Err(invalid(format!(
-                    "duplicate reference {:?}",
-                    job.reference
-                )));
-            }
-        }
+        let references = unique_references(&jobs)?;
         if jobs.iter().all(|job| job.depends_on.is_empty()) {
             return Err(invalid(
-                "at least one job must depend on another".into(),
+                "at least one job must depend on another",
             ));
         }
-        for job in &jobs {
-            for parent in &job.depends_on {
-                if parent == &job.reference {
-                    return Err(invalid(format!(
-                        "job {:?} cannot depend on itself",
-                        job.reference
-                    )));
-                }
-                if !references.contains(parent.as_str()) {
-                    return Err(invalid(format!(
-                        "dependency {parent:?} is not in the flow"
-                    )));
-                }
-            }
-        }
+        jobs.iter()
+            .try_for_each(|job| check_parents(job, &references))?;
         if has_cycle(&jobs) {
-            return Err(invalid(
-                "dependencies form a cycle".into(),
-            ));
+            return Err(invalid("dependencies form a cycle"));
         }
-
-        let ids: HashMap<&str, JobId> = jobs
-            .iter()
-            .map(|job| {
-                (
-                    job.reference.as_str(),
-                    job.options.id.unwrap_or_else(JobId::random),
-                )
-            })
-            .collect();
-        let names: HashMap<&str, QueueName> = jobs
-            .iter()
-            .map(|job| {
-                QueueName::try_from(job.name.as_str()).map(|name| (job.reference.as_str(), name))
-            })
-            .collect::<Result<_, _>>()?;
-        let parents: HashSet<&str> = jobs
+        let targets = targets(&jobs)?;
+        let blocking: HashSet<&str> = jobs
             .iter()
             .flat_map(|job| job.depends_on.iter().map(String::as_str))
             .collect();
-
         let planned = jobs
             .iter()
-            .map(|job| {
-                let unique: Vec<&str> = job
-                    .depends_on
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect();
-                PlannedJob {
-                    reference: job.reference.clone(),
-                    id: ids[job.reference.as_str()],
-                    name: names[job.reference.as_str()].clone(),
-                    data: job.data.clone(),
-                    options: job.options.clone(),
-                    parents: unique
-                        .iter()
-                        .map(|parent| (names[parent].clone(), ids[parent]))
-                        .collect(),
-                    blocking: parents.contains(job.reference.as_str()),
-                }
-            })
-            .collect();
+            .map(|job| plan(job, &targets, &blocking))
+            .collect::<Result<_, _>>()?;
         Ok(Flow { jobs: planned })
     }
+}
+
+type Targets<'a> = HashMap<&'a str, (QueueName, JobId)>;
+
+fn invalid(rule: impl Into<String>) -> Error {
+    Error::InvalidFlow(rule.into())
+}
+
+fn unique_references(jobs: &[FlowJob]) -> Result<HashSet<&str>, Error> {
+    let mut references = HashSet::new();
+    jobs.iter().try_for_each(|job| {
+        if job.reference.is_empty() {
+            return Err(invalid(
+                "every job needs a non-empty reference",
+            ));
+        }
+        match references.insert(job.reference.as_str()) {
+            true => Ok(()),
+            false => Err(invalid(format!(
+                "duplicate reference {:?}",
+                job.reference
+            ))),
+        }
+    })?;
+    Ok(references)
+}
+
+fn check_parents(job: &FlowJob, references: &HashSet<&str>) -> Result<(), Error> {
+    job.depends_on.iter().try_for_each(|parent| {
+        if parent == &job.reference {
+            return Err(invalid(format!(
+                "job {:?} cannot depend on itself",
+                job.reference
+            )));
+        }
+        match references.contains(parent.as_str()) {
+            true => Ok(()),
+            false => Err(invalid(format!(
+                "dependency {parent:?} is not in the flow"
+            ))),
+        }
+    })
+}
+
+fn targets(jobs: &[FlowJob]) -> Result<Targets<'_>, Error> {
+    jobs.iter()
+        .map(|job| {
+            let name = QueueName::try_from(job.name.as_str())?;
+            let id = job.options.id.unwrap_or_else(JobId::random);
+            Ok((job.reference.as_str(), (name, id)))
+        })
+        .collect()
+}
+
+fn target<'a>(targets: &'a Targets<'_>, reference: &str) -> Result<&'a (QueueName, JobId), Error> {
+    targets.get(reference).ok_or_else(|| {
+        invalid(format!(
+            "dependency {reference:?} is not in the flow"
+        ))
+    })
+}
+
+fn plan(
+    job: &FlowJob,
+    targets: &Targets<'_>,
+    blocking: &HashSet<&str>,
+) -> Result<PlannedJob, Error> {
+    let (name, id) = target(targets, &job.reference)?;
+    let mut seen = HashSet::new();
+    let parents = job
+        .depends_on
+        .iter()
+        .filter(|parent| seen.insert(parent.as_str()))
+        .map(|parent| target(targets, parent).cloned())
+        .collect::<Result<_, _>>()?;
+    Ok(PlannedJob {
+        reference: job.reference.clone(),
+        id: *id,
+        name: name.clone(),
+        data: job.data.clone(),
+        options: job.options.clone(),
+        parents,
+        blocking: blocking.contains(job.reference.as_str()),
+    })
 }
 
 /// Kahn's algorithm: a flow has a cycle when some job never reaches zero pending parents.
@@ -299,6 +316,22 @@ mod tests {
             render.parents,
             vec![(fetch.name.clone(), fetch.id)]
         );
+    }
+
+    #[test]
+    fn parents_keep_the_order_they_were_declared_in_without_repeats() {
+        let references = ["e", "d", "c", "b", "a"];
+        let flow = Flow::try_from(
+            references
+                .iter()
+                .map(|reference| FlowJob::new(*reference, *reference))
+                .chain([FlowJob::new("last", "q").depends_on(["e", "d", "c", "e", "b", "a"])])
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let ids: Vec<JobId> = flow.jobs[..5].iter().map(|job| job.id).collect();
+        let parents: Vec<JobId> = flow.jobs[5].parents.iter().map(|(_, id)| *id).collect();
+        assert_eq!(parents, ids);
     }
 
     #[test]

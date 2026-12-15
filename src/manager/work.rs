@@ -230,22 +230,24 @@ impl PgBoss {
         self.settle_command(db, sql, &queue, &jobs, None).await
     }
 
-    pub(crate) async fn next_deferred_delay(&self, name: &QueueName) -> Option<Duration> {
-        let queue = self.cached_queue(name)?;
-        let found: Result<Option<i64>, Error> = Statement::new(plan::next_deferred_delay(
+    /// How long until the queue's next deferred job is due; `None` when it has none, or when the
+    /// queue is not cached yet.
+    pub(crate) async fn next_deferred_delay(
+        &self,
+        name: &QueueName,
+    ) -> Result<Option<Duration>, Error> {
+        let Some(queue) = self.cached_queue(name) else {
+            return Ok(None);
+        };
+        let millis: Option<i64> = Statement::new(plan::next_deferred_delay(
             self.schema(),
             queue.table(),
         ))
         .bind(name.as_str())
         .fetch_scalar(&mut self.pool())
-        .await;
-        found
-            .inspect_err(
-                |error| tracing::error!(%error, queue = %name, "next deferred job lookup failed"),
-            )
-            .ok()
-            .flatten()
+        .await?;
+        Ok(millis
             .and_then(|millis| u64::try_from(millis).ok())
-            .map(Duration::from_millis)
+            .map(Duration::from_millis))
     }
 }

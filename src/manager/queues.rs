@@ -2,8 +2,9 @@ use std::time::Duration;
 
 use crate::{
     Error, PgBoss,
+    adapters::random,
     db::{Statement, from_row},
-    domain::{JobId, Patch, Queue, QueueName, QueueOptions, UpdateQueueOptions},
+    domain::{JobId, Patch, Queue, QueueName, QueueOptions, UpdateQueueOptions, retry::doubled},
     plans::{
         job_table::BASE_JOB_TABLE,
         queue::{self as plan, JobSelection, ZeroedQueues},
@@ -12,7 +13,8 @@ use crate::{
 };
 
 const DELETE_QUEUE_ATTEMPTS: u32 = 12;
-const DELETE_QUEUE_MAX_DELAY_MS: u64 = 400;
+const DELETE_QUEUE_BASE_DELAY: Duration = Duration::from_millis(25);
+const DELETE_QUEUE_MAX_DELAY: Duration = Duration::from_millis(400);
 const LOCK_NOT_AVAILABLE: &str = "55P03";
 
 /// What keeps a queue from being deleted: a queue or a job using it as dead letter queue.
@@ -337,8 +339,32 @@ fn is_lock_not_available(error: &Error) -> bool {
     error.sql_state() == Some(LOCK_NOT_AVAILABLE)
 }
 
+/// The wait before delete attempt `attempt + 1`: the doubled delay, cut to a random 50–100% so
+/// racing deletes spread out.
 fn retry_delay(attempt: u32) -> Duration {
-    let base = (25_u64 << (attempt - 1).min(10)).min(DELETE_QUEUE_MAX_DELAY_MS);
-    let jitter_percent = 50 + (uuid::Uuid::new_v4().as_u128() % 51) as u64;
-    Duration::from_millis(base * jitter_percent / 100)
+    let delay = doubled(
+        DELETE_QUEUE_BASE_DELAY,
+        attempt.saturating_sub(1),
+        DELETE_QUEUE_MAX_DELAY,
+    );
+    delay * (50 + random::below(51)) / 100
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_delete_retry_waits_half_to_all_of_its_doubled_delay() {
+        let within = |attempt: u32, low: u64, high: u64| {
+            (0..200).all(|_| {
+                let millis = u64::try_from(retry_delay(attempt).as_millis()).unwrap_or(u64::MAX);
+                (low..=high).contains(&millis)
+            })
+        };
+        assert!(within(0, 12, 25));
+        assert!(within(1, 12, 25));
+        assert!(within(3, 50, 100));
+        assert!(within(u32::MAX, 200, 400));
+    }
 }

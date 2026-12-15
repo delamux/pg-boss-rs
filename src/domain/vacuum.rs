@@ -150,15 +150,10 @@ impl VacuumWatch {
     }
 }
 
-/// The table with the most dead tuples.
+/// The table with the most dead tuples; the first of them on a tie.
 pub(crate) fn worst(tables: &[Garbage]) -> Option<&Garbage> {
-    tables.iter().fold(
-        None,
-        |worst: Option<&Garbage>, table| match worst {
-            Some(current) if current.dead_tuples >= table.dead_tuples => Some(current),
-            _ => Some(table),
-        },
-    )
+    // max_by_key keeps the last of equal maxima, so the scan runs backwards to keep the first.
+    tables.iter().rev().max_by_key(|table| table.dead_tuples)
 }
 
 /// Something that can hold the MVCC horizon back.
@@ -225,18 +220,14 @@ pub(crate) struct XminHorizon {
 }
 
 impl XminHorizon {
-    /// The widest holder: the horizon is pinned to the oldest of them.
+    /// The widest holder: the horizon is pinned to the oldest of them; the first on a tie.
     pub(crate) fn holder(&self) -> Option<(XminSource, i64)> {
+        // max_by_key keeps the last of equal maxima, so the scan runs backwards to keep the first.
         self.ages
             .iter()
+            .rev()
             .filter_map(|(source, age)| age.map(|age| (*source, age)))
-            .fold(
-                None,
-                |widest, (source, age)| match widest {
-                    Some((_, widest_age)) if widest_age >= age => widest,
-                    _ => Some((source, age)),
-                },
-            )
+            .max_by_key(|(_, age)| *age)
     }
 
     /// The backend named as holder, when the holder is a backend the role could see.
@@ -264,10 +255,10 @@ impl XminHorizon {
         .flatten()
         .collect::<Vec<_>>()
         .join(", ");
-        let open = holder.xact_seconds.map_or_else(
-            || "for an unreadable length of time".to_string(),
-            |seconds| format!("for {seconds}s"),
-        );
+        let open = match holder.xact_seconds {
+            Some(seconds) => format!("for {seconds}s"),
+            None => "for an unreadable length of time".to_string(),
+        };
         let own = self.self_application_name.as_deref();
         let who = match app {
             None => "a backend with no application_name",
@@ -301,10 +292,10 @@ pub(crate) fn is_pgboss_holder(app: Option<&str>, own: Option<&str>) -> bool {
 
 /// The autovacuum disabled warning's message.
 pub(crate) fn autovacuum_disabled_message(worst: &Garbage) -> String {
-    let since = worst.vacuum_age_seconds.map_or_else(
-        || "has never been vacuumed".to_string(),
-        |age| format!("was last vacuumed {age}s ago"),
-    );
+    let since = match worst.vacuum_age_seconds {
+        Some(age) => format!("was last vacuumed {age}s ago"),
+        None => "has never been vacuumed".to_string(),
+    };
     format!(
         "{AUTOVACUUM_DISABLED_MESSAGE}: {} has autovacuum_enabled = false, holds {} dead rows and is still growing, and {since} (Postgres would vacuum this table at {})",
         worst.name,
@@ -329,10 +320,10 @@ pub(crate) fn xmin_horizon_message(
         ),
         _ => String::new(),
     };
-    let vacuum_age = worst.vacuum_age_seconds.map_or_else(
-        || "null".to_string(),
-        |age| age.to_string(),
-    );
+    let vacuum_age = match worst.vacuum_age_seconds {
+        Some(age) => age.to_string(),
+        None => "null".to_string(),
+    };
     format!(
         "{XMIN_HORIZON_MESSAGE}: {}, holding it {age} transactions back. {} has {} dead rows that a vacuum {vacuum_age}s ago could not reclaim (Postgres vacuums this table at {}).{opaque}",
         horizon.describe(source),
@@ -366,6 +357,49 @@ mod tests {
             scale_factor: 0.2,
             autovacuum_enabled: enabled,
         }
+    }
+
+    fn garbage(name: &str, dead: i64) -> Garbage {
+        Garbage {
+            name: name.to_string(),
+            live_tuples: 0,
+            dead_tuples: dead,
+            budget: 0.0,
+            vacuum_age_seconds: None,
+            last_vacuum: None,
+        }
+    }
+
+    #[test]
+    fn the_worst_table_is_the_first_with_the_most_dead_tuples() {
+        let tables = [
+            garbage("a", 5),
+            garbage("b", 9),
+            garbage("c", 9),
+            garbage("d", 1),
+        ];
+        assert_eq!(
+            worst(&tables).map(|table| table.name.as_str()),
+            Some("b")
+        );
+        assert!(worst(&[]).is_none());
+    }
+
+    #[test]
+    fn the_holder_is_the_first_source_with_the_oldest_horizon() {
+        let horizon = XminHorizon {
+            ages: vec![
+                (XminSource::Backends, Some(3)),
+                (XminSource::Slots, None),
+                (XminSource::Standbys, Some(7)),
+                (XminSource::Prepared, Some(7)),
+            ],
+            ..XminHorizon::default()
+        };
+        assert_eq!(
+            horizon.holder(),
+            Some((XminSource::Standbys, 7))
+        );
     }
 
     #[test]

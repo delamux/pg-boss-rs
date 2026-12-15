@@ -316,13 +316,22 @@ Ground rules for every item:
 
 ## 6. Functional style
 
-### 6.1 Imperative loops — [ ]
+### 6.1 Imperative loops — [x]
 
 - `domain/vacuum.rs:153,232` are hand-written folds. Replace them with `max_by_key`, keeping the
   tie order and covering it with a test.
 - `domain/recurrence.rs:62` allocates for each line. Use an iterator chain.
 - Two hard-to-read combinator chains, `worker.rs:274` and `percentile()` in `queue_stats.rs:245`,
   should be named steps.
+- **Done:**
+  - `worst` and `XminHorizon::holder` use `rev().max_by_key`, which keeps the first of equal
+    maxima. Two new tests pin that tie order.
+  - `RecurrenceRule::parse` classifies each line with `Part::of` and collects into a `Result`. The
+    RRULE check compares with `eq_ignore_ascii_case` instead of uppercasing each line. New tests
+    cover the two refusals and a lowercase `rrule:`.
+  - `percentile` finds its slot through `slot_holding`, a `scan` plus `find`, instead of a
+    `try_fold` that used `Err` to mean "found".
+  - The worker chain had already been simplified by the `Locked` helper (1.1).
 
 ### 6.2 `match` on `bool` — [x]
 
@@ -333,11 +342,17 @@ Ground rules for every item:
   in one mechanical sweep, and CLAUDE.md now says so. Guard clauses stay the first choice;
   `if … else` is for picking a value.
 
-### 6.3 Small things — [ ]
+### 6.3 Small things — [x]
 
 - `invalid(&format!(..))` allocates twice.
 - `warning.rs:93` has an eager `unwrap_or`.
 - There are 4 `map_or_else` that read better as `if let`.
+- **Done:**
+  - The double allocation was only in `recurrence.rs`. `invalid` now takes `&dyn Display`.
+  - The three message builders in `domain/vacuum.rs` and `span_name` use a `match` on the
+    `Option`, with `Some` first.
+- **Not done:** the `unwrap_or` in `warning.rs` only moves the `String` it already owns, so it is
+  not eager work. Clippy (`unnecessary_lazy_evaluations`) rejects the closure.
 
 ---
 

@@ -253,19 +253,7 @@ pub fn percentile(bins: &[i64], p: f64) -> Option<f64> {
     }
     let target = p / 100.0 * total as f64;
     let last = bins.len() - 1;
-    let (slot, seen) = bins
-        .iter()
-        .enumerate()
-        .try_fold(0.0, |seen, (slot, count)| {
-            let count = *count as f64;
-            if slot == last || (count > 0.0 && seen + count >= target) {
-                Err((slot, seen))
-            } else {
-                Ok(seen + count)
-            }
-        })
-        .err()
-        .unwrap_or((last, 0.0));
+    let (slot, seen) = slot_holding(bins, target);
     if slot == 0 {
         return Some(LATENCY_MIN_SECONDS);
     }
@@ -274,6 +262,24 @@ pub fn percentile(bins: &[i64], p: f64) -> Option<f64> {
         return Some(lower);
     }
     Some(lower * std::f64::consts::SQRT_2.powf((target - seen) / bins[slot] as f64))
+}
+
+// The slot holding the `target`-th job, with how many jobs the slots before it hold. The last
+// slot is open-ended, so it holds every target the others fall short of.
+fn slot_holding(bins: &[i64], target: f64) -> (usize, f64) {
+    let last = bins.len().saturating_sub(1);
+    bins.iter()
+        .map(|count| *count as f64)
+        .enumerate()
+        .scan(0.0, |seen, (slot, count)| {
+            let before = *seen;
+            *seen += count;
+            Some((slot, before, count))
+        })
+        .find(|(slot, before, count)| *slot == last || (*count > 0.0 && before + count >= target))
+        .map_or((last, 0.0), |(slot, before, _)| {
+            (slot, before)
+        })
 }
 
 /// The percentiles asked for, read from a reading's histograms.

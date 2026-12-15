@@ -1,9 +1,30 @@
 //! iCalendar recurrence rules (RFC 5545), the other kind of schedule beside cron.
 
+use std::fmt::Display;
+
 use super::{TimeZone, Timestamp, engines::RuleEngine};
 use crate::Error;
 
-const PROPERTIES: [&str; 4] = ["DTSTART", "RRULE", "RDATE", "EXDATE"];
+const PROPERTIES: [&str; 4] = [DTSTART, RRULE, "RDATE", "EXDATE"];
+const DTSTART: &str = "DTSTART";
+const RRULE: &str = "RRULE";
+
+enum Part {
+    Start(String),
+    Rule(String),
+}
+
+impl Part {
+    // A bare rule line reads as an RRULE; any property but the supported ones is refused.
+    fn of(line: &str) -> Result<Self, String> {
+        match property_of(line).map(str::to_ascii_uppercase) {
+            None => Ok(Self::Rule(format!("{RRULE}:{line}"))),
+            Some(name) if name == DTSTART => Ok(Self::Start(line.to_string())),
+            Some(name) if PROPERTIES.contains(&name.as_str()) => Ok(Self::Rule(line.to_string())),
+            Some(name) => Err(format!("unsupported property {name}")),
+        }
+    }
+}
 
 /// Where a schedule's occurrences come from: the port the cron and recurrence-rule adapters
 /// implement. Every instant is UTC; `timezone` is where the expression is read.
@@ -59,30 +80,30 @@ impl RecurrenceRule {
 
     /// Parses and checks a rule; `timezone` resolves a floating DTSTART.
     pub(crate) fn parse(expression: &str, timezone: TimeZone) -> Result<Self, Error> {
-        let invalid = |reason: &str| Error::InvalidCron(format!("{expression}: {reason}"));
-        let mut dtstart = None;
-        let mut lines = Vec::new();
-        for line in expression
+        let invalid = |reason: &dyn Display| Error::InvalidCron(format!("{expression}: {reason}"));
+        let parts = expression
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
-        {
-            match property_of(line).map(str::to_ascii_uppercase) {
-                None => lines.push(format!("RRULE:{line}")),
-                Some(name) if name == "DTSTART" => dtstart = Some(line.to_string()),
-                Some(name) if PROPERTIES.contains(&name.as_str()) => lines.push(line.to_string()),
-                Some(name) => {
-                    return Err(invalid(&format!(
-                        "unsupported property {name}"
-                    )));
-                }
-            }
-        }
-        if !lines
-            .iter()
-            .any(|line| line.to_ascii_uppercase().starts_with("RRULE"))
-        {
-            return Err(invalid("needs an RRULE"));
+            .map(Part::of)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|reason| invalid(&reason))?;
+        let dtstart = parts.iter().rev().find_map(|part| match part {
+            Part::Start(line) => Some(line.clone()),
+            Part::Rule(_) => None,
+        });
+        let lines: Vec<String> = parts
+            .into_iter()
+            .filter_map(|part| match part {
+                Part::Rule(line) => Some(line),
+                Part::Start(_) => None,
+            })
+            .collect();
+        if !lines.iter().any(|line| {
+            line.get(..RRULE.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(RRULE))
+        }) {
+            return Err(invalid(&"needs an RRULE"));
         }
         RuleEngine::new(dtstart, lines, timezone)
             .map(|engine| Self {
@@ -138,6 +159,26 @@ mod tests {
         ));
         assert!(!is_rule("0 9 * * *"));
         assert!(!is_rule("*/10 * * * * *"));
+    }
+
+    #[test]
+    fn a_rule_refuses_an_unknown_property_and_a_missing_rrule() {
+        let unknown = RecurrenceRule::parse(
+            "X-FOO:bar\nRRULE:FREQ=DAILY",
+            TimeZone::UTC,
+        );
+        assert!(
+            matches!(unknown, Err(Error::InvalidCron(reason)) if reason.ends_with("unsupported property X-FOO"))
+        );
+        let no_rule = RecurrenceRule::parse(
+            "DTSTART:20260101T090000Z",
+            TimeZone::UTC,
+        );
+        assert!(
+            matches!(no_rule, Err(Error::InvalidCron(reason)) if reason.ends_with("needs an RRULE"))
+        );
+        let lowercase = RecurrenceRule::parse("rrule:FREQ=DAILY", TimeZone::UTC);
+        assert!(lowercase.is_ok());
     }
 
     #[test]

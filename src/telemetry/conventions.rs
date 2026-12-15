@@ -120,10 +120,10 @@ impl Operation {
 
 /// `{operation} {destination}`, or the operation alone when there is no single destination.
 pub(crate) fn span_name(operation: Operation, destination: Option<&str>) -> String {
-    destination.map_or_else(
-        || operation.as_str().to_string(),
-        |destination| format!("{} {destination}", operation.as_str()),
-    )
+    match destination {
+        Some(destination) => format!("{} {destination}", operation.as_str()),
+        None => operation.as_str().to_string(),
+    }
 }
 
 /// An attribute value.

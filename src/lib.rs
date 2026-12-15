@@ -85,15 +85,16 @@ pub use adapters::TimestampOutOfRange;
 pub use client::{PgBoss, PgBossBuilder};
 pub use clock::{Clock, SystemClock};
 pub use domain::{
-    Backoff, CommandResponse, CompleteOptions, CronExpression, DependencyRef, EventName,
-    FetchOptions, FetchOptionsBuilder, FindJobs, FindJobsBuilder, FlowJob, GroupConcurrency, Job,
-    JobAttempt, JobDetails, JobGroup, JobOutcome, JobRefs, JobResult, JobSource, JobState,
-    JobTarget, JobUpdate, JobUpdateBuilder, KeyMatch, MissedPolicy, OffWorkOptions, Patch,
-    Permanent, Queue, QueueCounts, QueueDeltas, QueueName, QueueOptions, QueueOptionsBuilder,
-    QueuePolicy, RateLimit, RecurrenceRule, RedriveOptions, RedriveOptionsBuilder, RedrivePreview,
-    Schedule, ScheduleKind, ScheduleOptions, ScheduleOptionsBuilder, SchedulePrecision, SchemaName,
-    SendOptions, SendOptionsBuilder, StartAfter, Subscription, UpdateQueueOptions,
-    UpdateQueueOptionsBuilder, UpsertResult, WorkOptions, WorkOptionsBuilder,
+    Backoff, CommandResponse, CompleteOptions, CronExpression, DependencyOutput, DependencyRef,
+    EventName, FetchOptions, FetchOptionsBuilder, FindJobs, FindJobsBuilder, FlowJob,
+    GroupConcurrency, Job, JobAttempt, JobDetails, JobGroup, JobOutcome, JobRefs, JobResult,
+    JobSource, JobState, JobTarget, JobUpdate, JobUpdateBuilder, KeyMatch, MissedPolicy,
+    OffWorkOptions, Patch, Permanent, Queue, QueueCounts, QueueDeltas, QueueName, QueueOptions,
+    QueueOptionsBuilder, QueuePolicy, RateLimit, RecurrenceRule, RedriveOptions,
+    RedriveOptionsBuilder, RedrivePreview, Schedule, ScheduleKind, ScheduleOptions,
+    ScheduleOptionsBuilder, SchedulePrecision, SchemaName, SendOptions, SendOptionsBuilder,
+    StartAfter, Subscription, UpdateQueueOptions, UpdateQueueOptionsBuilder, UpsertResult,
+    WorkOptions, WorkOptionsBuilder,
 };
 pub use domain::{BamEntriesQuery, BamEntry, BamStatus, BamStatusSummary, UnknownBamStatus};
 pub use domain::{BamId, InstanceId, JobId, WarningId, WorkerId};

@@ -7,7 +7,7 @@ use crate::{
     adapters::sql::{self, PgConnection},
     claim_timer::Anchor,
     db::{Db, Statement},
-    domain::{DependencyRef, Flow, FlowJob, JobId, QueueName},
+    domain::{DependencyOutput, DependencyRef, Flow, FlowJob, JobId, QueueName},
     plans::{
         flow::{self as plan, FLOW_BATCH_SIZE, MAX_BATCHES_PER_PASS},
         jobs::{insert_jobs, job_payload},
@@ -173,6 +173,36 @@ impl PgBoss {
             limit,
         )
         .await
+    }
+
+    /// The jobs a job waits for, with the output each completed with, ordered by queue then id:
+    /// at most `limit` (1000 by default), after `after`. Jobs already deleted are left out.
+    pub async fn dependency_outputs(
+        &self,
+        name: &str,
+        id: JobId,
+        after: Option<&DependencyRef>,
+        limit: Option<u32>,
+    ) -> Result<Vec<DependencyOutput>, Error> {
+        let name = QueueName::try_from(name)?;
+        let rows: Vec<(String, JobId, Option<Value>)> = Statement::new(
+            plan::get_dependency_outputs(self.schema()),
+        )
+        .bind(name.as_str())
+        .bind(id)
+        .bind(after.map(|reference| reference.name.as_str()))
+        .bind(after.map(|reference| reference.id))
+        .bind(i64::from(limit.unwrap_or(1000)))
+        .fetch_all(&mut self.pool())
+        .await?;
+        rows.into_iter()
+            .map(|(name, id, output)| {
+                QueueName::try_from(name).map(|name| DependencyOutput {
+                    dependency: DependencyRef { name, id },
+                    output,
+                })
+            })
+            .collect()
     }
 
     /// The jobs that wait for a job, ordered by queue then id.

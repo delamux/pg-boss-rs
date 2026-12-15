@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use crate::{
     Error, JobLease, Payload, PgBoss,
     domain::{
-        CommandResponse, FetchOptions, Job, JobId, JobResult, QueueName, SendOptions, WorkOptions,
-        WorkerId, is_permanent,
+        CommandResponse, FetchOptions, FlowJob, Job, JobId, JobResult, QueueName, SendOptions,
+        WorkOptions, WorkerId, is_permanent,
     },
     worker::HandlerError,
 };
@@ -174,6 +174,12 @@ impl<T> TypedQueue<T> {
 }
 
 impl<T: Serialize> TypedQueue<T> {
+    /// A [`FlowJob`] for this queue carrying `data`, known inside the flow as `reference`.
+    pub fn flow_job(&self, reference: impl Into<String>, data: &T) -> Result<FlowJob, Error> {
+        let data = serde_json::to_value(data).map_err(Error::Payload)?;
+        Ok(FlowJob::new(reference, self.name.as_str()).data(data))
+    }
+
     /// Sends a job carrying `data`. See [`PgBoss::send`].
     pub async fn send(&self, data: &T, options: SendOptions) -> Result<Option<JobId>, Error> {
         self.boss

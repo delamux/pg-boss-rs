@@ -106,7 +106,8 @@ current API, so none of them needs a breaking release.
 
 - [x] Typed queues: `boss.queue::<Email>("emails")` binds a queue name to its payload type, so
   `send` and `work` on the handle do not compile with the wrong type
-- [ ] Typed flows: child outputs typed on top of typed queues
+- [x] Typed flows: `TypedQueue::flow_job` builds flow jobs with typed payloads, and
+  `dependency_outputs` with `output_as::<T>()` reads the outputs of the jobs a job waited for
 - [x] Job leases: `lease` returns `#[must_use]` `JobLease`s that settle nothing by themselves but,
   when dropped unsettled, fail their job at once (fenced by the attempt) instead of waiting for
   the expiration

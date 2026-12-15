@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::{JobId, QueueName, SendOptions};
@@ -209,6 +210,40 @@ pub struct DependencyRef {
     pub id: JobId,
 }
 
+/// A job another job waits for, with the output it completed with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DependencyOutput {
+    pub(crate) dependency: DependencyRef,
+    pub(crate) output: Option<Value>,
+}
+
+impl DependencyOutput {
+    /// Queue of the job waited for.
+    pub fn name(&self) -> &QueueName {
+        &self.dependency.name
+    }
+
+    /// Id of the job waited for.
+    pub fn id(&self) -> JobId {
+        self.dependency.id
+    }
+
+    /// The job waited for, as a reference to page after.
+    pub fn dependency(&self) -> DependencyRef {
+        self.dependency.clone()
+    }
+
+    /// The output the job stored, if any.
+    pub fn output(&self) -> Option<&Value> {
+        self.output.as_ref()
+    }
+
+    /// Deserializes the output into `T`; a job without output reads as `null`.
+    pub fn output_as<T: DeserializeOwned>(&self) -> Result<T, Error> {
+        T::deserialize(self.output.as_ref().unwrap_or(&Value::Null)).map_err(Error::Payload)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +253,35 @@ mod tests {
             Err(Error::InvalidFlow(rule)) => rule,
             other => panic!("expected an invalid flow, got {other:?}"),
         }
+    }
+
+    fn dependency_output(output: Option<Value>) -> DependencyOutput {
+        DependencyOutput {
+            dependency: DependencyRef {
+                name: QueueName::try_from("charge").unwrap(),
+                id: JobId::random(),
+            },
+            output,
+        }
+    }
+
+    #[test]
+    fn a_dependency_without_output_reads_as_null() {
+        let output = dependency_output(None);
+        assert_eq!(
+            output.output_as::<Option<u32>>().unwrap(),
+            None
+        );
+        assert!(matches!(
+            output.output_as::<u32>(),
+            Err(Error::Payload(_))
+        ));
+        assert_eq!(
+            dependency_output(Some(Value::from(3)))
+                .output_as::<u32>()
+                .unwrap(),
+            3
+        );
     }
 
     #[test]

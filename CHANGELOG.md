@@ -12,6 +12,10 @@ it is compatible with.
 
 ### Added
 
+- Typed flows: `TypedQueue::flow_job(reference, &data)` builds a `FlowJob` whose payload is
+  checked by the compiler, and `boss.dependency_outputs(name, id, after, limit)` lists the jobs a
+  job waits for with the output each completed with, in one query. `DependencyOutput::output_as`
+  deserializes an output into any serde type.
 - Job leases: `boss.lease(name, options)` fetches like `fetch` but returns `JobLease`s. A lease
   is settled with `complete` or `fail`, or released with `into_job`; dropped unsettled (an early
   `?`, a panic, a cancelled future), it fails its job at once with a `LeaseDropped` output

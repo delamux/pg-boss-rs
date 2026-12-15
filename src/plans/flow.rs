@@ -27,6 +27,19 @@ pub(crate) fn get_dependencies(schema: &SchemaName) -> String {
     )
 }
 
+/// Like [`get_dependencies`], with the output of each parent that still exists.
+pub(crate) fn get_dependency_outputs(schema: &SchemaName) -> String {
+    format!(
+        "SELECT d.parent_name, d.parent_id, j.output
+    FROM {schema}.job_dependency d
+    JOIN {schema}.job j ON j.name = d.parent_name AND j.id = d.parent_id
+    WHERE d.child_name = $1 AND d.child_id = $2
+      AND ($3::text IS NULL OR (d.parent_name, d.parent_id) > ($3::text, $4::uuid))
+    ORDER BY d.parent_name, d.parent_id
+    LIMIT $5"
+    )
+}
+
 /// `$1` parent queue, `$2` parent id, `$3` and `$4` the child to page after, `$5` limit.
 pub(crate) fn get_dependents(schema: &SchemaName) -> String {
     format!(

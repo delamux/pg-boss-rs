@@ -54,7 +54,7 @@ pub(crate) use fetch_options::debounce_delay_seconds;
 pub use fetch_options::{FetchOptions, FetchOptionsBuilder, JobFilter};
 pub use find_jobs::{FindJobs, FindJobsBuilder};
 pub(crate) use flow::Flow;
-pub use flow::{DependencyRef, FlowJob};
+pub use flow::{DependencyOutput, DependencyRef, FlowJob};
 pub use group_concurrency::GroupConcurrency;
 pub(crate) use group_concurrency::LocalGroups;
 pub(crate) use handler_batches::{BatchTicket, HandlerBatches, SessionId, unaccounted};

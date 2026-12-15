@@ -187,7 +187,7 @@ proptest! {
 
     #[test]
     fn ids_round_trip_through_text(bits in any::<u128>()) {
-        let id = JobId::from_uuid(uuid::Uuid::from_u128(bits));
+        let id: JobId = format!("{bits:032x}").parse().unwrap();
         prop_assert_eq!(id.to_string().parse::<JobId>(), Ok(id));
         let upper = id.to_string().to_uppercase();
         prop_assert_eq!(upper.parse::<JobId>(), Ok(id));

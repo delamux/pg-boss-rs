@@ -12,3 +12,6 @@ pub(crate) use crate::{
     adapters::{CronEngine, RuleEngine, time as calendar},
     rt::CancellationToken,
 };
+
+#[cfg(test)]
+pub(crate) use crate::rt::test;

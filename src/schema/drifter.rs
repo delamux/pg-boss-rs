@@ -9,11 +9,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use uuid::Uuid;
-
 use crate::{
     Error, PgBoss,
-    adapters::sql::{self, PgConnection},
+    adapters::{random, sql::PgConnection},
     db::{Db, FromRow, Statement},
     domain::{
         Catalog, ColumnShape, IndexShape, JOB_STATE_ENUM, QueueName, QueuePolicy,
@@ -32,9 +30,16 @@ pub(crate) async fn detect(boss: &PgBoss) -> Result<SchemaDriftReport, Error> {
     let queues = live_queues(boss).await;
     let building: BTreeSet<String> = incomplete_index_builds(boss).await;
 
-    let mut connection = sql::acquire(boss.pool()).await?;
-    let live = read_catalog(&mut connection, live_schema.resolved()).await?;
-    let (scratch, reference) = reference_catalog(&mut connection, &queues).await?;
+    // The scratch install and the live read share one transaction that is rolled back, so the
+    // reference schema never outlives the check.
+    let (live, (scratch, reference)) = boss
+        .db()
+        .rolled_back(async |connection| {
+            let live = read_catalog(connection, live_schema.resolved()).await?;
+            let reference = reference_catalog(connection, &queues).await?;
+            Ok((live, reference))
+        })
+        .await?;
     let expected = rename(
         reference,
         &scratch.to_string(),
@@ -83,24 +88,21 @@ async fn reference_catalog(
 ) -> Result<(SchemaName, Catalog), Error> {
     let scratch = SchemaName::try_from(format!(
         "{SCRATCH_PREFIX}{}",
-        Uuid::new_v4().simple()
+        random::token()
     ))?;
     let script = install::install(&scratch);
     let body = without_transaction(&script).ok_or(Error::DriftCheck(
         "install plan is not a single transaction",
     ))?;
-    let catalog = sql::rolled_back(connection, async |transaction| {
-        transaction.execute_raw(body.to_string()).await?;
-        for (name, policy, partition) in queues {
-            transaction
-                .execute_raw(plan::reference_queue(
-                    &scratch, name, *policy, *partition,
-                ))
-                .await?;
-        }
-        read_catalog(transaction, scratch.resolved()).await
-    })
-    .await?;
+    connection.execute_raw(body.to_string()).await?;
+    for (name, policy, partition) in queues {
+        connection
+            .execute_raw(plan::reference_queue(
+                &scratch, name, *policy, *partition,
+            ))
+            .await?;
+    }
+    let catalog = read_catalog(connection, scratch.resolved()).await?;
     Ok((scratch, catalog))
 }
 
@@ -269,10 +271,7 @@ mod tests {
 
     #[test]
     fn scratch_names_are_valid_schema_names() {
-        let name = format!(
-            "{SCRATCH_PREFIX}{}",
-            Uuid::new_v4().simple()
-        );
+        let name = format!("{SCRATCH_PREFIX}{}", random::token());
         assert!(SchemaName::try_from(name).is_ok());
     }
 }

@@ -2,6 +2,10 @@
 //! its own types (ids, timestamps, timezones, recurrences, telemetry hooks, SQL statements and
 //! rows, tasks and timers), so swapping one of these libraries means writing a new adapter, not
 //! touching the domain or the public API.
+//!
+//! It also keeps the rules between the crate's own modules: the domain is pure and names
+//! libraries only through `domain/engines.rs`, plans build SQL from the domain alone, and only
+//! `db/` opens and ends transactions.
 
 use std::{
     fs,
@@ -9,17 +13,50 @@ use std::{
 };
 
 /// Paths that may only appear under `src/adapters/`, each as a crate path (`name::`) or a `use`.
-const CONFINED: [&str; 9] = [
+const CONFINED: [&str; 10] = [
     "chrono",
-    "chrono_tz",
     "croner",
     "jiff",
     "rrule",
     "opentelemetry",
+    "metrics",
     "sqlx",
     "tokio",
     "tokio_util",
+    "uuid",
 ];
+
+/// Files outside `src/adapters/` allowed to name one confined library.
+///
+/// Ids are UUIDs by contract: pg-boss stores them as `uuid`, and the public id types convert
+/// to and from `uuid::Uuid`, so the value objects that wrap them name it.
+const CONFINED_EXCEPTIONS: [(&str, &str); 1] = [("uuid", "src/domain/ids.rs")];
+
+/// The domain's one seam to adapters and the runtime port.
+const DOMAIN_SEAM: &str = "src/domain/engines.rs";
+
+/// What domain code may name through `crate::`.
+const DOMAIN_MAY_NAME: [&str; 3] = ["Error", "Payload", "domain"];
+
+/// What the seam may name besides the domain's own paths.
+const SEAM_MAY_NAME: [&str; 2] = ["adapters", "rt"];
+
+/// What plans may name through `crate::`: SQL is built from domain values only.
+const PLANS_MAY_NAME: [&str; 2] = ["domain", "plans"];
+
+/// Driver calls that open, borrow or end a transaction or a connection.
+const TRANSACTION_CONTROL: [&str; 4] = [
+    "sql::acquire(",
+    "sql::begin(",
+    "sql::commit(",
+    "sql::rolled_back(",
+];
+
+/// Files outside `src/db/` and `src/adapters/` allowed to control a transaction themselves.
+///
+/// A transactional handler is handed its transaction and hands it back to be committed, which a
+/// scoped closure like `Database::in_transaction` cannot express.
+const TRANSACTION_EXCEPTIONS: [&str; 1] = ["src/manager/transactional.rs"];
 
 const ADAPTERS: &str = "src/adapters";
 
@@ -58,6 +95,87 @@ fn code_of(line: &str) -> &str {
     }
 }
 
+/// A file's code: comments removed, lines kept.
+fn code_of_file(text: &str) -> String {
+    text.lines().map(code_of).collect::<Vec<_>>().join("\n")
+}
+
+/// The first segment of every path the code starts at `crate::`, groups (`crate::{a, b::c}`)
+/// expanded.
+fn crate_paths(code: &str) -> Vec<String> {
+    code.match_indices("crate::")
+        .filter(|(at, _)| {
+            code[..*at]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !is_ident_char(c))
+        })
+        .flat_map(|(at, prefix)| {
+            let rest = &code[at + prefix.len()..];
+            match rest.strip_prefix('{') {
+                Some(group) => group_heads(group),
+                None => vec![rest.chars().take_while(|c| is_ident_char(*c)).collect()],
+            }
+        })
+        .collect()
+}
+
+/// The first segment of each top-level item of a `{...}` group, up to its closing brace.
+fn group_heads(group: &str) -> Vec<String> {
+    let mut depth = 0usize;
+    let mut heads: Vec<String> = Vec::new();
+    let mut reading = false;
+    let mut item_start = true;
+    for c in group.chars() {
+        if let (true, true, Some(head)) = (
+            reading,
+            is_ident_char(c),
+            heads.last_mut(),
+        ) {
+            head.push(c);
+            continue;
+        }
+        reading = false;
+        match c {
+            '{' => depth += 1,
+            '}' if depth == 0 => break,
+            '}' => depth -= 1,
+            ',' if depth == 0 => item_start = true,
+            c if depth == 0 && item_start && is_ident_char(c) => {
+                heads.push(c.to_string());
+                reading = true;
+                item_start = false;
+            }
+            _ => {}
+        }
+    }
+    heads
+}
+
+fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+/// Every crate path a file under `dir` names that `allowed` does not list, as `file: path`.
+fn foreign_paths(dir: &str, allowed: impl Fn(&str, &str) -> bool) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    rust_files(&root.join(dir))
+        .into_iter()
+        .flat_map(|path| {
+            let file = relative(root, &path);
+            let text = fs::read_to_string(&path).expect("source file must be readable");
+            crate_paths(&code_of_file(&text))
+                .into_iter()
+                .filter(|head| !allowed(&file, head))
+                .map(|head| format!("{file}: crate::{head}"))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 fn is_ident_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
@@ -79,6 +197,11 @@ fn mentions(code: &str, name: &str) -> bool {
 #[test]
 fn volatile_libraries_stay_in_the_adapters() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let excepted = |relative: &str, name: &str| {
+        CONFINED_EXCEPTIONS
+            .iter()
+            .any(|(library, file)| *library == name && *file == relative)
+    };
     let skipped: Vec<PathBuf> = std::iter::once(ADAPTERS)
         .chain(EXEMPT)
         .map(|dir| root.join(dir))
@@ -99,6 +222,7 @@ fn volatile_libraries_stay_in_the_adapters() {
                     CONFINED
                         .iter()
                         .filter(|name| mentions(code_of(line), name))
+                        .filter(|name| !excepted(&relative, name))
                         .map(|name| {
                             format!(
                                 "{relative}:{}: {name}: {}",
@@ -116,6 +240,76 @@ fn volatile_libraries_stay_in_the_adapters() {
         "these libraries belong under {ADAPTERS}/:\n{}",
         offences.join("\n")
     );
+}
+
+#[test]
+fn the_domain_names_the_crate_only_through_its_seam() {
+    let offences = foreign_paths("src/domain", |file, head| {
+        DOMAIN_MAY_NAME.contains(&head) || (file == DOMAIN_SEAM && SEAM_MAY_NAME.contains(&head))
+    });
+    assert!(
+        offences.is_empty(),
+        "the domain names only {DOMAIN_MAY_NAME:?}, and {DOMAIN_SEAM} also {SEAM_MAY_NAME:?}:\n{}",
+        offences.join("\n")
+    );
+}
+
+#[test]
+fn plans_build_sql_from_the_domain_alone() {
+    let offences = foreign_paths("src/plans", |_, head| {
+        PLANS_MAY_NAME.contains(&head)
+    });
+    assert!(
+        offences.is_empty(),
+        "plans name only {PLANS_MAY_NAME:?}:\n{}",
+        offences.join("\n")
+    );
+}
+
+#[test]
+fn only_db_controls_transactions() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let offences: Vec<String> = rust_files(&root.join("src"))
+        .into_iter()
+        .map(|path| (relative(root, &path), path))
+        .filter(|(file, _)| {
+            !file.starts_with("src/db/")
+                && !file.starts_with(ADAPTERS)
+                && !TRANSACTION_EXCEPTIONS.contains(&file.as_str())
+        })
+        .flat_map(|(file, path)| {
+            let text = fs::read_to_string(&path).expect("source file must be readable");
+            let code = code_of_file(&text);
+            TRANSACTION_CONTROL
+                .iter()
+                .filter(|call| code.contains(*call))
+                .map(|call| format!("{file}: {call}"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        offences.is_empty(),
+        "transactions are opened and ended in src/db/ (Database::in_transaction, rolled_back, \
+         locked):\n{}",
+        offences.join("\n")
+    );
+}
+
+#[test]
+fn crate_paths_expand_groups_to_their_heads() {
+    assert_eq!(
+        crate_paths("use crate::Error;"),
+        ["Error"]
+    );
+    assert_eq!(
+        crate_paths("use crate::{\n    Error,\n    adapters::{sql, time},\n    domain::Job,\n};"),
+        ["Error", "adapters", "domain"]
+    );
+    assert_eq!(
+        crate_paths("let x = crate::rt::spawn(f);"),
+        ["rt"]
+    );
+    assert!(crate_paths("use pg_boss_crate::x;").is_empty());
 }
 
 #[test]

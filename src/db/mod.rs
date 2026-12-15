@@ -54,6 +54,16 @@ impl Database {
         Ok(value)
     }
 
+    /// Runs `work` in a transaction on one connection that is always rolled back, so nothing it
+    /// does survives.
+    pub(crate) async fn rolled_back<T>(
+        &self,
+        work: impl AsyncFnOnce(&mut PgConnection) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let mut connection = sql::acquire(&self.pool).await?;
+        sql::rolled_back(&mut connection, work).await
+    }
+
     /// Runs `work` in a transaction holding the advisory lock `key`, waiting for it.
     pub(crate) async fn locked<T>(
         &self,

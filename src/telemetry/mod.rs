@@ -9,7 +9,7 @@ use std::future::Future;
 use serde_json::Value;
 
 #[cfg(feature = "metrics")]
-use crate::adapters::telemetry_metrics as metrics;
+use crate::adapters::telemetry_metrics as recorder;
 #[cfg(feature = "opentelemetry")]
 use crate::adapters::telemetry_otel;
 use crate::{
@@ -75,7 +75,7 @@ impl Telemetry {
         #[cfg(feature = "metrics")]
         _queues
             .iter()
-            .for_each(|queue| metrics::queue_jobs(queue.name().as_str(), &queue.counts()));
+            .for_each(|queue| recorder::queue_jobs(queue.name().as_str(), &queue.counts()));
         #[cfg(feature = "opentelemetry")]
         if let Some(otel) = &self.otel {
             otel.observe_queues(
@@ -120,7 +120,7 @@ impl Telemetry {
             )
             .await;
         #[cfg(feature = "metrics")]
-        metrics::sent(
+        recorder::sent(
             operation,
             destination,
             result.as_ref().ok().map(|sent| ids_of(sent).len()),
@@ -185,7 +185,7 @@ impl Telemetry {
     /// span per empty poll would bury the traces that matter.
     pub(crate) fn consumed(&self, _destination: &str, _count: usize) {
         #[cfg(feature = "metrics")]
-        metrics::consumed(_destination, _count);
+        recorder::consumed(_destination, _count);
         #[cfg(feature = "opentelemetry")]
         if let Some(otel) = &self.otel {
             otel.consumed(_destination, _count);
@@ -226,7 +226,7 @@ impl Telemetry {
             .settle_traced(operation, destination, ids, settle)
             .await;
         #[cfg(feature = "metrics")]
-        metrics::settled(
+        recorder::settled(
             operation,
             destination,
             started.elapsed(),
@@ -282,7 +282,7 @@ impl Process {
     /// Ends the span, with the batch's failure message when it failed.
     pub(crate) fn finish(self, _failure: Option<String>) {
         #[cfg(feature = "metrics")]
-        metrics::processed(
+        recorder::processed(
             &self.metrics.0,
             self.metrics.1.elapsed(),
             _failure.is_some(),

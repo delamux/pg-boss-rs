@@ -11,9 +11,26 @@ pub(crate) fn below(upper: u32) -> u32 {
     }
 }
 
+/// 32 random lowercase hex digits, usable inside an identifier.
+pub(crate) fn token() -> String {
+    Uuid::new_v4().simple().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_is_32_lowercase_hex_digits() {
+        let token = token();
+        assert_eq!(token.len(), 32);
+        assert!(
+            token
+                .chars()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
+        );
+        assert_ne!(token, super::token());
+    }
 
     #[test]
     fn a_draw_stays_below_its_bound() {

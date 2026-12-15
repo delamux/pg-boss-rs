@@ -138,7 +138,7 @@ mod tests {
         );
     }
 
-    #[crate::rt::test]
+    #[crate::domain::engines::test]
     async fn cancelled_resolves_when_tripped() {
         let batch = BatchSignal::default();
         let signal = batch.job();

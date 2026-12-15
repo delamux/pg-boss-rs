@@ -277,7 +277,7 @@ Ground rules for every item:
 - **Done:** `adapters/telemetry_metrics.rs`, `adapters/host_procfs.rs` (aliased
   `adapters::host`) and `db/rows.rs`.
 
-### 5.5 Architecture test covers internal rules — [ ]
+### 5.5 Architecture test covers internal rules — [x]
 
 - **Now:** `tests/architecture.rs` `CONFINED` lists the stale `chrono_tz` and misses `metrics`
   and `uuid`. It checks only external crates.
@@ -286,6 +286,20 @@ Ground rules for every item:
   - add rules between our own modules: `domain` uses no crate module except the named ports;
     `plans` uses only `domain`; raw SQL runs only in `db/`.
   - Today's exceptions are listed explicitly and shrink as items land.
+- **Done:** `tests/architecture.rs` now checks four rules. I confirmed each one fails on an
+  injected violation.
+  - **Confined libraries.** The list adds `metrics` and `uuid` and drops `chrono_tz`. The one
+    exception is `uuid` in `domain/ids.rs`, because the public ids convert to and from `Uuid`.
+    Fixed to pass: drifter's scratch name comes from `random::token()`, and the property test
+    parses its id from text.
+  - **Domain.** It names `crate::{Error, Payload, domain}` only. `domain/engines.rs` may also name
+    `adapters` and `rt`. The signal tests' runtime attribute now goes through the seam.
+  - **Plans.** They name `crate::{domain, plans}` only. This already held.
+  - **Transactions.** `sql::{acquire, begin, commit, rolled_back}` run only in `db/` and
+    `adapters/`. Drift detection now uses `Database::rolled_back`. The one exception is
+    `manager/transactional.rs`, for the reason in 5.3.
+  - **Raw scripts.** `execute_raw` stays callable outside `db/`. It is a method of the `Db` port,
+    not a driver call, and every caller passes plan-built SQL; the only `format!` is in a test.
 
 ### 5.6 Group the crate root — [x] (internal paths only)
 

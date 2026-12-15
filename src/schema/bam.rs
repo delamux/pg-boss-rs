@@ -307,7 +307,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::{adapters::sql, plans::install};
+    use crate::{adapters::sql, domain::BAM_LIVENESS_GRACE_SECONDS, plans::install};
 
     const GROUP_FETCH_NAME: &str = "group_fetch_index_build";
     const GROUP_FETCH_VERSION: i32 = 49;
@@ -375,6 +375,46 @@ mod tests {
 
     async fn index_exists(db: &Database, schema: &SchemaName, index: &str) -> bool {
         index_state(db, schema, index).await.unwrap() == Some(IndexState::Valid)
+    }
+
+    const GROUP_FETCH_INDEX: &str = "job_common_i18";
+
+    // A build another process claimed `started_ago` seconds ago and never recorded the end of.
+    async fn claimed_build(db: &Database, schema: &SchemaName, started_ago: u32) -> BamId {
+        let id = enqueue(
+            db,
+            schema,
+            BamStatus::InProgress,
+            GROUP_FETCH_NAME,
+            GROUP_FETCH_VERSION,
+            &group_fetch_command(schema),
+        )
+        .await;
+        db.execute_script(format!(
+            "UPDATE {schema}.bam SET started_on = {schema}.job_now() - interval '{started_ago} seconds' WHERE id = '{id}'"
+        ))
+        .await
+        .unwrap();
+        id
+    }
+
+    // Past the grace window, so only liveness keeps the row.
+    const STALE: u32 = BAM_LIVENESS_GRACE_SECONDS + 1;
+
+    async fn index_oid(db: &Database, schema: &SchemaName, index: &str) -> Option<u32> {
+        Statement::new(format!(
+            "SELECT to_regclass('{schema}.{index}')::oid::int8"
+        ))
+        .fetch_scalar::<Option<i64>>(&mut db.pool())
+        .await
+        .unwrap()
+        .and_then(|oid| u32::try_from(oid).ok())
+    }
+
+    async fn run_once(db: &Database, schema: &SchemaName) {
+        run_commands(db, schema, || false, |_| (), |_| ())
+            .await
+            .unwrap();
     }
 
     #[crate::rt::test]
@@ -499,6 +539,128 @@ mod tests {
         assert_eq!(
             status_of(&db, &schema, id).await.0,
             BamStatus::Completed.as_str()
+        );
+    }
+
+    #[crate::rt::test]
+    async fn an_abandoned_build_whose_index_is_valid_is_completed_without_building_again() {
+        let (db, schema) = installed("mig_bam_abandoned_valid").await;
+        let before = index_oid(&db, &schema, GROUP_FETCH_INDEX).await;
+        let id = claimed_build(&db, &schema, STALE).await;
+        run_once(&db, &schema).await;
+        assert_eq!(
+            status_of(&db, &schema, id).await.0,
+            BamStatus::Completed.as_str()
+        );
+        assert!(before.is_some());
+        assert_eq!(
+            index_oid(&db, &schema, GROUP_FETCH_INDEX).await,
+            before,
+            "the index the abandoned build finished is kept, not rebuilt"
+        );
+    }
+
+    #[crate::rt::test]
+    async fn an_abandoned_build_whose_index_is_invalid_drops_it_and_builds_it_again() {
+        let (db, schema) = installed("mig_bam_abandoned_invalid").await;
+        // What a concurrent build cut short leaves behind: the index, marked invalid.
+        db.execute_script(format!(
+            "UPDATE pg_index SET indisvalid = false WHERE indexrelid = '{schema}.{GROUP_FETCH_INDEX}'::regclass"
+        ))
+        .await
+        .unwrap();
+        let before = index_oid(&db, &schema, GROUP_FETCH_INDEX).await;
+        let id = claimed_build(&db, &schema, STALE).await;
+        run_once(&db, &schema).await;
+        assert_eq!(
+            status_of(&db, &schema, id).await.0,
+            BamStatus::Completed.as_str()
+        );
+        assert!(index_exists(&db, &schema, GROUP_FETCH_INDEX).await);
+        assert_ne!(
+            index_oid(&db, &schema, GROUP_FETCH_INDEX).await,
+            before,
+            "the invalid index is replaced by a new build"
+        );
+    }
+
+    #[crate::rt::test]
+    async fn an_abandoned_build_that_left_no_index_builds_it() {
+        let (db, schema) = installed("mig_bam_abandoned_missing").await;
+        db.execute_script(format!(
+            "DROP INDEX {schema}.{GROUP_FETCH_INDEX}"
+        ))
+        .await
+        .unwrap();
+        let id = claimed_build(&db, &schema, STALE).await;
+        run_once(&db, &schema).await;
+        assert_eq!(
+            status_of(&db, &schema, id).await.0,
+            BamStatus::Completed.as_str()
+        );
+        assert!(index_exists(&db, &schema, GROUP_FETCH_INDEX).await);
+    }
+
+    #[crate::rt::test]
+    async fn a_build_claimed_within_the_grace_window_is_left_to_its_owner() {
+        let (db, schema) = installed("mig_bam_claimed_recently").await;
+        db.execute_script(format!(
+            "DROP INDEX {schema}.{GROUP_FETCH_INDEX}"
+        ))
+        .await
+        .unwrap();
+        let id = claimed_build(&db, &schema, 1).await;
+        let (_, _, started_on) = status_of(&db, &schema, id).await;
+        run_once(&db, &schema).await;
+        assert_eq!(
+            status_of(&db, &schema, id).await,
+            (
+                BamStatus::InProgress.as_str().to_string(),
+                None,
+                started_on
+            )
+        );
+        assert!(!index_exists(&db, &schema, GROUP_FETCH_INDEX).await);
+    }
+
+    #[crate::rt::test]
+    async fn a_stale_build_still_running_on_the_server_is_left_to_finish() {
+        let (db, schema) = installed("mig_bam_still_building").await;
+        db.execute_script(format!(
+            "DROP INDEX {schema}.{GROUP_FETCH_INDEX}"
+        ))
+        .await
+        .unwrap();
+        let id = claimed_build(&db, &schema, STALE).await;
+        // The lock a concurrent index build holds on its table for as long as it runs, held until
+        // this transaction ends.
+        db.in_transaction(async |build| {
+            build
+                .execute_raw(format!(
+                    "LOCK TABLE {schema}.job_common IN SHARE UPDATE EXCLUSIVE MODE"
+                ))
+                .await?;
+            // Claiming it would start a build that blocks on that lock, so a claim shows as a hang.
+            crate::rt::timeout(
+                std::time::Duration::from_secs(5),
+                run_once(&db, &schema),
+            )
+            .await
+            .expect("a build the server still runs must not be claimed");
+            assert_eq!(
+                status_of(&db, &schema, id).await.0,
+                BamStatus::InProgress.as_str()
+            );
+            assert!(!index_exists(&db, &schema, GROUP_FETCH_INDEX).await);
+            Ok(())
+        })
+        .await
+        .unwrap();
+        run_once(&db, &schema).await;
+        assert_eq!(
+            status_of(&db, &schema, id).await.0,
+            BamStatus::Completed.as_str(),
+            "once the build ends, the row is reclaimed"
         );
     }
 

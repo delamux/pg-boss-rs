@@ -348,6 +348,26 @@ pub(crate) fn cancel_jobs(schema: &SchemaName, table: &str, fenced: bool) -> Str
     )
 }
 
+/// `$1` queue, `$2` ids, `$3` attempts. Puts active jobs back to created as `restore_jobs` does,
+/// but only under the attempts given. Returns `count` and `ids`.
+pub(crate) fn release_jobs(schema: &SchemaName, table: &str) -> String {
+    let fence = attempt_fence(3);
+    format!(
+        "WITH results AS (
+      UPDATE {schema}.{table}
+      SET state = 'created',
+        started_on = NULL,
+        heartbeat_on = NULL,
+        upsert_by_key = NULL
+      WHERE name = $1
+        AND id = ANY($2::uuid[])
+        {fence}
+      RETURNING id
+    )
+    {SETTLED_COUNT_AND_IDS}"
+    )
+}
+
 /// `$1` queue, `$2` ids. Returns `count` and `retained`.
 pub(crate) fn resume_jobs(schema: &SchemaName, table: &str) -> String {
     format!(

@@ -285,6 +285,11 @@ impl<T> TypedLease<T> {
         self.lease.fail(output).await
     }
 
+    /// Puts the job back in its queue without spending a retry, like [`JobLease::release`].
+    pub async fn release(self) -> Result<CommandResponse, Error> {
+        self.lease.release().await
+    }
+
     /// Ends the lease without settling the job, like [`JobLease::into_job`].
     pub fn into_job(self) -> TypedJob<T> {
         TypedJob {

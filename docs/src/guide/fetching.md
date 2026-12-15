@@ -44,6 +44,9 @@ for lease in boss.lease("emails", FetchOptions::default()).await? {
 ```
 
 - `complete(output)` and `fail(output)` settle the job and end the lease.
+- `release()` puts the job back in its queue as if it had never been fetched, **without spending
+  a retry**: for work given up on purpose, such as at shutdown. Prefer it to dropping the lease
+  whenever the job did nothing wrong.
 - `into_job()` ends the lease without settling the job, which goes back to the usual rules.
 - A dropped lease fails its job with a `{"name": "LeaseDropped"}` output. That spends a retry,
   as an expiration would, so retry limits and dead letter queues apply as usual.

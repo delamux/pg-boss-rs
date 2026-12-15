@@ -21,7 +21,9 @@ it is compatible with.
   job waits for with the output each completed with, in one query. `DependencyOutput::output_as`
   deserializes an output into any serde type.
 - Job leases: `boss.lease(name, options)` fetches like `fetch` but returns `JobLease`s. A lease
-  is settled with `complete` or `fail`, or released with `into_job`; dropped unsettled (an early
+  is settled with `complete` or `fail`, given back with `release` (the job returns to its queue
+  without spending a retry, for work given up on purpose, such as at shutdown), or ended with
+  `into_job`; dropped unsettled (an early
   `?`, a panic, a cancelled future), it fails its job at once with a `LeaseDropped` output
   instead of leaving it active until it expires. Every command is fenced by the fetched attempt.
   `TypedQueue::lease` returns `TypedLease<T>`s, with the payload deserialized; a payload of

@@ -7,6 +7,7 @@ use serde_json::json;
 use crate::{
     Error, Payload, PgBoss,
     domain::{CommandResponse, FetchOptions, Job, JobAttempt, QueueName},
+    plans::jobs as plan,
     rt,
 };
 
@@ -23,10 +24,30 @@ impl PgBoss {
             .map(|job| JobLease::new(self.clone(), job))
             .collect())
     }
+
+    async fn release_attempt(
+        &self,
+        name: &QueueName,
+        attempt: JobAttempt,
+    ) -> Result<CommandResponse, Error> {
+        let queue = self.queue_for(name.as_str()).await?;
+        let sql = plan::release_jobs(self.schema(), queue.table());
+        let response = self
+            .settle_command(
+                &mut self.pool(),
+                sql,
+                &queue,
+                &attempt.into(),
+                None,
+            )
+            .await?;
+        self.wake_workers(queue.name());
+        Ok(response)
+    }
 }
 
 /// A fetched job that is failed as soon as it is dropped without [`JobLease::complete`],
-/// [`JobLease::fail`] or [`JobLease::into_job`].
+/// [`JobLease::fail`], [`JobLease::release`] or [`JobLease::into_job`].
 ///
 /// That failure spends a retry, as an expiration would, and carries a `LeaseDropped` output. It is
 /// fenced by the fetched attempt, so a job settled some other way is left alone. A lease dropped
@@ -82,6 +103,19 @@ impl JobLease {
                 self.job.attempt(),
                 output,
             )
+            .await?;
+        self.guard.disarm();
+        Ok(response)
+    }
+
+    /// Puts the job back in its queue without spending a retry, as if it had never been fetched:
+    /// for a job given up on purpose, such as at shutdown. A job settled some other way is left
+    /// alone. If releasing fails with an error, the job is failed as a dropped lease's would be.
+    pub async fn release(self) -> Result<CommandResponse, Error> {
+        let response = self
+            .guard
+            .boss
+            .release_attempt(self.job.name(), self.job.attempt())
             .await?;
         self.guard.disarm();
         Ok(response)

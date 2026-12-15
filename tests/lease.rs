@@ -193,3 +193,60 @@ async fn a_typed_job_taken_out_of_its_lease_stays_active() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(state(&boss, id).await, JobState::Active);
 }
+
+#[tokio::test]
+async fn a_released_lease_puts_its_job_back_without_spending_a_retry() {
+    let (boss, id) = boss_with_job("lease_release").await;
+    let lease = boss
+        .lease("q", FetchOptions::default())
+        .await
+        .unwrap()
+        .remove(0);
+    let response = lease.release().await.unwrap();
+    assert_eq!(response.affected, 1);
+    assert_eq!(
+        state(&boss, id).await,
+        JobState::Created
+    );
+    let again = boss
+        .lease("q", FetchOptions::default())
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(again.job().id(), id);
+    assert_eq!(again.job().retry_count(), 0);
+    again.complete(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_released_lease_leaves_a_job_settled_elsewhere_alone() {
+    let (boss, id) = boss_with_job("lease_release_settled").await;
+    let lease = boss
+        .lease("q", FetchOptions::default())
+        .await
+        .unwrap()
+        .remove(0);
+    boss.complete("q", id, None).await.unwrap();
+    let response = lease.release().await.unwrap();
+    assert_eq!(response.affected, 0);
+    assert_eq!(
+        state(&boss, id).await,
+        JobState::Completed
+    );
+}
+
+#[tokio::test]
+async fn a_released_typed_lease_puts_its_job_back() {
+    let (boss, id) = boss_with_job("lease_typed_release").await;
+    let counts = boss.queue::<Count>("q").unwrap();
+    let lease = counts
+        .lease(FetchOptions::default())
+        .await
+        .unwrap()
+        .remove(0);
+    lease.release().await.unwrap();
+    assert_eq!(
+        state(&boss, id).await,
+        JobState::Created
+    );
+}

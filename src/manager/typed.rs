@@ -6,10 +6,10 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    Error, PgBoss,
+    Error, JobLease, Payload, PgBoss,
     domain::{
-        FetchOptions, Job, JobId, JobResult, QueueName, SendOptions, WorkOptions, WorkerId,
-        is_permanent,
+        CommandResponse, FetchOptions, Job, JobId, JobResult, QueueName, SendOptions, WorkOptions,
+        WorkerId, is_permanent,
     },
     worker::HandlerError,
 };
@@ -194,6 +194,22 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
         Ok(typed)
     }
 
+    /// Leases jobs like [`PgBoss::lease`]. A leased job whose payload does not deserialize into
+    /// `T` is failed with a `PayloadError` output and left out, as [`TypedQueue::fetch`] does.
+    pub async fn lease(&self, options: FetchOptions) -> Result<Vec<TypedLease<T>>, Error> {
+        let leases = self.boss.lease(self.name.as_str(), options).await?;
+        let mut typed = Vec::with_capacity(leases.len());
+        for lease in leases {
+            match lease.job().data_as::<T>() {
+                Ok(data) => typed.push(TypedLease { lease, data }),
+                Err(error) => {
+                    lease.fail(payload_error(&error)).await?;
+                }
+            }
+        }
+        Ok(typed)
+    }
+
     /// Works the queue like [`PgBoss::work_typed`].
     pub async fn work<R, H, Fut>(&self, options: WorkOptions, handler: H) -> Result<WorkerId, Error>
     where
@@ -204,6 +220,48 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
         self.boss
             .work_typed(self.name.as_str(), options, handler)
             .await
+    }
+}
+
+/// A [`JobLease`] whose payload was deserialized into `T`: dropped unsettled, it fails its job
+/// at once.
+#[derive(Debug)]
+#[must_use = "a lease dropped unsettled fails its job"]
+pub struct TypedLease<T> {
+    lease: JobLease,
+    data: T,
+}
+
+impl<T> TypedLease<T> {
+    /// The deserialized payload.
+    pub fn data(&self) -> &T {
+        &self.data
+    }
+
+    /// The leased job: id, retry count, signal and the raw payload.
+    pub fn job(&self) -> &Job {
+        self.lease.job()
+    }
+
+    /// Completes the job like [`JobLease::complete`].
+    pub async fn complete(
+        self,
+        output: impl Into<Option<Payload>>,
+    ) -> Result<CommandResponse, Error> {
+        self.lease.complete(output).await
+    }
+
+    /// Fails the job like [`JobLease::fail`].
+    pub async fn fail(self, output: impl Into<Option<Payload>>) -> Result<CommandResponse, Error> {
+        self.lease.fail(output).await
+    }
+
+    /// Ends the lease without settling the job, like [`JobLease::into_job`].
+    pub fn into_job(self) -> TypedJob<T> {
+        TypedJob {
+            job: self.lease.into_job(),
+            data: self.data,
+        }
     }
 }
 

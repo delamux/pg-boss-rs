@@ -110,7 +110,7 @@ current API, so none of them needs a breaking release.
 - [x] Job leases: `lease` returns `#[must_use]` `JobLease`s that settle nothing by themselves but,
   when dropped unsettled, fail their job at once (fenced by the attempt) instead of waiting for
   the expiration
-- [ ] Typed leases: `TypedQueue::lease`, leases over typed jobs
+- [x] Typed leases: `TypedQueue::lease` returns `TypedLease<T>`s, leases over typed jobs
 - [ ] CPU-bound handlers: `WorkOptions::blocking()` runs the handler on the blocking pool (or
   rayon), so heavy jobs use every core without starving the async workers
 - [ ] Bulk insert through `COPY ... FROM STDIN BINARY` for very large batches

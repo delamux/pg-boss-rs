@@ -16,6 +16,8 @@ it is compatible with.
   is settled with `complete` or `fail`, or released with `into_job`; dropped unsettled (an early
   `?`, a panic, a cancelled future), it fails its job at once with a `LeaseDropped` output
   instead of leaving it active until it expires. Every command is fenced by the fetched attempt.
+  `TypedQueue::lease` returns `TypedLease<T>`s, with the payload deserialized; a payload of
+  another type is failed with a `PayloadError` output, as `TypedQueue::fetch` does.
 - Permanent errors: a handler error wrapped in `Permanent` (anywhere in its `source()` chain)
   fails the batch's jobs for good, skipping the retries they have left and moving them to their
   dead letter queue. Plain, typed and transactional workers all honour it.

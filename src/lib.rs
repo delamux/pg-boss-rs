@@ -117,7 +117,7 @@ pub use error::Error;
 /// so this is `serde_json::Value` itself.
 pub type Payload = serde_json::Value;
 pub use events::{BamEvent, Event, EventStream, EventStreamError, WipData, WorkerState};
-pub use manager::{JobLease, JobTransaction, TypedJob, TypedQueue};
+pub use manager::{JobLease, JobTransaction, TypedJob, TypedLease, TypedQueue};
 pub use scoped::Scoped;
 pub use signal::{CancelReason, JobSignal};
 pub use spy::{JobSpy, SpyJob, SpyState};

@@ -33,6 +33,10 @@ cheap to clone and can be stored in your application state. A fetched job whose 
 deserialize is failed with a `PayloadError` output and left out of the result, as in a typed
 worker.
 
+`invoices.lease(options)` is the typed counterpart of [job leases](fetching.md#job-leases): each
+`TypedLease<Invoice>` gives `data()` and `job()`, is settled with `complete` or `fail`, and fails
+its job at once if it is dropped unsettled.
+
 ## Per call
 
 ```rust

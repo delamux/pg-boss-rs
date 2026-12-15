@@ -17,4 +17,4 @@ mod work;
 pub use lease::JobLease;
 pub(crate) use schedule::{job_from_options, scheduled_job};
 pub use transactional::JobTransaction;
-pub use typed::{TypedJob, TypedQueue};
+pub use typed::{TypedJob, TypedLease, TypedQueue};

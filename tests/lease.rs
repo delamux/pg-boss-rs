@@ -5,6 +5,7 @@ mod common;
 use std::time::Duration;
 
 use pg_boss::{FetchOptions, JobId, JobState, PgBoss, QueueOptions, SendOptions};
+use serde::Deserialize;
 use serde_json::json;
 
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -127,5 +128,68 @@ async fn a_lease_dropped_outside_the_runtime_does_not_panic() {
     let (boss, id) = boss_with_job("lease_no_runtime").await;
     let leases = boss.lease("q", FetchOptions::default()).await.unwrap();
     std::thread::spawn(move || drop(leases)).join().unwrap();
+    assert_eq!(state(&boss, id).await, JobState::Active);
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+struct Count {
+    n: u32,
+}
+
+#[tokio::test]
+async fn a_typed_lease_holds_the_deserialized_payload() {
+    let (boss, id) = boss_with_job("lease_typed").await;
+    let counts = boss.queue::<Count>("q").unwrap();
+    let mut leases = counts.lease(FetchOptions::default()).await.unwrap();
+    assert_eq!(leases.len(), 1);
+    let lease = leases.remove(0);
+    assert_eq!(lease.data(), &Count { n: 1 });
+    assert_eq!(lease.job().id(), id);
+    lease.complete(json!({"done": true})).await.unwrap();
+    assert_eq!(
+        state(&boss, id).await,
+        JobState::Completed
+    );
+}
+
+#[tokio::test]
+async fn a_typed_lease_fails_a_payload_of_another_type_and_leaves_it_out() {
+    let (boss, id) = boss_with_job("lease_typed_mismatch").await;
+    #[derive(Debug, Deserialize)]
+    struct Email {
+        #[allow(dead_code)]
+        to: String,
+    }
+    let emails = boss.queue::<Email>("q").unwrap();
+    let leases = emails.lease(FetchOptions::default()).await.unwrap();
+    assert!(leases.is_empty());
+    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    assert_eq!(job.state(), JobState::Retry);
+    assert_eq!(
+        job.output().and_then(|output| output.get("name")),
+        Some(&json!("PayloadError"))
+    );
+}
+
+#[tokio::test]
+async fn a_typed_lease_dropped_unsettled_fails_its_job_at_once() {
+    let (boss, id) = boss_with_job("lease_typed_dropped").await;
+    let counts = boss.queue::<Count>("q").unwrap();
+    drop(counts.lease(FetchOptions::default()).await.unwrap());
+    assert!(reaches(&boss, id, JobState::Retry).await);
+}
+
+#[tokio::test]
+async fn a_typed_job_taken_out_of_its_lease_stays_active() {
+    let (boss, id) = boss_with_job("lease_typed_into_job").await;
+    let counts = boss.queue::<Count>("q").unwrap();
+    let lease = counts
+        .lease(FetchOptions::default())
+        .await
+        .unwrap()
+        .remove(0);
+    let job = lease.into_job();
+    assert_eq!(job.data(), &Count { n: 1 });
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(state(&boss, id).await, JobState::Active);
 }

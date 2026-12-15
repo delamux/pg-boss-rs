@@ -4,6 +4,7 @@ mod fetch;
 mod flow;
 mod health;
 pub(crate) mod jobs;
+mod lease;
 mod pubsub;
 mod queues;
 mod redrive;
@@ -13,6 +14,7 @@ mod transactional;
 mod typed;
 mod work;
 
+pub use lease::JobLease;
 pub(crate) use schedule::{job_from_options, scheduled_job};
 pub use transactional::JobTransaction;
 pub use typed::{TypedJob, TypedQueue};

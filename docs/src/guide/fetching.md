@@ -28,3 +28,26 @@ Fetched jobs are active: settle them before `expire_in`, or they are failed and 
 | `ignore_groups` | Skip jobs of these groups. |
 
 `fetch_details` returns `JobDetails` (every stored field) instead of `Job`.
+
+## Job leases
+
+A fetched job that your code forgets, because of a `?` that returns early, a panic or a cancelled
+future, stays active until `expire_in` runs out. `lease` fetches the same jobs, but hands each one
+out in a `JobLease` that fails its job **at once** when it is dropped unsettled:
+
+```rust
+for lease in boss.lease("emails", FetchOptions::default()).await? {
+    let to = lease.job().data()["to"].clone();
+    deliver(&to).await?; // an error here drops the lease: the job is failed now, not later
+    lease.complete(None).await?;
+}
+```
+
+- `complete(output)` and `fail(output)` settle the job and end the lease.
+- `into_job()` ends the lease without settling the job, which goes back to the usual rules.
+- A dropped lease fails its job with a `{"name": "LeaseDropped"}` output. That spends a retry,
+  as an expiration would, so retry limits and dead letter queues apply as usual.
+- Every command a lease sends is fenced by the fetched attempt: a job that was settled some
+  other way, or fetched again after an expiration, is left alone.
+- A lease dropped outside the async runtime (on a plain thread) cannot reach the database; its
+  job expires as usual.

@@ -108,6 +108,18 @@ where
     Task(tokio::spawn(future))
 }
 
+/// Like [`spawn`], but gives up and returns `None` when called outside the runtime, where
+/// [`spawn`] would panic.
+pub(crate) fn try_spawn<F>(future: F) -> Option<Task<F::Output>>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .map(|runtime| Task(runtime.spawn(future)))
+}
+
 /// Resolves once `duration` has passed, counted from this call.
 pub(crate) fn sleep(duration: Duration) -> impl Future<Output = ()> + Send + Sync + 'static {
     tokio::time::sleep(duration)

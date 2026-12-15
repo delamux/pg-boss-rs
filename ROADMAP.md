@@ -107,9 +107,10 @@ current API, so none of them needs a breaking release.
 - [x] Typed queues: `boss.queue::<Email>("emails")` binds a queue name to its payload type, so
   `send` and `work` on the handle do not compile with the wrong type
 - [ ] Typed flows: child outputs typed on top of typed queues
-- [ ] Job leases: `fetch` returns a `#[must_use]` `JobLease` that settles nothing by itself but,
-  when dropped unsettled, hands the job back (or fails it) at once instead of waiting for the
-  expiration
+- [x] Job leases: `lease` returns `#[must_use]` `JobLease`s that settle nothing by themselves but,
+  when dropped unsettled, fail their job at once (fenced by the attempt) instead of waiting for
+  the expiration
+- [ ] Typed leases: `TypedQueue::lease`, leases over typed jobs
 - [ ] CPU-bound handlers: `WorkOptions::blocking()` runs the handler on the blocking pool (or
   rayon), so heavy jobs use every core without starving the async workers
 - [ ] Bulk insert through `COPY ... FROM STDIN BINARY` for very large batches

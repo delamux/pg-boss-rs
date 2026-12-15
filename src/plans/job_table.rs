@@ -1,4 +1,5 @@
-use crate::domain::{JobState, QueuePolicy, SchemaName};
+use super::sql::{ACTIVE, CANCELLED, COMPLETED, CREATED, FAILED, LIVE_STATES, RETRY};
+use crate::domain::{QueuePolicy, SchemaName};
 
 pub(crate) const BASE_JOB_TABLE: &str = "job";
 pub(crate) const COMMON_JOB_TABLE: &str = "job_common";
@@ -54,24 +55,18 @@ pub(crate) fn foreign_keys(schema: &SchemaName) -> Vec<String> {
 
 pub(crate) fn policy_objects(schema: &SchemaName, policy: QueuePolicy) -> Vec<String> {
     let policy_is = format!("policy = '{policy}'");
-    let up_to_active = format!("state <= '{}'", JobState::Active);
+    let up_to_active = format!("state <= {ACTIVE}");
     let indexes = match policy {
         QueuePolicy::Standard => vec![],
         QueuePolicy::Short => vec![unique_key_index(
             "job_i1",
             false,
-            format!(
-                "state = '{}' AND {policy_is}",
-                JobState::Created
-            ),
+            format!("state = {CREATED} AND {policy_is}"),
         )],
         QueuePolicy::Singleton => vec![unique_key_index(
             "job_i2",
             false,
-            format!(
-                "state = '{}' AND {policy_is}",
-                JobState::Active
-            ),
+            format!("state = {ACTIVE} AND {policy_is}"),
         )],
         QueuePolicy::Stately => vec![unique_key_index(
             "job_i3",
@@ -90,8 +85,7 @@ pub(crate) fn policy_objects(schema: &SchemaName, policy: QueuePolicy) -> Vec<St
                 columns: "name, singleton_key".to_string(),
                 include: None,
                 predicate: Some(format!(
-                    "{} AND {policy_is}",
-                    state_in(&[JobState::Active, JobState::Retry, JobState::Failed])
+                    "state IN ({ACTIVE}, {RETRY}, {FAILED}) AND {policy_is}"
                 )),
             },
             JobIndex {
@@ -100,8 +94,7 @@ pub(crate) fn policy_objects(schema: &SchemaName, policy: QueuePolicy) -> Vec<St
                 columns: "name, singleton_key, state DESC, created_on, id".to_string(),
                 include: Some("start_after"),
                 predicate: Some(format!(
-                    "state < '{}' AND NOT blocked AND {policy_is}",
-                    JobState::Active
+                    "state < {ACTIVE} AND NOT blocked AND {policy_is}"
                 )),
             },
         ],
@@ -116,10 +109,7 @@ pub(crate) fn policy_objects(schema: &SchemaName, policy: QueuePolicy) -> Vec<St
 }
 
 pub(crate) fn shared_indexes(schema: &SchemaName) -> Vec<String> {
-    let waiting = format!(
-        "state < '{}' AND NOT blocked",
-        JobState::Active
-    );
+    let waiting = format!("state < {ACTIVE} AND NOT blocked");
     [
         index(
             "job_i11",
@@ -132,24 +122,21 @@ pub(crate) fn shared_indexes(schema: &SchemaName) -> Vec<String> {
             columns: format!("name, singleton_on, {SINGLETON_KEY_OR_EMPTY}"),
             include: None,
             predicate: Some(format!(
-                "state <> '{}' AND singleton_on IS NOT NULL",
-                JobState::Cancelled
+                "state <> {CANCELLED} AND singleton_on IS NOT NULL"
             )),
         },
         index(
             "job_i7",
             "name, group_id",
             Some(format!(
-                "state = '{}' AND group_id IS NOT NULL",
-                JobState::Active
+                "state = {ACTIVE} AND group_id IS NOT NULL"
             )),
         ),
         index(
             "job_i9",
             "name, id",
             Some(format!(
-                "blocking AND state = '{}'",
-                JobState::Completed
+                "blocking AND state = {COMPLETED}"
             )),
         ),
         index(
@@ -163,14 +150,13 @@ pub(crate) fn shared_indexes(schema: &SchemaName) -> Vec<String> {
             columns: "name, singleton_key".to_string(),
             include: None,
             predicate: Some(format!(
-                "state = '{}' AND upsert_by_key",
-                JobState::Created
+                "state = {CREATED} AND upsert_by_key"
             )),
         },
         index(
             "job_i14",
             "name, state, blocked, start_after",
-            Some(live_states()),
+            Some(LIVE_STATES.to_string()),
         ),
         index("job_i15", "name, created_on", None),
         index(
@@ -182,8 +168,7 @@ pub(crate) fn shared_indexes(schema: &SchemaName) -> Vec<String> {
             "job_i17",
             "name, singleton_key, created_on",
             Some(format!(
-                "state < '{}' AND singleton_key IS NOT NULL",
-                JobState::Active
+                "state < {ACTIVE} AND singleton_key IS NOT NULL"
             )),
         ),
         index(
@@ -197,24 +182,6 @@ pub(crate) fn shared_indexes(schema: &SchemaName) -> Vec<String> {
     .iter()
     .map(|index| index.render(schema))
     .collect()
-}
-
-pub(crate) fn live_states() -> String {
-    state_in(&[
-        JobState::Created,
-        JobState::Retry,
-        JobState::Active,
-        JobState::Failed,
-    ])
-}
-
-fn state_in(states: &[JobState]) -> String {
-    let quoted = states
-        .iter()
-        .map(|state| format!("'{state}'"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("state IN ({quoted})")
 }
 
 fn index(name: &'static str, columns: &str, predicate: Option<String>) -> JobIndex {

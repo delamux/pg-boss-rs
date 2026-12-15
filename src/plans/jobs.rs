@@ -1,6 +1,12 @@
 use serde_json::{Map, Value, json};
 
-use super::{RETAINED_STATES, notify::channel, sql::literal};
+use super::{
+    notify::channel,
+    sql::{
+        ACTIVE, CANCELLED, COMPLETED, CREATED, FAILED, KEY_STRICT_FIFO, RETAINED_STATES, RETRY,
+        literal,
+    },
+};
 use crate::domain::{
     JobGroup, QueueName, SchemaName, SendOptions, StartAfter, Throttle,
     defaults::{
@@ -284,7 +290,7 @@ const SETTLED_COUNT_AND_IDS: &str =
 /// Limits a statement to the attempts in parameter `param`: `id:retry_count` keys of active jobs.
 pub(crate) fn attempt_fence(param: u8) -> String {
     format!(
-        "AND state = 'active' AND (id::text || ':' || retry_count::text) = ANY(${param}::text[])"
+        "AND state = {ACTIVE} AND (id::text || ':' || retry_count::text) = ANY(${param}::text[])"
     )
 }
 
@@ -304,11 +310,15 @@ pub(crate) fn complete_jobs(
     fenced: bool,
 ) -> String {
     let (blocked, pending, states) = match include_queued {
-        true => ("false", "0", "state < 'completed'"),
+        true => (
+            "false",
+            "0",
+            format!("state < {COMPLETED}"),
+        ),
         false => (
             "blocked",
             "pending_dependencies",
-            "state = 'active'",
+            format!("state = {ACTIVE}"),
         ),
     };
     let fence = fence_if(fenced, 4);
@@ -316,7 +326,7 @@ pub(crate) fn complete_jobs(
         "WITH results AS (
       UPDATE {schema}.{table}
       SET completed_on = {schema}.job_now(),
-        state = 'completed',
+        state = {COMPLETED},
         output = $3::jsonb,
         blocked = {blocked},
         pending_dependencies = {pending}
@@ -337,10 +347,10 @@ pub(crate) fn cancel_jobs(schema: &SchemaName, table: &str, fenced: bool) -> Str
         "WITH results AS (
       UPDATE {schema}.{table}
       SET completed_on = {schema}.job_now(),
-        state = 'cancelled'
+        state = {CANCELLED}
       WHERE name = $1
         AND id = ANY($2::uuid[])
-        AND state < 'completed'
+        AND state < {COMPLETED}
         {fence}
       RETURNING id
     )
@@ -355,7 +365,7 @@ pub(crate) fn release_jobs(schema: &SchemaName, table: &str) -> String {
     format!(
         "WITH results AS (
       UPDATE {schema}.{table}
-      SET state = 'created',
+      SET state = {CREATED},
         started_on = NULL,
         heartbeat_on = NULL,
         upsert_by_key = NULL
@@ -374,15 +384,15 @@ pub(crate) fn resume_jobs(schema: &SchemaName, table: &str) -> String {
         "WITH results AS (
       UPDATE {schema}.{table} j
       SET completed_on = NULL,
-        state = 'created',
+        state = {CREATED},
         upsert_by_key = NULL,
         start_after = GREATEST(j.start_after, {schema}.job_now()),
         keep_until = GREATEST(j.start_after, {schema}.job_now()) + (j.keep_until - j.start_after)
       FROM (
         SELECT id, completed_on FROM {schema}.{table}
-        WHERE name = $1 AND id = ANY($2::uuid[]) AND state = 'cancelled'
+        WHERE name = $1 AND id = ANY($2::uuid[]) AND state = {CANCELLED}
       ) r
-      WHERE j.name = $1 AND j.id = r.id AND j.state = 'cancelled'
+      WHERE j.name = $1 AND j.id = r.id AND j.state = {CANCELLED}
       RETURNING r.completed_on
     )
     SELECT count(*),
@@ -396,14 +406,14 @@ pub(crate) fn retry_jobs(schema: &SchemaName, table: &str) -> String {
     format!(
         "WITH results AS (
       UPDATE {schema}.{table}
-      SET state = 'retry',
+      SET state = {RETRY},
         retry_limit = retry_limit + 1,
         completed_on = NULL,
         start_after = GREATEST(start_after, {schema}.job_now()),
         keep_until = GREATEST(start_after, {schema}.job_now()) + (keep_until - start_after)
       WHERE name = $1
         AND id = ANY($2::uuid[])
-        AND state = 'failed'
+        AND state = {FAILED}
       RETURNING 1
     )
     SELECT count(*) FROM results"
@@ -433,7 +443,7 @@ pub(crate) fn delete_jobs(schema: &SchemaName, table: &str, fenced: bool) -> Str
 /// `ids`.
 pub(crate) fn fail_jobs(schema: &SchemaName, table: &str, fenced: bool) -> String {
     let predicate = format!(
-        "name = $1 AND id = ANY($2::uuid[]) AND state < 'completed' {}",
+        "name = $1 AND id = ANY($2::uuid[]) AND state < {COMPLETED} {}",
         fence_if(fenced, 4)
     );
     let body = fail_body(
@@ -459,12 +469,12 @@ pub(crate) fn complete_jobs_with_outputs(schema: &SchemaName, table: &str) -> St
     results AS (
       UPDATE {schema}.{table} j
       SET completed_on = {schema}.job_now(),
-        state = 'completed',
+        state = {COMPLETED},
         output = o.output
       FROM outputs o
       WHERE j.name = $1
         AND j.id = o.id
-        AND j.state = 'active'
+        AND j.state = {ACTIVE}
         AND j.retry_count = o.retry_count
       RETURNING j.id
     )
@@ -478,7 +488,9 @@ pub(crate) fn fail_jobs_with_outputs(schema: &SchemaName, table: &str, mode: Fai
     let body = fail_body(
         schema,
         table,
-        "name = $1 AND (id, retry_count) IN (SELECT id, retry_count FROM outputs) AND state = 'active'",
+        &format!(
+            "name = $1 AND (id, retry_count) IN (SELECT id, retry_count FROM outputs) AND state = {ACTIVE}"
+        ),
         "(SELECT o.output FROM outputs o WHERE o.id = deleted_jobs.id)",
         mode,
     );
@@ -523,7 +535,7 @@ pub(crate) fn fail_body(
     retried_jobs AS (
       INSERT INTO {target}
       SELECT {carried},
-        CASE WHEN {can_retry} THEN 'retry' ELSE 'failed' END::{schema}.job_state,
+        CASE WHEN {can_retry} THEN {RETRY} ELSE {FAILED} END::{schema}.job_state,
         r.next_start_after,
         CASE WHEN {can_retry} THEN NULL ELSE {schema}.job_now() END,
         r.next_start_after + (keep_until - start_after),
@@ -547,7 +559,7 @@ pub(crate) fn fail_body(
     ),
     failed_jobs AS (
       INSERT INTO {target}
-      SELECT {carried}, 'failed'::{schema}.job_state, start_after, {schema}.job_now(), keep_until, {output}, NULL
+      SELECT {carried}, {FAILED}::{schema}.job_state, start_after, {schema}.job_now(), keep_until, {output}, NULL
       FROM deleted_jobs
       WHERE id NOT IN (SELECT id FROM retried_jobs)
       RETURNING *
@@ -568,12 +580,12 @@ pub(crate) fn fail_body(
         r.dead_letter, r.priority, r.data, q.retry_limit, q.retry_backoff, q.retry_delay,
         {schema}.job_now(), {schema}.job_now(), {schema}.job_now() + q.retention_seconds * interval '1s',
         q.deletion_seconds, q.expire_seconds, r.singleton_key, r.group_id, r.group_tier, q.heartbeat_seconds,
-        CASE WHEN q.policy = 'key_strict_fifo' AND r.singleton_key IS NULL THEN NULL ELSE q.policy END,
+        CASE WHEN q.policy = {KEY_STRICT_FIFO} AND r.singleton_key IS NULL THEN NULL ELSE q.policy END,
         q.dead_letter, q.retry_delay_max, r.name, r.id, r.created_on, r.retry_count, r.output,
         COALESCE(r.source_root_id, r.id), r.trace_context
       FROM results r
       JOIN {schema}.queue q ON q.name = r.dead_letter
-      WHERE r.state = 'failed'
+      WHERE r.state = {FAILED}
       ON CONFLICT DO NOTHING
     )"
     )
@@ -601,7 +613,7 @@ pub(crate) fn touch_jobs(schema: &SchemaName, table: &str, fenced: bool) -> Stri
       SET heartbeat_on = {schema}.job_now()
       WHERE name = $1
         AND id = ANY($2::uuid[])
-        AND state = 'active'
+        AND state = {ACTIVE}
         {fence}
       RETURNING id
     )
@@ -615,7 +627,7 @@ pub(crate) fn next_deferred_delay(schema: &SchemaName, table: &str) -> String {
         "SELECT CEIL(EXTRACT(EPOCH FROM (MIN(start_after) - {schema}.job_now())) * 1000)::bigint
     FROM {schema}.{table}
     WHERE name = $1
-      AND state IN ('created', 'retry')
+      AND state IN ({CREATED}, {RETRY})
       AND NOT blocked
       AND start_after > {schema}.job_now()"
     )

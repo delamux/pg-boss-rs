@@ -7,6 +7,7 @@
 //! afresh (null `delta_seconds`), and never earlier than the queue's retention, since a recount
 //! only sees rows that still exist.
 
+use super::sql::{COMPLETED, FAILED};
 use crate::domain::SchemaName;
 
 /// How far back windows may still be revised.
@@ -79,7 +80,7 @@ pub(crate) fn late_commits_join(schema: &SchemaName, table: &str, horizon: u64) 
               WHERE j.name = tq.name AND j.created_on >= tu_anchor.h AND j.created_on < tu_top.top)
             + (SELECT count(*) FROM {schema}.{table} j
               WHERE j.name = tq.name AND j.completed_on >= tu_anchor.h AND j.completed_on < tu_top.top
-                AND j.state IN ('completed', 'failed'))
+                AND j.state IN ({COMPLETED}, {FAILED}))
             > tu_top.settled,
           false) AS late
         FROM {schema}.queue tq
@@ -131,7 +132,7 @@ pub(crate) fn true_up_queue_stats(schema: &SchemaName, table: &str, horizon: u64
       SELECT j.name, NULL::int AS cb, width_bucket(j.completed_on, th.t) AS fb, j.state
       FROM th
       JOIN {schema}.{table} j ON j.name = th.name AND j.completed_on >= th.h
-      WHERE j.state IN ('completed', 'failed')
+      WHERE j.state IN ({COMPLETED}, {FAILED})
     ),
     grouped AS (
       SELECT name, cb, fb, state, count(*)::int AS n
@@ -144,8 +145,8 @@ pub(crate) fn true_up_queue_stats(schema: &SchemaName, table: &str, horizon: u64
       FROM grouped WHERE cb IS NOT NULL GROUP BY 1, 2
       UNION ALL
       SELECT name, fb AS i, 0,
-        COALESCE(sum(n) FILTER (WHERE state = 'completed'), 0)::int,
-        COALESCE(sum(n) FILTER (WHERE state = 'failed'), 0)::int
+        COALESCE(sum(n) FILTER (WHERE state = {COMPLETED}), 0)::int,
+        COALESCE(sum(n) FILTER (WHERE state = {FAILED}), 0)::int
       FROM grouped WHERE fb IS NOT NULL GROUP BY 1, 2
     ),
     recount AS (

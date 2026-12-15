@@ -1,6 +1,6 @@
 use super::{
-    RETAINED_STATES,
     jobs::{FailMode, fail_body},
+    sql::{ACTIVE, COMPLETED, CREATED, FAILED, RETAINED_STATES, RETRY, SINGLETON, STATELY},
     stats::{
         StatsPass, THROUGHPUT_COLUMNS, reading_columns, throughput_assignments, throughput_join,
     },
@@ -51,7 +51,7 @@ impl Expiry {
                 "heartbeat_seconds IS NOT NULL AND (heartbeat_on + heartbeat_seconds * interval '1s') < {schema}.job_now()"
             ),
         };
-        format!("state = 'active' AND {lapsed} AND name = ANY($1::text[])")
+        format!("state = {ACTIVE} AND {lapsed} AND name = ANY($1::text[])")
     }
 
     fn message(self) -> &'static str {
@@ -152,15 +152,15 @@ pub(crate) fn cache_queue_stats(schema: &SchemaName, table: &str, pass: StatsPas
       FROM unnest($1::text[]) AS n(name)
       LEFT JOIN (
         SELECT j.name,
-          (count(*) FILTER (WHERE j.state < 'active' AND NOT j.blocked AND j.start_after > {schema}.job_now()))::int AS deferred,
-          (count(*) FILTER (WHERE j.state < 'active' AND j.blocked))::int AS blocked,
-          (count(*) FILTER (WHERE j.state < 'active' AND NOT j.blocked AND j.start_after <= {schema}.job_now()))::int AS ready,
-          (count(*) FILTER (WHERE j.state < 'active'))::int AS queued,
-          (count(*) FILTER (WHERE j.state = 'active'))::int AS active,
-          (count(*) FILTER (WHERE j.state = 'failed'))::int AS failed,
+          (count(*) FILTER (WHERE j.state < {ACTIVE} AND NOT j.blocked AND j.start_after > {schema}.job_now()))::int AS deferred,
+          (count(*) FILTER (WHERE j.state < {ACTIVE} AND j.blocked))::int AS blocked,
+          (count(*) FILTER (WHERE j.state < {ACTIVE} AND NOT j.blocked AND j.start_after <= {schema}.job_now()))::int AS ready,
+          (count(*) FILTER (WHERE j.state < {ACTIVE}))::int AS queued,
+          (count(*) FILTER (WHERE j.state = {ACTIVE}))::int AS active,
+          (count(*) FILTER (WHERE j.state = {FAILED}))::int AS failed,
           count(*)::int AS total
         FROM {schema}.{table} j
-        WHERE j.name = ANY($1::text[]) AND j.state IN ('created', 'retry', 'active', 'failed')
+        WHERE j.name = ANY($1::text[]) AND j.state IN ({CREATED}, {RETRY}, {ACTIVE}, {FAILED})
         GROUP BY 1
       ) live ON live.name = n.name
       LEFT JOIN LATERAL (
@@ -177,7 +177,7 @@ pub(crate) fn cache_queue_stats(schema: &SchemaName, table: &str, pass: StatsPas
       LEFT JOIN (
         SELECT j.name, array_agg(j.singleton_key) AS active_keys
         FROM {schema}.{table} j
-        WHERE j.name = ANY($1::text[]) AND j.state = 'active' AND j.policy IN ('singleton', 'stately')
+        WHERE j.name = ANY($1::text[]) AND j.state = {ACTIVE} AND j.policy IN ({SINGLETON}, {STATELY})
         GROUP BY 1
       ) singletons ON singletons.name = n.name
       {throughput_from}
@@ -286,9 +286,9 @@ pub(crate) fn deletion(schema: &SchemaName, table: &str) -> String {
         AND id <= {edge}
         AND (
           (deletion_seconds > 0 AND completed_on + deletion_seconds * interval '1s' < {schema}.job_now()
-            AND NOT (blocking AND state = 'completed'))
+            AND NOT (blocking AND state = {COMPLETED}))
           OR
-          (state < 'active' AND keep_until < {schema}.job_now())
+          (state < {ACTIVE} AND keep_until < {schema}.job_now())
         )
       RETURNING state, completed_on
     )

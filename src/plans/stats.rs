@@ -1,6 +1,9 @@
 use std::f64::consts::LN_2;
 
-use super::{sql::literal, supervise::DELTA_LAG_SECONDS};
+use super::{
+    sql::{ACTIVE, COMPLETED, FAILED, literal},
+    supervise::DELTA_LAG_SECONDS,
+};
 use crate::domain::{
     LATENCY_FLOOR_SECONDS, LATENCY_MIN_SECONDS, LATENCY_SLOTS, SchemaName, StatsAggregate,
     StatsBucket,
@@ -80,7 +83,7 @@ pub(crate) fn throughput_join(schema: &SchemaName, table: &str, reset_seconds: u
           {runs} AS run_bins,
           (SELECT round(extract(epoch FROM ({schema}.job_now() - min(GREATEST(j.created_on, j.start_after)))))::int
             FROM {schema}.{table} j
-            WHERE j.name = n.name AND j.state < 'active' AND NOT j.blocked AND j.start_after <= {schema}.job_now()
+            WHERE j.name = n.name AND j.state < {ACTIVE} AND NOT j.blocked AND j.start_after <= {schema}.job_now()
           ) AS ready_oldest_seconds
         FROM (
           SELECT CASE WHEN qw.delta_on > {end} - interval '{reset_seconds} seconds' THEN qw.delta_on END AS w_start,
@@ -90,10 +93,10 @@ pub(crate) fn throughput_join(schema: &SchemaName, table: &str, reset_seconds: u
         ) w
         LEFT JOIN LATERAL (
           SELECT
-            (count(*) FILTER (WHERE j.state = 'completed'))::int AS completed_delta,
-            (count(*) FILTER (WHERE j.state = 'failed'))::int AS failed_delta,
-            array_agg({wait_slot}) FILTER (WHERE j.state IN ('completed', 'failed') AND j.started_on IS NOT NULL) AS waits,
-            array_agg({run_slot}) FILTER (WHERE j.state IN ('completed', 'failed') AND j.started_on IS NOT NULL) AS runs
+            (count(*) FILTER (WHERE j.state = {COMPLETED}))::int AS completed_delta,
+            (count(*) FILTER (WHERE j.state = {FAILED}))::int AS failed_delta,
+            array_agg({wait_slot}) FILTER (WHERE j.state IN ({COMPLETED}, {FAILED}) AND j.started_on IS NOT NULL) AS waits,
+            array_agg({run_slot}) FILTER (WHERE j.state IN ({COMPLETED}, {FAILED}) AND j.started_on IS NOT NULL) AS runs
           FROM {schema}.{table} j
           WHERE j.name = n.name AND j.completed_on >= w.w_start AND j.completed_on < w.w_end
         ) done ON true

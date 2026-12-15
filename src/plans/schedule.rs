@@ -1,7 +1,7 @@
 use super::{
     jobs::{JOB_INSERT_COLUMNS, job_insert_values, job_recordset_columns, job_start_after},
     notify::channel,
-    sql::literal,
+    sql::{CANCELLED, COMPLETED, literal},
 };
 use crate::domain::{QueueName, SEND_IT_QUEUE, SchemaName};
 
@@ -141,7 +141,7 @@ pub(crate) fn send_scheduled_jobs(
         AND NOT EXISTS (
           SELECT 1 FROM {schema}.job b
           WHERE b.name = {send_it}
-            AND b.state <> 'cancelled'
+            AND b.state <> {CANCELLED}
             AND b.singleton_key = r.\"bridgeKey\"
             AND b.singleton_on = r.slot::timestamp
         )
@@ -162,7 +162,7 @@ pub(crate) fn send_scheduled_jobs(
       INSERT INTO {schema}.job (name, data, state, completed_on, start_after, created_on, singleton_key, singleton_on, policy)
       SELECT {send_it},
         json_build_object('name', $1::text, 'key', $2::text, 'slot', x.slot)::jsonb,
-        'completed',
+        {COMPLETED},
         {schema}.job_now(),
         {schema}.job_now(),
         {schema}.job_now(),

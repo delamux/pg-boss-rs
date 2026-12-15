@@ -1,6 +1,6 @@
 //! Catalog reads for the schema drift check. Every query takes the schema name as `$1`.
 
-use super::sql::literal;
+use super::sql::{BAM_COMPLETED, BAM_REJECTED, literal};
 use crate::domain::{QueueName, QueuePolicy, SchemaName};
 
 /// Daily `queue_stats` partitions come and go with the calendar, so they are left out of both sides.
@@ -121,7 +121,9 @@ pub(crate) fn reference_queue(
 
 /// Commands an async (BAM) build has not finished.
 pub(crate) fn incomplete_bam_commands(schema: &SchemaName) -> String {
-    format!("SELECT command FROM {schema}.bam WHERE status NOT IN ('completed', 'rejected')")
+    format!(
+        "SELECT command FROM {schema}.bam WHERE status NOT IN ({BAM_COMPLETED}, {BAM_REJECTED})"
+    )
 }
 
 /// The index a `CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] name` command builds.

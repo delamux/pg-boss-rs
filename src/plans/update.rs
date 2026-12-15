@@ -1,4 +1,4 @@
-use super::sql::literal;
+use super::sql::{ACTIVE, CREATED, literal};
 use crate::domain::{JobTarget, KeyMatch, QueueName, SchemaName};
 
 /// When `startAfter` is in the payload, the start time it names; otherwise the job's own.
@@ -91,7 +91,7 @@ pub(crate) fn update_jobs(
       SELECT job.id
       FROM {schema}.{table} job, o
       WHERE job.name = {queue}
-        AND job.state < 'active'
+        AND job.state < {ACTIVE}
         AND {predicate}
       {ordering}
     ),
@@ -100,7 +100,7 @@ pub(crate) fn update_jobs(
       SET {assignments}
       FROM o
       WHERE job.id IN (SELECT id FROM target)
-        AND job.state < 'active'
+        AND job.state < {ACTIVE}
       RETURNING job.id, job.start_after
     ){tail}"
     )
@@ -110,7 +110,7 @@ pub(crate) fn update_jobs(
 pub(crate) fn restore_jobs(schema: &SchemaName, table: &str) -> String {
     format!(
         "UPDATE {schema}.{table}
-    SET state = 'created',
+    SET state = {CREATED},
       started_on = NULL,
       heartbeat_on = NULL,
       upsert_by_key = NULL
@@ -129,7 +129,7 @@ pub(crate) fn find_jobs(schema: &SchemaName, table: &str, columns: &str) -> Stri
       AND ($2::uuid IS NULL OR j.id = $2)
       AND ($3::text IS NULL OR j.singleton_key = $3)
       AND ($4::jsonb IS NULL OR j.data @> $4)
-      AND (NOT $5 OR j.state < 'active')
+      AND (NOT $5 OR j.state < {ACTIVE})
       AND ($6::timestamptz IS NULL OR (j.created_on, j.id) > ($6, $7::uuid))
     ORDER BY j.created_on, j.id
     LIMIT $8"

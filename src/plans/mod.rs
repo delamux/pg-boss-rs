@@ -19,5 +19,3 @@ pub(crate) mod true_up;
 pub(crate) mod update;
 pub(crate) mod vacuum;
 pub(crate) mod warnings;
-
-pub(crate) const RETAINED_STATES: &str = "state IN ('completed', 'cancelled')";

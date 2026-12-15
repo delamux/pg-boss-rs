@@ -1,3 +1,4 @@
+use super::sql::{ACTIVE, FAILED, KEY_STRICT_FIFO, RETRY, STANDARD};
 use crate::domain::SchemaName;
 
 /// Dead-lettered jobs a redrive may move: waiting, matching the filters, and not behind a failed or
@@ -6,14 +7,14 @@ use crate::domain::SchemaName;
 fn candidates_predicate(schema: &SchemaName, table: &str) -> String {
     format!(
         "j.name = $1
-      AND j.state < 'active'
+      AND j.state < {ACTIVE}
       AND NOT EXISTS (
         SELECT 1 FROM {schema}.{table} k
-        WHERE j.policy = 'key_strict_fifo'
+        WHERE j.policy = {KEY_STRICT_FIFO}
           AND k.name = j.name
           AND k.singleton_key = j.singleton_key
-          AND k.policy = 'key_strict_fifo'
-          AND k.state IN ('active', 'retry', 'failed')
+          AND k.policy = {KEY_STRICT_FIFO}
+          AND k.state IN ({ACTIVE}, {RETRY}, {FAILED})
       )
       AND ($3::text IS NULL OR j.source_name = $3)
       AND ($4::text::jsonb IS NULL OR j.data @> $4::text::jsonb)
@@ -75,14 +76,14 @@ pub(crate) fn redrive_jobs(schema: &SchemaName, table: &str) -> String {
     ),
     conflicted AS (
       UPDATE {schema}.{table} j
-      SET state = 'failed',
+      SET state = {FAILED},
         completed_on = {schema}.job_now(),
         source_output = COALESCE(j.source_output, j.output),
         output = jsonb_build_object(
           'message', 'Not redriven: queue ' || q.name || CASE
             WHEN j.singleton_key IS NULL THEN ' already has a job this one conflicts with'
             ELSE ' already has a job with singletonKey ' || j.singleton_key
-          END || ' under its ' || COALESCE(q.policy, 'standard') || ' policy',
+          END || ' under its ' || COALESCE(q.policy, {STANDARD}) || ' policy',
           'reason', 'redrive_conflict',
           'destination', q.name,
           'policy', q.policy,
@@ -93,12 +94,12 @@ pub(crate) fn redrive_jobs(schema: &SchemaName, table: &str) -> String {
         AND j.id = s.id
         AND NOT s.inserted
         AND q.name = COALESCE($2, j.source_name)
-        AND (j.policy IS DISTINCT FROM 'key_strict_fifo' OR j.singleton_key IS NULL OR j.id IN (
+        AND (j.policy IS DISTINCT FROM {KEY_STRICT_FIFO} OR j.singleton_key IS NULL OR j.id IN (
           SELECT DISTINCT ON (m.singleton_key) m.id
           FROM {schema}.{table} m
           WHERE m.name = $1
             AND m.id IN (SELECT id FROM settled WHERE NOT inserted)
-            AND m.policy = 'key_strict_fifo'
+            AND m.policy = {KEY_STRICT_FIFO}
           ORDER BY m.singleton_key, m.created_on, m.id
         ))
     )
@@ -138,8 +139,8 @@ pub(crate) fn get_blocked_keys(schema: &SchemaName, table: &str) -> String {
         "SELECT DISTINCT singleton_key
     FROM {schema}.{table}
     WHERE name = $1
-      AND state = 'failed'
-      AND policy = 'key_strict_fifo'
+      AND state = {FAILED}
+      AND policy = {KEY_STRICT_FIFO}
       AND ($2::text IS NULL OR singleton_key > $2)
     ORDER BY singleton_key
     LIMIT $3"

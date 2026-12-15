@@ -32,7 +32,7 @@ impl QueuePolicy {
     ];
 
     /// The policy as Postgres stores it.
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             QueuePolicy::Standard => "standard",
             QueuePolicy::Short => "short",

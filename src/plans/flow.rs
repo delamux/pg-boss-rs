@@ -1,3 +1,4 @@
+use super::sql::COMPLETED;
 use crate::domain::SchemaName;
 
 /// Parents unblocked per resolve statement; a pass repeats while a batch comes back full.
@@ -71,7 +72,7 @@ pub(crate) fn resolve_flow_jobs(schema: &SchemaName, table: &str) -> String {
       SELECT j.name, j.id
       FROM {schema}.{table} j
       WHERE j.blocking
-        AND j.state = 'completed'
+        AND j.state = {COMPLETED}
         AND j.name = ANY($1::text[])
       ORDER BY j.name, j.id
       FOR UPDATE OF j SKIP LOCKED

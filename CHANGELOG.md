@@ -65,6 +65,10 @@ it is compatible with.
   up to `Timestamp::MAX`, and cron and RRULE keep their daylight-saving behaviour, now pinned by
   tests for both transitions. chrono and chrono-tz stay in the tree only through rrule, and as
   an optional dependency for the `chrono` feature, which keeps its conversions.
+- SQL statements name job states, queue policies and BAM statuses through `JobState`,
+  `QueuePolicy` and `BamStatus` instead of quoted strings, so renaming a value cannot leave a
+  stale one in a statement. The SQL sent is unchanged. `as_str` on the three enums is now a
+  `const fn`.
 
 ### Fixed
 

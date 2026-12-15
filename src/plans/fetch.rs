@@ -7,7 +7,7 @@
 
 use super::{
     jobs::{DETAIL_COLUMNS, JOB_COLUMNS},
-    sql::literal,
+    sql::{ACTIVE, FAILED, KEY_STRICT_FIFO, RETRY, literal},
 };
 use crate::domain::{QueueName, QueuePolicy, SchemaName};
 
@@ -64,7 +64,7 @@ impl<'a> FetchSql<'a> {
       FROM (
         SELECT group_id, count(*)::int AS running
         FROM {schema}.{table}
-        WHERE name = {queue} AND state = 'active' AND group_id IS NOT NULL
+        WHERE name = {queue} AND state = {ACTIVE} AND group_id IS NOT NULL
         GROUP BY group_id
       ) running_groups
     ),
@@ -93,7 +93,7 @@ impl<'a> FetchSql<'a> {
         };
         format!(
             "{alias}.name = {queue}
-        AND {alias}.state < 'active'
+        AND {alias}.state < {ACTIVE}
         AND NOT {alias}.blocked
         AND NOT EXISTS (SELECT 1 FROM {schema}.queue pq WHERE pq.name = {queue} AND pq.paused_on IS NOT NULL){started}
         AND ($1::int IS NULL OR {alias}.priority >= $1)
@@ -113,7 +113,7 @@ impl<'a> FetchSql<'a> {
                 "NOT EXISTS (
             SELECT 1 FROM {schema}.{table} running
             WHERE running.name = {alias}.name
-              AND running.state = 'active'
+              AND running.state = {ACTIVE}
               AND running.policy = '{policy}'
               AND COALESCE(running.singleton_key, '') = COALESCE({alias}.singleton_key, ''))",
                 policy = self.fetch.policy
@@ -139,17 +139,17 @@ impl<'a> FetchSql<'a> {
             SELECT DISTINCT ON (h.singleton_key) h.id
             FROM {schema}.{table} h
             WHERE h.name = {queue}
-              AND h.state < 'active'
+              AND h.state < {ACTIVE}
               AND NOT h.blocked
-              AND h.policy = 'key_strict_fifo'
+              AND h.policy = {KEY_STRICT_FIFO}
               AND h.start_after <= {schema}.job_now()
             ORDER BY h.singleton_key, h.state DESC, h.created_on, h.id)
           AND NOT EXISTS (
             SELECT 1 FROM {schema}.{table} b
             WHERE b.name = j.name
               AND b.singleton_key = j.singleton_key
-              AND b.state IN ('active', 'retry', 'failed')
-              AND b.policy = 'key_strict_fifo'
+              AND b.state IN ({ACTIVE}, {RETRY}, {FAILED})
+              AND b.policy = {KEY_STRICT_FIFO}
               AND b.id <> j.id)"
             )
         })
@@ -224,7 +224,7 @@ impl<'a> FetchSql<'a> {
     ),
     claimed AS (
       UPDATE {schema}.{table} j SET
-        state = 'active',
+        state = {ACTIVE},
         started_on = {schema}.job_now(),
         heartbeat_on = {schema}.job_now(),
         retry_count = CASE WHEN j.started_on IS NOT NULL THEN j.retry_count + 1 ELSE j.retry_count END
@@ -465,7 +465,7 @@ pub(crate) fn fetch_group_hop(
             SELECT g.group_id
             FROM {schema}.{table} g
             WHERE g.name = {queue}
-              AND g.state < 'active'
+              AND g.state < {ACTIVE}
               AND NOT g.blocked
               AND g.group_id IS NOT NULL{after}
             ORDER BY g.group_id
@@ -563,7 +563,7 @@ pub(crate) fn active_group_counts(schema: &SchemaName, table: &str) -> String {
         "SELECT group_id, count(*)::int AS count
     FROM {schema}.{table}
     WHERE name = $1
-      AND state = 'active'
+      AND state = {ACTIVE}
       AND group_id = ANY($2::text[])
     GROUP BY group_id"
     )

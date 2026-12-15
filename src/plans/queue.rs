@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use super::sql::{literal, locked};
+use super::sql::{ACTIVE, BAM_COMPLETED, RETAINED_STATES, literal, locked};
 use crate::domain::{
     Patch, QueueName, QueueOptions, QueueSettings, SchemaName, UpdateQueueOptions,
 };
@@ -150,7 +150,7 @@ pub(crate) fn delete_queue(schema: &SchemaName, name: &QueueName) -> String {
         PERFORM {schema}.delete_queue({queue});
 
         IF v_partition THEN
-          DELETE FROM {schema}.bam WHERE table_name = v_table AND status <> 'completed';
+          DELETE FROM {schema}.bam WHERE table_name = v_table AND status <> {BAM_COMPLETED};
         END IF;
       END $$"
     );
@@ -169,11 +169,11 @@ pub(crate) enum JobSelection {
 }
 
 impl JobSelection {
-    fn predicate(self) -> &'static str {
+    fn predicate(self) -> String {
         match self {
-            JobSelection::Queued => "state < 'active'",
-            JobSelection::Stored => "state > 'active'",
-            JobSelection::All => "true",
+            JobSelection::Queued => format!("state < {ACTIVE}"),
+            JobSelection::Stored => format!("state > {ACTIVE}"),
+            JobSelection::All => "true".to_string(),
         }
     }
 }
@@ -191,7 +191,7 @@ pub(crate) fn delete_jobs_batch(
         .unwrap_or_default();
     let held = format!(
         "{} AND completed_on <= (SELECT retained_on FROM {schema}.queue WHERE name = {queue})",
-        super::RETAINED_STATES
+        RETAINED_STATES
     );
     format!(
         "WITH edge AS (

@@ -19,6 +19,10 @@ const NODE_SCRIPT: &str = concat!(
     "/tests/node/interop.mjs"
 );
 const BAM_PATIENCE: Duration = Duration::from_secs(30);
+/// The shortest BAM interval the builder accepts.
+const BAM_SHORTEST_INTERVAL: Duration = Duration::from_secs(10);
+/// pg-boss's BAM_LIVENESS_GRACE_SECONDS: how long an in_progress BAM row is trusted to be running.
+const BAM_GRACE_SECONDS: u32 = 5 * 60;
 const OLDEST_MIGRATABLE: i32 = 25;
 
 /// Runs one action of `tests/node/interop.mjs` and returns what it printed.
@@ -274,7 +278,23 @@ async fn node_migrates_a_schema_rust_rolled_back_and_rust_works_on_it() {
         format!("UPDATE {schema}.version SET bam_on = NULL"),
     )
     .await;
-    let boss = common::another_boss(schema, |builder| builder).await;
+    // A stop that lands mid-build abandons it: the server finishes the index, but the row stays
+    // in_progress and, by pg-boss's design, holds the queue until its grace window has passed.
+    // Age it past that window so Rust reclaims it, once the liveness check sees no build. A BAM
+    // pass claims pending rows first and then only pending ones, so the reclaim lands on the next
+    // pass: the shortest interval brings it within the test's patience.
+    common::execute(
+        &pool,
+        format!(
+            "UPDATE {schema}.bam SET started_on = started_on - interval '{BAM_GRACE_SECONDS} seconds'
+             WHERE status = 'in_progress'"
+        ),
+    )
+    .await;
+    let boss = common::another_boss(schema, |builder| {
+        builder.bam_interval(BAM_SHORTEST_INTERVAL)
+    })
+    .await;
     assert!(
         common::eventually(BAM_PATIENCE, || async {
             boss.get_bam_status()

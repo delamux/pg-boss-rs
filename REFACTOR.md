@@ -212,16 +212,25 @@ Ground rules for every item:
 - **Kept local:** the two `slow_polling` copies differ (one also slows the notify polling). The
   three `rewind` helpers move different clocks. Each stays in its file.
 
-### 4.9 Flaky BAM interop test — [ ]
+### 4.9 Flaky BAM interop test — [x]
 
-- `node_migrates_a_schema_rust_rolled_back_and_rust_works_on_it` fails now and then: 2 of 5
-  runs on 55b8944, before this refactor. It waits 30 s for every BAM command to complete after
-  Node migrated the schema. To investigate: whether a command Node left `in_progress` must wait
-  out its liveness grace.
-
----
-
-## 5. Module boundaries: domain, adapters, shared
+- `node_migrates_a_schema_rust_rolled_back_and_rust_works_on_it` failed about 1 run in 10, on
+  55b8944 too.
+- **Cause.** The test's Node script stops with `graceful: false`. When that stop lands mid
+  `CREATE INDEX CONCURRENTLY`, Node abandons the build by design (`bam.ts`, Ending `abandon`): the
+  server finishes the index, and the row stays `in_progress`. Two pg-boss rules then held the queue
+  past the test's 30 s patience:
+  1. a stale `in_progress` row is reclaimed only after `BAM_LIVENESS_GRACE_SECONDS` (5 minutes);
+  2. a BAM pass claims pending rows first and then only pending ones, so the reclaim waits for the
+     next pass, `BAM_INTERVAL` (60 s) later.
+  A probe confirmed it: exactly the runs where Node left a row `in_progress` failed (3 of 40).
+- **Not a library bug.** Rust behaves as pg-boss does.
+- **Fixed in the test.**
+  - It ages abandoned rows past the grace window, as it already freed `bam_on`.
+  - It runs Rust's BAM at its shortest interval (10 s).
+  - The liveness check still runs for real, and the test now covers Rust reclaiming a build that
+    Node abandoned.
+  - Result: 50 runs, Node abandoned a row in 4 of them, and none failed.
 
 ### 5.1 Domain ports, not engine names — [x]
 

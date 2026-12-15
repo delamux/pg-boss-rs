@@ -157,14 +157,15 @@ async fn maintain_observability(boss: &PgBoss) -> Result<(), Error> {
 /// The counting pass this client runs: with throughput when it records queue stats.
 fn stats_pass(boss: &PgBoss) -> StatsPass {
     let settings = boss.settings();
-    match settings.persist_queue_stats {
-        true => StatsPass::throughput(
+    if settings.persist_queue_stats {
+        StatsPass::throughput(
             settings
                 .monitor_interval
                 .max(settings.supervise_interval)
                 .as_secs(),
-        ),
-        false => StatsPass::Monitor,
+        )
+    } else {
+        StatsPass::Monitor
     }
 }
 

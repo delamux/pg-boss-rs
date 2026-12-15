@@ -172,13 +172,12 @@ impl PgBoss {
     pub async fn off_work_with(&self, name: &str, options: OffWorkOptions) -> Result<(), Error> {
         let name = QueueName::try_from(name)?;
         let taken = self.take_loops(&name, options.id);
-        match options.wait {
-            true => {
-                for worker in taken {
-                    worker.stop(self).await;
-                }
+        if options.wait {
+            for worker in taken {
+                worker.stop(self).await;
             }
-            false => self.release_stopping(taken),
+        } else {
+            self.release_stopping(taken)
         }
         Ok(())
     }

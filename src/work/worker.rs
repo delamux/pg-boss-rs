@@ -156,15 +156,14 @@ impl WorkerHandle {
     /// Takes out the loops `id` names: every loop when it names the `work` call. Returns them as a
     /// handle of their own, sharing this one's jobs in hand.
     pub(crate) fn split_off(&mut self, id: WorkerId) -> Option<Self> {
-        let taken: Vec<WorkerLoop> = match self.id == id {
-            true => std::mem::take(&mut self.loops),
-            false => {
-                let (taken, kept) = std::mem::take(&mut self.loops)
-                    .into_iter()
-                    .partition(|worker| worker.id == id);
-                self.loops = kept;
-                taken
-            }
+        let taken: Vec<WorkerLoop> = if self.id == id {
+            std::mem::take(&mut self.loops)
+        } else {
+            let (taken, kept) = std::mem::take(&mut self.loops)
+                .into_iter()
+                .partition(|worker| worker.id == id);
+            self.loops = kept;
+            taken
         };
         (!taken.is_empty()).then(|| Self {
             id: self.id,
@@ -420,16 +419,16 @@ impl<T: Fetched> Worker<T> {
             if remaining <= MIN_SLEEP || *stopped.borrow() {
                 continue;
             }
-            let due = match notify_active {
-                true => self
-                    .boss
+            let due = if notify_active {
+                self.boss
                     .next_deferred_delay(&self.name)
                     .await
                     .unwrap_or_else(|error| {
                         events.error(EventSource::Worker, &error);
                         None
-                    }),
-                false => None,
+                    })
+            } else {
+                None
             };
             let wait = due.map_or(remaining, |due| due.min(remaining));
             rt::select! {
@@ -602,24 +601,23 @@ impl<T: Fetched> Worker<T> {
             "jobs": ids.iter().take(OVERRUN_SAMPLE_JOBS).collect::<Vec<_>>(),
             "expireInSeconds": limit.as_secs(),
         });
-        match self.boss.event_bus().warning_due(
+        if self.boss.event_bus().warning_due(
             format!("overrun:{}", self.name),
             OVERRUN_WRITE_EVERY,
         ) {
-            true => {
-                self.boss
-                    .raise_warning(
-                        WarningType::HandlerOverrun,
-                        &message,
-                        data,
-                    )
-                    .await
-            }
-            false => self.boss.event_bus().warning(
+            self.boss
+                .raise_warning(
+                    WarningType::HandlerOverrun,
+                    &message,
+                    data,
+                )
+                .await
+        } else {
+            self.boss.event_bus().warning(
                 &WarningType::HandlerOverrun,
                 message,
                 data,
-            ),
+            )
         }
     }
 

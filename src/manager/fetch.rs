@@ -150,28 +150,25 @@ impl PgBoss {
                 || !options.filter.ignore_groups.is_empty());
         let mut attempt = 0;
         loop {
-            let claimed: Vec<T> = match grouped {
-                true => {
-                    self.claim_grouped::<R, T>(&queue, options, fetch, local.clone())
-                        .await?
-                }
-                false => {
-                    let sql = fetch_next_jobs(
-                        self.schema(),
-                        queue.table(),
-                        queue.name(),
-                        fetch,
-                    );
-                    self.claim_rows(
-                        &mut self.pool(),
-                        &queue,
-                        sql,
-                        &options.filter,
-                        Vec::new(),
-                    )
-                    .await
-                    .and_then(decode_claims::<R, T>)?
-                }
+            let claimed: Vec<T> = if grouped {
+                self.claim_grouped::<R, T>(&queue, options, fetch, local.clone())
+                    .await?
+            } else {
+                let sql = fetch_next_jobs(
+                    self.schema(),
+                    queue.table(),
+                    queue.name(),
+                    fetch,
+                );
+                self.claim_rows(
+                    &mut self.pool(),
+                    &queue,
+                    sql,
+                    &options.filter,
+                    Vec::new(),
+                )
+                .await
+                .and_then(decode_claims::<R, T>)?
             };
             let Some(limits) = &options.filter.group_concurrency else {
                 return Ok(claimed);

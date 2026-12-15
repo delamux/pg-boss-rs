@@ -156,15 +156,14 @@ impl SchemaAdmin {
     /// Job indexes the density check finds bloated, or every job index with `all`.
     pub async fn indexes(&self, all: bool) -> Result<Vec<IndexBloat>, Error> {
         let thresholds = ReindexOptions::default();
-        let statement = match all {
-            true => {
-                Statement::new(reindex::job_indexes(&self.schema)).bind(Option::<Vec<String>>::None)
-            }
-            false => Statement::new(reindex::bloated_indexes(&self.schema))
+        let statement = if all {
+            Statement::new(reindex::job_indexes(&self.schema)).bind(Option::<Vec<String>>::None)
+        } else {
+            Statement::new(reindex::bloated_indexes(&self.schema))
                 .bind(Option::<Vec<String>>::None)
                 .bind(i64::from(thresholds.min_pages))
                 .bind(thresholds.max_entries_per_page)
-                .bind(thresholds.min_size_ratio),
+                .bind(thresholds.min_size_ratio)
         };
         let rows: Vec<(String, String, i32, f64, i64, bool)> =
             statement.fetch_all(&mut self.db.pool()).await?;

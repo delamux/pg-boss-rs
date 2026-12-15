@@ -258,9 +258,10 @@ pub fn percentile(bins: &[i64], p: f64) -> Option<f64> {
         .enumerate()
         .try_fold(0.0, |seen, (slot, count)| {
             let count = *count as f64;
-            match slot == last || (count > 0.0 && seen + count >= target) {
-                true => Err((slot, seen)),
-                false => Ok(seen + count),
+            if slot == last || (count > 0.0 && seen + count >= target) {
+                Err((slot, seen))
+            } else {
+                Ok(seen + count)
             }
         })
         .err()

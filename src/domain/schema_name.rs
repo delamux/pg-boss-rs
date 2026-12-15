@@ -82,9 +82,10 @@ impl TryFrom<String> for SchemaName {
 /// lower-case identifier, double-quoted otherwise.
 impl fmt::Display for SchemaName {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match is_bare_lower_identifier(&self.resolved) {
-            true => formatter.write_str(&self.resolved),
-            false => write!(formatter, "\"{}\"", self.resolved),
+        if is_bare_lower_identifier(&self.resolved) {
+            formatter.write_str(&self.resolved)
+        } else {
+            write!(formatter, "\"{}\"", self.resolved)
         }
     }
 }

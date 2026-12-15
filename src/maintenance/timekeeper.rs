@@ -180,9 +180,10 @@ async fn cron_pass(boss: &PgBoss) -> Result<CronClaim, Error> {
             .bind(interval.as_secs_f64())
             .fetch_one(&mut boss.pool())
             .await?;
-    let wait = match claimed {
-        true => interval,
-        false => claim_retry_delay(interval, elapsed),
+    let wait = if claimed {
+        interval
+    } else {
+        claim_retry_delay(interval, elapsed)
     };
     let claim = CronClaim {
         claimed,
@@ -298,9 +299,10 @@ async fn send_schedule(
     if !claimed {
         return Ok(Cursor::Lost);
     }
-    let resent = match wants_next_slot(schedule) {
-        true => send_next_slot(boss, schedule, &jobs, &refused, now).await?,
-        false => Vec::new(),
+    let resent = if wants_next_slot(schedule) {
+        send_next_slot(boss, schedule, &jobs, &refused, now).await?
+    } else {
+        Vec::new()
     };
     let last = jobs
         .iter()

@@ -26,9 +26,10 @@ pub(crate) fn install_with(schema: &SchemaName, create_schema: bool) -> String {
     locked(
         schema,
         [
-            match create_schema {
-                true => format!("CREATE SCHEMA IF NOT EXISTS {schema}"),
-                false => String::new(),
+            if create_schema {
+                format!("CREATE SCHEMA IF NOT EXISTS {schema}")
+            } else {
+                String::new()
             },
             job_state_enum(schema),
             clock_function(schema),

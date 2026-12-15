@@ -46,12 +46,13 @@ impl ReindexConfig {
                 rule: "must be between 1 second and 24 hours",
             });
         }
-        match self.options.is_some_and(|options| options.force) {
-            true => Err(Error::InvalidOption {
+        if self.options.is_some_and(|options| options.force) {
+            Err(Error::InvalidOption {
                 option: "reindex.force",
                 rule: "cannot be configured; pass it to an explicit reindex call",
-            }),
-            false => Ok(()),
+            })
+        } else {
+            Ok(())
         }
     }
 }
@@ -120,12 +121,11 @@ impl Nurse {
     fn take_detection_window(&self) -> bool {
         let now = Instant::now();
         let mut state = self.state.locked();
-        match state.detect_after.is_some_and(|after| now < after) {
-            true => false,
-            false => {
-                state.detect_after = Some(now + self.config.interval);
-                true
-            }
+        if state.detect_after.is_some_and(|after| now < after) {
+            false
+        } else {
+            state.detect_after = Some(now + self.config.interval);
+            true
         }
     }
 
@@ -180,9 +180,10 @@ pub(crate) async fn run(
         .into_iter()
         .filter(|index| index.rebuildable(&thresholds))
         .collect();
-    let dropped_leftovers = match targets.is_empty() {
-        true => Vec::new(),
-        false => drop_leftovers(boss).await,
+    let dropped_leftovers = if targets.is_empty() {
+        Vec::new()
+    } else {
+        drop_leftovers(boss).await
     };
 
     let mut rebuilt = Vec::new();
@@ -229,9 +230,10 @@ pub(crate) async fn reindex_commands(
     options: Option<ReindexOptions>,
 ) -> Result<Vec<String>, Error> {
     let thresholds = options.unwrap_or_default();
-    let rows = match thresholds.force {
-        true => job_indexes(boss, None).await?,
-        false => bloated_indexes(boss, &thresholds, None).await?,
+    let rows = if thresholds.force {
+        job_indexes(boss, None).await?
+    } else {
+        bloated_indexes(boss, &thresholds, None).await?
     };
     let targets: Vec<&str> = rows
         .iter()
@@ -377,9 +379,12 @@ async fn warn_bloat(
                 (!index.owned).then(|| "the connected role does not own the index".to_string())
             })
             .or_else(|| unavailable.clone())
-            .unwrap_or_else(|| match rebuilding {
-                false => "automatic reindexing is disabled".to_string(),
-                true => "the index is larger than max_index_bytes".to_string(),
+            .unwrap_or_else(|| {
+                if rebuilding {
+                    "the index is larger than max_index_bytes".to_string()
+                } else {
+                    "automatic reindexing is disabled".to_string()
+                }
             });
         let message = format!(
             "Warning: index \"{}\" is bloated ({} MB across {} pages for ~{} live entries) and was not rebuilt: {reason}. See get_reindex_commands()",

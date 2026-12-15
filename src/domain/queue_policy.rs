@@ -45,12 +45,13 @@ impl QueuePolicy {
 
     /// Fails when this policy orders jobs by singleton key and `key` is none.
     pub(crate) fn check_singleton_key(self, key: Option<&str>) -> Result<(), Error> {
-        match self == QueuePolicy::KeyStrictFifo && key.is_none() {
-            true => Err(Error::InvalidOption {
+        if self == QueuePolicy::KeyStrictFifo && key.is_none() {
+            Err(Error::InvalidOption {
                 option: "singleton_key",
                 rule: "required by key_strict_fifo queues",
-            }),
-            false => Ok(()),
+            })
+        } else {
+            Ok(())
         }
     }
 }

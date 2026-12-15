@@ -96,8 +96,8 @@ pub(crate) fn update_jobs(
         ),
     };
     let start_after = new_start_after(schema);
-    let tail = match notify {
-        true => format!(
+    let tail = if notify {
+        format!(
             ",
     notified AS (
       SELECT pg_notify({channel}, {payload})
@@ -109,8 +109,9 @@ pub(crate) fn update_jobs(
             channel = super::notify::channel(schema),
             payload = super::notify::notify_payload(schema, &queue, "upd.start_after"),
             due = super::notify::notify_due(schema, "upd.start_after"),
-        ),
-        false => "\n    SELECT id FROM upd".to_string(),
+        )
+    } else {
+        "\n    SELECT id FROM upd".to_string()
     };
     let set_if_present = |column: &str, key: &str, cast: &str| {
         format!(

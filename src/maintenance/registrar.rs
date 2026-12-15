@@ -330,9 +330,10 @@ fn recorded_work_options(options: &WorkOptions) -> Value {
 
 /// A group limit as pg-boss writes it: a number, or the default with its tiers.
 fn group_concurrency(limits: &GroupConcurrency) -> Value {
-    match limits.tiers.is_empty() {
-        true => json!(limits.default),
-        false => json!({"default": limits.default, "tiers": limits.tiers}),
+    if limits.tiers.is_empty() {
+        json!(limits.default)
+    } else {
+        json!({"default": limits.default, "tiers": limits.tiers})
     }
 }
 

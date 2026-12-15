@@ -112,9 +112,10 @@ pub(crate) fn redrive_jobs(schema: &SchemaName, table: &str) -> String {
 pub(crate) fn preview_redrive(schema: &SchemaName, table: &str) -> String {
     let predicate = candidates_predicate(schema, table);
     let side = |routable: bool| {
-        let (destination, check) = match routable {
-            true => ("q.name", "q.name IS NOT NULL"),
-            false => ("NULL::text", "q.name IS NULL"),
+        let (destination, check) = if routable {
+            ("q.name", "q.name IS NOT NULL")
+        } else {
+            ("NULL::text", "q.name IS NULL")
         };
         format!(
             "(SELECT {destination} AS destination

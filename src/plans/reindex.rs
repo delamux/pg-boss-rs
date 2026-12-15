@@ -83,9 +83,10 @@ pub(crate) fn job_indexes(schema: &SchemaName) -> String {
 /// list an operator may run as another role.
 pub(crate) fn reindex_leftovers(schema: &SchemaName, any_owner: bool) -> String {
     let namespace = literal(schema.resolved());
-    let owner = match any_owner {
-        true => "",
-        false => "AND pg_has_role(current_user, i.relowner, 'USAGE')",
+    let owner = if any_owner {
+        ""
+    } else {
+        "AND pg_has_role(current_user, i.relowner, 'USAGE')"
     };
     format!(
         "SELECT i.relname
@@ -144,13 +145,14 @@ pub(crate) fn reindex_commands<'a>(
         .into_iter()
         .map(|name| reindex_index(schema, name))
         .collect();
-    match rebuilds.is_empty() {
-        true => Vec::new(),
-        false => leftovers
+    if rebuilds.is_empty() {
+        Vec::new()
+    } else {
+        leftovers
             .iter()
             .map(|name| drop_index_concurrently(schema, name))
             .chain(rebuilds)
-            .collect(),
+            .collect()
     }
 }
 

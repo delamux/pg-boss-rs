@@ -130,9 +130,10 @@ pub(crate) enum ScheduleExpression {
 impl ScheduleExpression {
     /// Reads `expression` as a recurrence rule when it looks like one, otherwise as cron.
     pub(crate) fn parse(expression: &str, timezone: TimeZone) -> Result<Self, Error> {
-        let kind = match is_rule(expression) {
-            true => ScheduleKind::Rrule,
-            false => ScheduleKind::Cron,
+        let kind = if is_rule(expression) {
+            ScheduleKind::Rrule
+        } else {
+            ScheduleKind::Cron
         };
         Self::stored(kind, expression, timezone)
     }

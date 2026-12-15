@@ -49,9 +49,10 @@ impl StopOptions {
     /// How long running work may still take: the timeout, or nothing for a stop that is not
     /// graceful.
     pub fn grace(&self) -> Duration {
-        match self.graceful {
-            true => self.timeout,
-            false => Duration::ZERO,
+        if self.graceful {
+            self.timeout
+        } else {
+            Duration::ZERO
         }
     }
 

@@ -139,12 +139,13 @@ pub(crate) fn command_index_name(command: &str) -> Option<String> {
     let index_keyword = keyword(0, "CREATE").then(|| skip_if(1, "UNIQUE"))?;
     let after_index =
         keyword(index_keyword, "INDEX").then(|| skip_if(index_keyword + 1, "CONCURRENTLY"))?;
-    let name_position = match keyword(after_index, "IF")
+    let name_position = if keyword(after_index, "IF")
         && keyword(after_index + 1, "NOT")
         && keyword(after_index + 2, "EXISTS")
     {
-        true => after_index + 3,
-        false => after_index,
+        after_index + 3
+    } else {
+        after_index
     };
     words
         .get(name_position)

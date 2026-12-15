@@ -106,9 +106,10 @@ impl PgBoss {
                 let (typed, rejected) = partition(jobs);
                 let ids: Vec<JobId> = typed.iter().map(|job| job.id()).collect();
                 let single = ids.len() == 1;
-                let accepted = match typed.is_empty() {
-                    true => Vec::new(),
-                    false => match handler(typed).await {
+                let accepted = if typed.is_empty() {
+                    Vec::new()
+                } else {
+                    match handler(typed).await {
                         Ok(output) => {
                             let output = serde_json::to_value(output)?;
                             let output = single.then_some(output).filter(|value| !value.is_null());
@@ -118,15 +119,16 @@ impl PgBoss {
                         }
                         Err(error) => {
                             let output = json!({"name": "Error", "message": error.to_string()});
-                            let settle = match is_permanent(error.as_ref()) {
-                                true => JobResult::dead_letter,
-                                false => JobResult::failed,
+                            let settle = if is_permanent(error.as_ref()) {
+                                JobResult::dead_letter
+                            } else {
+                                JobResult::failed
                             };
                             ids.into_iter()
                                 .map(|id| settle(id, Some(output.clone())))
                                 .collect()
                         }
-                    },
+                    }
                 };
                 let rejected = rejected
                     .into_iter()

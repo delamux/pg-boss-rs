@@ -198,12 +198,13 @@ async fn version(settings: &Settings) -> Result<Outcome, Failure> {
         Some(version) => {
             println!("Current schema version: {version}");
             println!("Latest schema version: {LATEST_VERSION}");
-            match version < LATEST_VERSION {
-                true => println!(
+            if version < LATEST_VERSION {
+                println!(
                     "Migrations pending: {}",
                     LATEST_VERSION - version
-                ),
-                false => println!("Schema is up to date"),
+                )
+            } else {
+                println!("Schema is up to date")
             }
         }
     }
@@ -424,9 +425,10 @@ async fn reindex(
         }
     };
     if indexes.is_empty() {
-        match force {
-            true => println!("No job indexes found in schema \"{schema}\""),
-            false => println!("No bloated indexes found in schema \"{schema}\""),
+        if force {
+            println!("No job indexes found in schema \"{schema}\"")
+        } else {
+            println!("No bloated indexes found in schema \"{schema}\"")
         }
         return Ok(Outcome::Success);
     }
@@ -516,12 +518,13 @@ async fn print_plan(invocation: &Invocation, plan: Plan) -> Result<Outcome, Fail
         }
         Plan::Migrate => {
             // A connection is optional: with one, the index builds fan out to the partitions too.
-            let partitions: Option<Vec<Partition>> = match settings.connection.is_some() {
-                true => Some(match admin(&settings).await {
+            let partitions: Option<Vec<Partition>> = if settings.connection.is_some() {
+                Some(match admin(&settings).await {
                     Ok(admin) => admin.partitions().await,
                     Err(_) => Vec::new(),
-                }),
-                false => None,
+                })
+            } else {
+                None
             };
             let from = plans::oldest_migratable();
             println!("-- SQL to migrate pg-boss (from version {from} to latest):");

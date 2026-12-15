@@ -78,9 +78,8 @@ pub(crate) fn xmin_horizon(sources: &[XminSource]) -> String {
             )
         })
         .collect();
-    let identity = match sources.contains(&XminSource::Backends) {
-        true => {
-            ",
+    let identity = if sources.contains(&XminSource::Backends) {
+        ",
       (SELECT to_jsonb(h) FROM (
         SELECT
           pid,
@@ -100,8 +99,8 @@ pub(crate) fn xmin_horizon(sources: &[XminSource]) -> String {
         WHERE backend_xmin IS NOT NULL AND xact_start IS NULL
           AND pid <> pg_backend_pid()) AS \"opaqueBackends\",
       current_setting('application_name') AS \"selfApplicationName\""
-        }
-        false => "",
+    } else {
+        ""
     };
     format!(
         "SELECT

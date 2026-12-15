@@ -200,9 +200,10 @@ pub(crate) fn insert_jobs_marked(
     upsert_by_key: bool,
 ) -> String {
     let queue = literal(name.as_str());
-    let (marker_column, marker_value) = match upsert_by_key {
-        true => (", upsert_by_key", ", true"),
-        false => ("", ""),
+    let (marker_column, marker_value) = if upsert_by_key {
+        (", upsert_by_key", ", true")
+    } else {
+        ("", "")
     };
     let values = job_insert_values(schema, &queue, "");
     let start_after = job_start_after(schema, "r");
@@ -225,9 +226,8 @@ pub(crate) fn insert_jobs_marked(
     ON CONFLICT DO NOTHING
     RETURNING id, start_after"
     );
-    match notify {
-        false => format!("WITH ins AS ({insert}) SELECT id FROM ins"),
-        true => format!(
+    if notify {
+        format!(
             "WITH ins AS ({insert}),
     notified AS (
       SELECT pg_notify({channel}, {payload})
@@ -238,7 +238,9 @@ pub(crate) fn insert_jobs_marked(
             channel = channel(schema),
             payload = super::notify::notify_payload(schema, &queue, "start_after"),
             due = super::notify::notify_due(schema, "start_after"),
-        ),
+        )
+    } else {
+        format!("WITH ins AS ({insert}) SELECT id FROM ins")
     }
 }
 
@@ -254,9 +256,10 @@ pub(crate) fn attempt_fence(param: u8) -> String {
 }
 
 fn fence_if(fenced: bool, param: u8) -> String {
-    match fenced {
-        true => attempt_fence(param),
-        false => String::new(),
+    if fenced {
+        attempt_fence(param)
+    } else {
+        String::new()
     }
 }
 
@@ -268,17 +271,18 @@ pub(crate) fn complete_jobs(
     include_queued: bool,
     fenced: bool,
 ) -> String {
-    let (blocked, pending, states) = match include_queued {
-        true => (
+    let (blocked, pending, states) = if include_queued {
+        (
             "false",
             "0",
             format!("state < {COMPLETED}"),
-        ),
-        false => (
+        )
+    } else {
+        (
             "blocked",
             "pending_dependencies",
             format!("state = {ACTIVE}"),
-        ),
+        )
     };
     let fence = fence_if(fenced, 4);
     format!(

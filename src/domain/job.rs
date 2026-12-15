@@ -288,9 +288,10 @@ impl CommandResponse {
     /// if it changed them all and none otherwise, since a short count cannot say which missed.
     pub(crate) fn landed(&self) -> Vec<JobId> {
         self.settled.clone().unwrap_or_else(|| {
-            match self.affected < u64::try_from(self.requested).unwrap_or(u64::MAX) {
-                true => Vec::new(),
-                false => self.jobs.clone(),
+            if self.affected < u64::try_from(self.requested).unwrap_or(u64::MAX) {
+                Vec::new()
+            } else {
+                self.jobs.clone()
             }
         })
     }

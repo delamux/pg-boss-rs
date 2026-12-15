@@ -114,12 +114,13 @@ fn unique_references(jobs: &[FlowJob]) -> Result<HashSet<&str>, Error> {
                 "every job needs a non-empty reference",
             ));
         }
-        match references.insert(job.reference.as_str()) {
-            true => Ok(()),
-            false => Err(invalid(format!(
+        if references.insert(job.reference.as_str()) {
+            Ok(())
+        } else {
+            Err(invalid(format!(
                 "duplicate reference {:?}",
                 job.reference
-            ))),
+            )))
         }
     })?;
     Ok(references)
@@ -133,11 +134,12 @@ fn check_parents(job: &FlowJob, references: &HashSet<&str>) -> Result<(), Error>
                 job.reference
             )));
         }
-        match references.contains(parent.as_str()) {
-            true => Ok(()),
-            false => Err(invalid(format!(
+        if references.contains(parent.as_str()) {
+            Ok(())
+        } else {
+            Err(invalid(format!(
                 "dependency {parent:?} is not in the flow"
-            ))),
+            )))
         }
     })
 }

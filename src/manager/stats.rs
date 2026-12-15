@@ -182,11 +182,12 @@ impl PgBoss {
             .fetch_optional::<ReadingRow>(&mut self.pool())
             .await?
             .ok_or_else(|| Error::QueueNotFound(name.to_string()))?;
-        let budget = match options.force {
-            true => QUEUE_STATS_FORCE_TTL,
-            false => QUEUE_STATS_CACHE_TTL
+        let budget = if options.force {
+            QUEUE_STATS_FORCE_TTL
+        } else {
+            QUEUE_STATS_CACHE_TTL
                 .max(self.settings().monitor_interval)
-                .max(self.settings().supervise_interval),
+                .max(self.settings().supervise_interval)
         };
         let fresh = cached
             .cache_age_ms

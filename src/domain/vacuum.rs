@@ -86,9 +86,10 @@ impl VacuumWatch {
                 self.evidence.remove(&row.name);
                 continue;
             }
-            match row.autovacuum_enabled {
-                true => vacuumed_over = true,
-                false => disabled_over = true,
+            if row.autovacuum_enabled {
+                vacuumed_over = true
+            } else {
+                disabled_over = true
             }
             let previous = self.evidence.insert(
                 row.name.clone(),

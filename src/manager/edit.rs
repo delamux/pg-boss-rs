@@ -170,39 +170,39 @@ impl PgBoss {
             changes,
         )
         .await?;
-        let result = match updated.is_empty() {
-            false => upserted(updated, 0),
-            true => {
-                let sql = insert_jobs_marked(
-                    self.schema(),
-                    queue.table(),
-                    queue.name(),
-                    queue.notify(),
-                    target.by_key(),
-                );
-                let mut payload = serde_json::Value::Array(vec![plan::job_update_payload(
-                    changes, target,
-                )]);
-                attach_carrier(&mut payload, carrier);
-                let inserted: Vec<JobId> = Statement::new(sql)
-                    .bind(payload.to_string())
-                    .fetch_scalars(&mut *connection)
-                    .await?;
-                match inserted.is_empty() {
-                    false => upserted(inserted, 1),
-                    true => upserted(
-                        run_update(
-                            &mut *connection,
-                            self.schema(),
-                            queue,
-                            target,
-                            changes,
-                        )
-                        .await?,
-                        0,
-                    ),
-                }
+        let result = if updated.is_empty() {
+            let sql = insert_jobs_marked(
+                self.schema(),
+                queue.table(),
+                queue.name(),
+                queue.notify(),
+                target.by_key(),
+            );
+            let mut payload = serde_json::Value::Array(vec![plan::job_update_payload(
+                changes, target,
+            )]);
+            attach_carrier(&mut payload, carrier);
+            let inserted: Vec<JobId> = Statement::new(sql)
+                .bind(payload.to_string())
+                .fetch_scalars(&mut *connection)
+                .await?;
+            if inserted.is_empty() {
+                upserted(
+                    run_update(
+                        &mut *connection,
+                        self.schema(),
+                        queue,
+                        target,
+                        changes,
+                    )
+                    .await?,
+                    0,
+                )
+            } else {
+                upserted(inserted, 1)
             }
+        } else {
+            upserted(updated, 0)
         };
         Ok(result)
     }

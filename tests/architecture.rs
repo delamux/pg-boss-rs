@@ -75,13 +75,15 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
     fs::read_dir(dir)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()))
         .map(|entry| entry.expect("directory entry").path())
-        .flat_map(|path| match path.is_dir() {
-            true => rust_files(&path),
-            false => path
-                .extension()
-                .filter(|extension| *extension == "rs")
-                .map(|_| vec![path.clone()])
-                .unwrap_or_default(),
+        .flat_map(|path| {
+            if path.is_dir() {
+                rust_files(&path)
+            } else {
+                path.extension()
+                    .filter(|extension| *extension == "rs")
+                    .map(|_| vec![path.clone()])
+                    .unwrap_or_default()
+            }
         })
         .collect()
 }
@@ -89,9 +91,10 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
 /// The code of a line: without a trailing `//` comment, and empty for a comment line.
 fn code_of(line: &str) -> &str {
     let trimmed = line.trim_start();
-    match trimmed.starts_with("//") || trimmed.starts_with('*') || trimmed.starts_with("/*") {
-        true => "",
-        false => line.split_once("//").map_or(line, |(code, _)| code),
+    if trimmed.starts_with("//") || trimmed.starts_with('*') || trimmed.starts_with("/*") {
+        ""
+    } else {
+        line.split_once("//").map_or(line, |(code, _)| code)
     }
 }
 

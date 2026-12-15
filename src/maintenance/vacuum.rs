@@ -79,9 +79,10 @@ pub(crate) async fn check(boss: &PgBoss) -> Result<(), Error> {
         let mut watch = boss.nurse().vacuum().locked();
         let diagnosis = watch.observe(&tables);
         let autovacuum = watch.autovacuum_warning(&diagnosis.unvacuumed).cloned();
-        let stuck = match watch.xmin_warned() {
-            true => Vec::new(),
-            false => diagnosis.stuck,
+        let stuck = if watch.xmin_warned() {
+            Vec::new()
+        } else {
+            diagnosis.stuck
         };
         (diagnosis.unvacuumed, stuck, autovacuum)
     };
@@ -233,9 +234,10 @@ async fn query_horizon(
     last_vacuum: Timestamp,
 ) -> Result<XminHorizon, Error> {
     let statement = Statement::new(plan::xmin_horizon(sources));
-    let statement = match sources.contains(&XminSource::Backends) {
-        true => statement.bind(last_vacuum),
-        false => statement,
+    let statement = if sources.contains(&XminSource::Backends) {
+        statement.bind(last_vacuum)
+    } else {
+        statement
     };
     let row = boss.pool().fetch_row(statement).await?;
     horizon_from(&row, sources)
@@ -253,23 +255,22 @@ fn horizon_from(row: &impl RowReader, sources: &[XminSource]) -> Result<XminHori
         .collect::<Result<Vec<_>, Error>>()?;
     let backends = sources.contains(&XminSource::Backends);
     let optional = |column: &str| -> Result<Option<Value>, Error> {
-        match backends {
-            true => row.get(column),
-            false => Ok(None),
-        }
+        if backends { row.get(column) } else { Ok(None) }
     };
     Ok(XminHorizon {
         ages,
         oldest_transaction_seconds: row.get(OLDEST_TRANSACTION_SECONDS)?,
         backend_holder: optional(BACKEND_HOLDER)?
             .and_then(|holder| serde_json::from_value(holder).ok()),
-        opaque_backends: match backends {
-            true => row.get::<Option<i64>>(OPAQUE_BACKENDS)?.unwrap_or_default(),
-            false => 0,
+        opaque_backends: if backends {
+            row.get::<Option<i64>>(OPAQUE_BACKENDS)?.unwrap_or_default()
+        } else {
+            0
         },
-        self_application_name: match backends {
-            true => row.get(SELF_APPLICATION_NAME)?,
-            false => None,
+        self_application_name: if backends {
+            row.get(SELF_APPLICATION_NAME)?
+        } else {
+            None
         },
     })
 }

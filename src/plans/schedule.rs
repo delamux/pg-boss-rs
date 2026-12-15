@@ -103,9 +103,8 @@ pub(crate) fn send_scheduled_jobs(
     let columns = job_recordset_columns("occurrence timestamptz, slot text, \"bridgeKey\" text, ");
     let start_after = job_start_after(schema, "r");
     let values = job_insert_values(schema, &queue, "");
-    let notified = match notify {
-        false => String::new(),
-        true => format!(
+    let notified = if notify {
+        format!(
             ",
     notified AS (
       SELECT pg_notify({channel}, CASE
@@ -116,11 +115,14 @@ pub(crate) fn send_scheduled_jobs(
       HAVING bool_or(start_after <= {schema}.job_now() + interval '30 seconds')
     )",
             channel = channel(schema)
-        ),
+        )
+    } else {
+        String::new()
     };
-    let notified_guard = match notify {
-        false => "",
-        true => "WHERE (SELECT count(*) FROM notified) >= 0",
+    let notified_guard = if notify {
+        "WHERE (SELECT count(*) FROM notified) >= 0"
+    } else {
+        ""
     };
     format!(
         "WITH claimed AS (

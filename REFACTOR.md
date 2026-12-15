@@ -324,11 +324,14 @@ Ground rules for every item:
 - Two hard-to-read combinator chains, `worker.rs:274` and `percentile()` in `queue_stats.rs:245`,
   should be named steps.
 
-### 6.2 `match` on `bool` — [ ] (house rule decision first)
+### 6.2 `match` on `bool` — [x]
 
 - About 60 sites use `match cond { true => .., false => .. }` to obey "no else".
 - **Decide:** keep it, or allow `then` / `then_some` / `bool::then` and `if let ... else` for
   guards. Apply the decision in one sweep.
+- **Decided (Tech Lead, 2026-12-15):** branch on a `bool` with `if`. All 70 sites were rewritten
+  in one mechanical sweep, and CLAUDE.md now says so. Guard clauses stay the first choice;
+  `if … else` is for picking a value.
 
 ### 6.3 Small things — [ ]
 

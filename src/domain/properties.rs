@@ -318,10 +318,7 @@ proptest! {
     fn send_options_need_a_singleton_slot_of_a_second(millis in 0u64..5_000, next in any::<bool>()) {
         let slot = Duration::from_millis(millis);
         let builder = SendOptions::builder();
-        let builder = match next {
-            true => builder.singleton_next_slot(slot),
-            false => builder.singleton(slot),
-        };
+        let builder = if next { builder.singleton_next_slot(slot) } else { builder.singleton(slot) };
         let result = builder.build();
         prop_assert_eq!(result.is_ok(), millis >= 1_000);
         if millis < 1_000 {

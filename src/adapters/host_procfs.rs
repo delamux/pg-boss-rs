@@ -177,15 +177,16 @@ fn resolve_cgroup(prefix: &str, cgroup: &str, mountinfo: Option<&str>) -> Option
     let mounts = mountinfo.map(parse_mountinfo).unwrap_or_else(|| {
         entries
             .iter()
-            .map(
-                |entry| match entry.controllers.is_empty() {
-                    true => Mount {
+            .map(|entry| {
+                if entry.controllers.is_empty() {
+                    Mount {
                         root: "/".into(),
                         mount_point: DEFAULT_CGROUP_ROOT.into(),
                         fs_type: CGROUP_V2.into(),
                         super_options: Vec::new(),
-                    },
-                    false => Mount {
+                    }
+                } else {
+                    Mount {
                         root: "/".into(),
                         mount_point: format!(
                             "{DEFAULT_CGROUP_ROOT}/{}",
@@ -193,9 +194,9 @@ fn resolve_cgroup(prefix: &str, cgroup: &str, mountinfo: Option<&str>) -> Option
                         ),
                         fs_type: CGROUP_V1.into(),
                         super_options: entry.controllers.clone(),
-                    },
-                },
-            )
+                    }
+                }
+            })
             .collect()
     });
     let v1 = |controller: &str| {
@@ -444,12 +445,13 @@ impl Sampler {
             return None;
         }
         let elapsed = periods - before_periods;
-        Some(match elapsed > 0.0 {
-            true => round(
+        Some(if elapsed > 0.0 {
+            round(
                 (throttled - before_throttled) / elapsed,
                 3,
-            ),
-            false => 0.0,
+            )
+        } else {
+            0.0
         })
     }
 

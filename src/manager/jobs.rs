@@ -193,15 +193,15 @@ impl PgBoss {
         // returned ids out of line with the jobs, and reading the jobs back could find a woken
         // worker already holding one. So every job gets its id here, as the database would.
         let watched = self.spy(&name).is_some();
-        let jobs: Vec<(Option<Value>, SendOptions)> = match watched {
-            true => jobs
-                .into_iter()
+        let jobs: Vec<(Option<Value>, SendOptions)> = if watched {
+            jobs.into_iter()
                 .map(|(data, mut options)| {
                     options.id.get_or_insert_with(JobId::random);
                     (data, options)
                 })
-                .collect(),
-            false => jobs,
+                .collect()
+        } else {
+            jobs
         };
         let sent: Option<HashMap<JobId, Option<Value>>> = watched.then(|| {
             jobs.iter()

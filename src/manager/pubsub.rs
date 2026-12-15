@@ -119,12 +119,13 @@ impl PgBoss {
                 Err(error) => failures.push((name, error.to_string())),
             }
         }
-        match failures.is_empty() {
-            true => Ok(()),
-            false => Err(Error::PublishFailed {
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::PublishFailed {
                 event: event.to_string(),
                 failures,
-            }),
+            })
         }
     }
 

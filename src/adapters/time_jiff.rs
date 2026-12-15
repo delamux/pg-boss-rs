@@ -123,12 +123,13 @@ fn rfc3339_parts(text: &str) -> Option<(String, SignedDuration)> {
         && digits_at(17..19);
     let seconds_end = 19;
     let has_fraction = byte_is(seconds_end, b".");
-    let fraction_digits = match has_fraction {
-        true => bytes[seconds_end + 1..]
+    let fraction_digits = if has_fraction {
+        bytes[seconds_end + 1..]
             .iter()
             .take_while(|b| b.is_ascii_digit())
-            .count(),
-        false => 0,
+            .count()
+    } else {
+        0
     };
     let fraction_end = match fraction_digits {
         0 => seconds_end,
@@ -149,12 +150,13 @@ fn rfc3339_parts(text: &str) -> Option<(String, SignedDuration)> {
             .zip(number_at(fraction_end + 4))
             .filter(|&(hours, minutes)| hours < 24 && minutes < SECONDS_PER_MINUTE)
             .map(|(hours, minutes)| hours * SECONDS_PER_HOUR + minutes * SECONDS_PER_MINUTE)
-            .map(
-                |seconds| match byte_is(fraction_end, b"-") {
-                    true => -seconds,
-                    false => seconds,
-                },
-            ),
+            .map(|seconds| {
+                if byte_is(fraction_end, b"-") {
+                    -seconds
+                } else {
+                    seconds
+                }
+            }),
         (false, false) => None,
     };
     let fraction_ok = !has_fraction || fraction_digits > 0;

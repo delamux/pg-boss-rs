@@ -57,8 +57,8 @@ impl<'a> FetchSql<'a> {
             queue,
             ..
         } = self;
-        match self.fetch.group_limited {
-            true => format!(
+        if self.fetch.group_limited {
+            format!(
                 "active_groups AS MATERIALIZED (
       SELECT COALESCE(jsonb_object_agg(group_id, running), '{{}}'::jsonb) AS counts
       FROM (
@@ -69,8 +69,9 @@ impl<'a> FetchSql<'a> {
       ) running_groups
     ),
     "
-            ),
-            false => String::new(),
+            )
+        } else {
+            String::new()
         }
     }
 
@@ -87,9 +88,10 @@ impl<'a> FetchSql<'a> {
     /// The conditions every waiting job the fetch may claim meets.
     fn base(&self, alias: &str) -> String {
         let Self { schema, queue, .. } = self;
-        let started = match self.fetch.ignore_start_after {
-            true => String::new(),
-            false => format!("\n        AND {alias}.start_after <= {schema}.job_now()"),
+        let started = if self.fetch.ignore_start_after {
+            String::new()
+        } else {
+            format!("\n        AND {alias}.start_after <= {schema}.job_now()")
         };
         format!(
             "{alias}.name = {queue}
@@ -160,25 +162,27 @@ impl<'a> FetchSql<'a> {
         let skipped = format!(
             "($5::text[] IS NULL OR {alias}.group_id IS NULL OR NOT {alias}.group_id = ANY($5))"
         );
-        match self.fetch.group_limited {
-            true => format!(
+        if self.fetch.group_limited {
+            format!(
                 "{skipped}
         AND ({alias}.group_id IS NULL OR {running} < {limit})",
                 running = Self::running(alias),
                 limit = Self::group_limit(alias)
-            ),
-            false => skipped,
+            )
+        } else {
+            skipped
         }
     }
 
     /// The columns `next` selects for the claim.
     fn next_columns(&self) -> String {
-        let running = match self.fetch.group_limited {
-            true => format!(
+        let running = if self.fetch.group_limited {
+            format!(
                 ", j.group_tier, {} AS group_running",
                 Self::running("j")
-            ),
-            false => String::new(),
+            )
+        } else {
+            String::new()
         };
         format!("j.id, j.singleton_key, j.group_id, j.priority, j.created_on{running}")
     }
@@ -196,18 +200,18 @@ impl<'a> FetchSql<'a> {
             self.fetch.policy,
             QueuePolicy::Singleton | QueuePolicy::Stately
         );
-        let rank = match one_per_key {
-            true => {
-                "row_number() OVER (PARTITION BY singleton_key ORDER BY priority DESC, created_on)"
-            }
-            false => "1",
+        let rank = if one_per_key {
+            "row_number() OVER (PARTITION BY singleton_key ORDER BY priority DESC, created_on)"
+        } else {
+            "1"
         };
-        let (group_rank, group_check) = match self.fetch.group_limited {
-            true => (
+        let (group_rank, group_check) = if self.fetch.group_limited {
+            (
                 ", row_number() OVER (PARTITION BY group_id ORDER BY priority DESC, created_on) AS group_rank, group_running, group_tier",
                 "AND (j.group_id IS NULL OR ranked.group_running + ranked.group_rank <= COALESCE(($4::text::jsonb ->> ranked.group_tier)::int, $3::int))",
-            ),
-            false => ("", ""),
+            )
+        } else {
+            ("", "")
         };
         let columns = [
             Some(JOB_COLUMNS),

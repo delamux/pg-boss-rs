@@ -203,15 +203,14 @@ impl PgBoss {
 
     /// One start attempt, `attempt` counted from 1.
     async fn start_once(&self, attempt: u32) -> Result<Option<i32>, Error> {
-        let previous = match self.inner.settings.migrate {
-            true => {
-                let setup = contractor::Setup {
-                    create_schema: self.inner.settings.create_schema,
-                    allow_case_variant: self.inner.settings.allow_schema_case_variant,
-                };
-                contractor::start(self.db(), self.schema(), setup).await?
-            }
-            false => contractor::assert_installed(self.db(), self.schema()).await?,
+        let previous = if self.inner.settings.migrate {
+            let setup = contractor::Setup {
+                create_schema: self.inner.settings.create_schema,
+                allow_case_variant: self.inner.settings.allow_schema_case_variant,
+            };
+            contractor::start(self.db(), self.schema(), setup).await?
+        } else {
+            contractor::assert_installed(self.db(), self.schema()).await?
         };
         self.warn_if_schema_newer(previous);
         if self.inner.telemetry.enabled() {

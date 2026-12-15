@@ -88,9 +88,10 @@ impl PgBoss {
             );
         }
         let bound = timeout.unwrap_or(expiration + ROLLBACK_MARGIN);
-        let setting = match bound.is_zero() {
-            true => None,
-            false => self.transaction_timeout_setting().await?,
+        let setting = if bound.is_zero() {
+            None
+        } else {
+            self.transaction_timeout_setting().await?
         };
         let attempts = JobRefs::from(&jobs);
         let ids = attempts.ids();
@@ -171,12 +172,13 @@ impl PgBoss {
         jobs: &JobRefs,
     ) -> Result<Option<SessionId>, Error> {
         let ids = jobs.ids();
-        match self.with_handler_batches(|batches| batches.claims_any(&ids)) {
-            true => Statement::new(SESSION_ID)
+        if self.with_handler_batches(|batches| batches.claims_any(&ids)) {
+            Statement::new(SESSION_ID)
                 .fetch_scalar::<i32>(connection)
                 .await
-                .map(|pid| Some(SessionId::from(pid))),
-            false => Ok(None),
+                .map(|pid| Some(SessionId::from(pid)))
+        } else {
+            Ok(None)
         }
     }
 

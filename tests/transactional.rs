@@ -6,13 +6,8 @@ use pg_boss::{JobState, PgBoss, QueueOptions, SendOptions, WorkOptions};
 use serde_json::{Value, json};
 
 async fn boss_with_queue(schema: &str) -> PgBoss {
-    let boss = common::fresh_boss(schema).await;
-    boss.create_queue(
-        "q",
-        QueueOptions::builder().retry_limit(0).build().unwrap(),
-    )
-    .await
-    .unwrap();
+    let options = QueueOptions::builder().retry_limit(0).build().unwrap();
+    let boss = common::boss_with_queue_options(schema, options).await;
     common::execute(
         &common::pool().await,
         format!("CREATE TABLE {schema}.ledger (note text NOT NULL)"),

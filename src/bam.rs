@@ -8,7 +8,7 @@ use crate::{
     claim_timer::{self, Anchor},
     db::{Database, Db, Statement, from_row},
     domain::{BAM_CLAIM_LOCK, BamId, BamStatus, SchemaName, Timestamp},
-    events::{BamEvent, Event},
+    events::{BamEvent, Event, EventSource},
     plans::migrations::{self, bam as plan},
 };
 
@@ -295,7 +295,7 @@ pub(crate) fn spawn(boss: PgBoss) -> crate::rt::Task<()> {
     let interval = boss.settings().bam_interval;
     claim_timer::spawn(
         boss,
-        "bam",
+        EventSource::Bam,
         interval,
         Duration::ZERO,
         |boss| async move { run_pending(&boss).await },

@@ -2,25 +2,8 @@ mod common;
 
 use std::time::Duration;
 
-use pg_boss::{
-    Event, EventStream, EventStreamError, FlowJob, QueueOptions, SendOptions, WorkOptions,
-    WorkerState,
-};
+use pg_boss::{Event, FlowJob, QueueOptions, SendOptions, WorkOptions, WorkerState};
 use serde_json::Value;
-
-async fn next_matching(events: &mut EventStream, wanted: impl Fn(&Event) -> bool) -> Event {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            match events.recv().await {
-                Ok(event) if wanted(&event) => return event,
-                Ok(_) | Err(EventStreamError::Lagged(_)) => continue,
-                Err(error) => panic!("event stream ended: {error}"),
-            }
-        }
-    })
-    .await
-    .expect("event did not arrive")
-}
 
 #[tokio::test]
 async fn reports_work_in_progress_and_the_stop() {
@@ -41,7 +24,7 @@ async fn reports_work_in_progress_and_the_stop() {
         .unwrap();
     boss.send("q", None, SendOptions::default()).await.unwrap();
 
-    let Event::Wip(wip) = next_matching(&mut events, |event| {
+    let Event::Wip(wip) = common::next_matching(&mut events, |event| {
         matches!(event, Event::Wip(_))
     })
     .await
@@ -67,7 +50,7 @@ async fn reports_work_in_progress_and_the_stop() {
     .await;
 
     boss.stop().await.unwrap();
-    next_matching(&mut events, |event| {
+    common::next_matching(&mut events, |event| {
         *event == Event::Stopped
     })
     .await;
@@ -96,7 +79,7 @@ async fn reports_flow_resolution() {
     boss.fetch("a", Default::default()).await.unwrap();
     boss.complete("a", &[ids["first"]], None).await.unwrap();
     boss.resolve_flow().await.unwrap();
-    let event = next_matching(&mut events, |event| {
+    let event = common::next_matching(&mut events, |event| {
         matches!(event, Event::Flow { .. })
     })
     .await;

@@ -2,10 +2,7 @@ use crate::{
     Error, PgBoss,
     adapters::sql::{self, PgConnection},
     db::{Db, Statement},
-    domain::{
-        FindJobs, JobDetails, JobId, JobTarget, JobUpdate, Queue, QueuePolicy, Timestamp,
-        UpsertResult,
-    },
+    domain::{FindJobs, JobDetails, JobId, JobTarget, JobUpdate, Queue, Timestamp, UpsertResult},
     plans::{
         jobs::{DETAIL_COLUMNS, JOB_COLUMNS, insert_jobs_marked},
         update as plan,
@@ -53,8 +50,8 @@ impl PgBoss {
             changes,
         )
         .await?;
-        if !ids.is_empty() && db.autocommits() {
-            self.wake_workers(queue.name());
+        if !ids.is_empty() {
+            self.wake_workers_after(db, queue.name());
         }
         Ok(ids)
     }
@@ -79,12 +76,7 @@ impl PgBoss {
         connection: Option<&mut PgConnection>,
     ) -> Result<UpsertResult, Error> {
         let queue = self.queue_for(name).await?;
-        if queue.policy() == QueuePolicy::KeyStrictFifo && !target.by_key() {
-            return Err(Error::InvalidOption {
-                option: "singleton_key",
-                rule: "required by key_strict_fifo queues",
-            });
-        }
+        queue.policy().check_singleton_key(target.singleton_key())?;
         self.telemetry()
             .send(
                 Operation::Upsert,
@@ -235,9 +227,7 @@ impl PgBoss {
         .bind(ids)
         .execute(db)
         .await?;
-        if db.autocommits() {
-            self.wake_workers(queue.name());
-        }
+        self.wake_workers_after(db, queue.name());
         Ok(())
     }
 

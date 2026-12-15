@@ -17,6 +17,7 @@ use crate::{
             RACE_JITTER, RACE_RETRIES, WindowStatus, window_size,
         },
     },
+    events::EventSource,
     plans::{
         fetch::{
             Fetch, GroupHop, HOP_CURSOR, WINDOW_FILTERED, WINDOW_INDEX_READY, WINDOW_LOCKED,
@@ -253,7 +254,7 @@ impl PgBoss {
             // The window's claims have committed: hand them out and report the error, rather
             // than strand them active with no worker until they expire.
             Err(error) if !first.is_empty() => {
-                self.event_bus().error("fetch", &error);
+                self.event_bus().error(EventSource::Fetch, &error);
                 Ok(first)
             }
             Err(error) => Err(error),
@@ -495,9 +496,7 @@ impl PgBoss {
             .execute(db)
             .await?;
         }
-        if db.autocommits() {
-            self.wake_workers(queue.name());
-        }
+        self.wake_workers_after(db, queue.name());
         Ok(())
     }
 }

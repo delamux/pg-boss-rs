@@ -6,14 +6,8 @@ use pg_boss::{FlowJob, PgBoss, QueueOptions, SendOptions, WorkOptions};
 use serde_json::{Value, json};
 
 async fn boss_with_queue(schema: &str) -> PgBoss {
-    let boss = common::fresh_boss(schema).await;
-    boss.create_queue(
-        "q",
-        QueueOptions::builder().retry_limit(0).build().unwrap(),
-    )
-    .await
-    .unwrap();
-    boss
+    let options = QueueOptions::builder().retry_limit(0).build().unwrap();
+    common::boss_with_queue_options(schema, options).await
 }
 
 fn slow_polling() -> WorkOptions {

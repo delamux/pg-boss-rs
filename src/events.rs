@@ -18,13 +18,63 @@ const CAPACITY: usize = 256;
 /// Least time between two work-in-progress events.
 pub(crate) const WIP_EVERY: Duration = Duration::from_secs(2);
 
+/// The background task an [`Event::Error`] names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EventSource {
+    Bam,
+    Cron,
+    Fetch,
+    Flow,
+    Lease,
+    Notify,
+    QueueCache,
+    Registrar,
+    Reindex,
+    Supervise,
+    Worker,
+}
+
+impl EventSource {
+    #[cfg(test)]
+    const ALL: [EventSource; 11] = [
+        EventSource::Bam,
+        EventSource::Cron,
+        EventSource::Fetch,
+        EventSource::Flow,
+        EventSource::Lease,
+        EventSource::Notify,
+        EventSource::QueueCache,
+        EventSource::Registrar,
+        EventSource::Reindex,
+        EventSource::Supervise,
+        EventSource::Worker,
+    ];
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            EventSource::Bam => "bam",
+            EventSource::Cron => "cron",
+            EventSource::Fetch => "fetch",
+            EventSource::Flow => "flow",
+            EventSource::Lease => "lease",
+            EventSource::Notify => "notify",
+            EventSource::QueueCache => "queue_cache",
+            EventSource::Registrar => "registrar",
+            EventSource::Reindex => "reindex",
+            EventSource::Supervise => "supervise",
+            EventSource::Worker => "worker",
+        }
+    }
+}
+
 /// Something a client did or ran into, as [`crate::PgBoss::events`] streams it.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Event {
     /// A background task failed; it carries on and tries again later.
     Error {
-        /// The task: supervise, cron, flow, bam, notify, worker or registrar.
+        /// The task: `bam`, `cron`, `fetch`, `flow`, `lease`, `notify`, `queue_cache`,
+        /// `registrar`, `reindex`, `supervise` or `worker`.
         source: &'static str,
         /// What went wrong.
         message: String,
@@ -205,7 +255,8 @@ impl EventBus {
     }
 
     /// Logs and emits a background failure.
-    pub(crate) fn error(&self, source: &'static str, error: &dyn std::fmt::Display) {
+    pub(crate) fn error(&self, source: EventSource, error: &dyn std::fmt::Display) {
+        let source = source.as_str();
         tracing::error!(%error, source, "background task failed");
         self.emit(Event::Error {
             source,
@@ -284,5 +335,34 @@ impl EventBus {
         if due {
             self.emit(Event::Wip(wip));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_sources_keep_the_names_subscribers_match_on() {
+        let names: Vec<&str> = EventSource::ALL
+            .into_iter()
+            .map(EventSource::as_str)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "bam",
+                "cron",
+                "fetch",
+                "flow",
+                "lease",
+                "notify",
+                "queue_cache",
+                "registrar",
+                "reindex",
+                "supervise",
+                "worker"
+            ]
+        );
     }
 }

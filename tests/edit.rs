@@ -3,21 +3,9 @@ mod common;
 use std::time::Duration;
 
 use pg_boss::{
-    FetchOptions, FindJobs, JobState, JobTarget, JobUpdate, KeyMatch, PgBoss, QueueOptions,
-    SendOptions, StartAfter,
+    FetchOptions, FindJobs, JobState, JobTarget, JobUpdate, KeyMatch, SendOptions, StartAfter,
 };
 use serde_json::json;
-
-async fn boss_with_queue(schema: &str) -> PgBoss {
-    let boss = common::fresh_boss(schema).await;
-    boss.create_queue(
-        "q",
-        QueueOptions::builder().build().unwrap(),
-    )
-    .await
-    .unwrap();
-    boss
-}
 
 fn keyed(key: &str) -> SendOptions {
     SendOptions::builder().singleton_key(key).build().unwrap()
@@ -25,7 +13,7 @@ fn keyed(key: &str) -> SendOptions {
 
 #[tokio::test]
 async fn updates_a_waiting_job_by_id() {
-    let boss = boss_with_queue("edit_by_id").await;
+    let boss = common::boss_with_queue("edit_by_id").await;
     let id = boss
         .send(
             "q",
@@ -53,7 +41,7 @@ async fn updates_a_waiting_job_by_id() {
 
 #[tokio::test]
 async fn leaves_started_jobs_alone() {
-    let boss = boss_with_queue("edit_started").await;
+    let boss = common::boss_with_queue("edit_started").await;
     let id = boss
         .send("q", None, SendOptions::default())
         .await
@@ -71,7 +59,7 @@ async fn leaves_started_jobs_alone() {
 
 #[tokio::test]
 async fn targets_the_newest_oldest_or_all_jobs_of_a_key() {
-    let boss = boss_with_queue("edit_by_key").await;
+    let boss = common::boss_with_queue("edit_by_key").await;
     let first = boss.send("q", None, keyed("k")).await.unwrap().unwrap();
     let second = boss.send("q", None, keyed("k")).await.unwrap().unwrap();
     let bump = || JobUpdate::builder().priority(3).build().unwrap();
@@ -93,7 +81,7 @@ async fn targets_the_newest_oldest_or_all_jobs_of_a_key() {
 
 #[tokio::test]
 async fn moving_the_start_moves_the_retention_window() {
-    let boss = boss_with_queue("edit_start").await;
+    let boss = common::boss_with_queue("edit_start").await;
     let id = boss
         .send("q", None, SendOptions::default())
         .await
@@ -118,7 +106,7 @@ async fn moving_the_start_moves_the_retention_window() {
 
 #[tokio::test]
 async fn upsert_inserts_then_updates() {
-    let boss = boss_with_queue("edit_upsert").await;
+    let boss = common::boss_with_queue("edit_upsert").await;
     let changes = || JobUpdate::builder().data(json!({"n": 1})).build().unwrap();
     let first = boss
         .upsert("q", JobTarget::key("k"), changes())
@@ -144,7 +132,7 @@ async fn upsert_inserts_then_updates() {
 
 #[tokio::test]
 async fn restore_returns_a_fetched_job_to_the_queue() {
-    let boss = boss_with_queue("edit_restore").await;
+    let boss = common::boss_with_queue("edit_restore").await;
     let id = boss
         .send("q", None, SendOptions::default())
         .await
@@ -161,7 +149,7 @@ async fn restore_returns_a_fetched_job_to_the_queue() {
 
 #[tokio::test]
 async fn finds_jobs_by_key_data_and_page() {
-    let boss = boss_with_queue("edit_find").await;
+    let boss = common::boss_with_queue("edit_find").await;
     let a = boss
         .send(
             "q",

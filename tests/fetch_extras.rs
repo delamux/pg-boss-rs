@@ -20,14 +20,6 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// More than a group window reads for a batch of one.
 const BACKLOG: usize = 600;
 
-async fn boss_with_queue(schema: &str) -> PgBoss {
-    let boss = common::fresh_boss(schema).await;
-    boss.create_queue("q", QueueOptions::default())
-        .await
-        .unwrap();
-    boss
-}
-
 fn in_group(id: &str) -> SendOptions {
     SendOptions::builder()
         .group(JobGroup::new(id))
@@ -59,7 +51,7 @@ async fn backlog_then_other_group(boss: &PgBoss) {
 
 #[tokio::test]
 async fn a_skipped_backlog_past_the_window_does_not_hide_other_groups() {
-    let boss = boss_with_queue("fx_hop_ignore").await;
+    let boss = common::boss_with_queue("fx_hop_ignore").await;
     backlog_then_other_group(&boss).await;
     let options = FetchOptions::builder()
         .batch_size(1)
@@ -74,7 +66,7 @@ async fn a_skipped_backlog_past_the_window_does_not_hide_other_groups() {
 
 #[tokio::test]
 async fn a_full_group_past_the_window_does_not_hide_other_groups() {
-    let boss = boss_with_queue("fx_hop_limit").await;
+    let boss = common::boss_with_queue("fx_hop_limit").await;
     backlog_then_other_group(&boss).await;
     let limited = || {
         FetchOptions::builder()
@@ -107,7 +99,7 @@ async fn a_full_group_past_the_window_does_not_hide_other_groups() {
 
 #[tokio::test]
 async fn racing_fetches_never_run_a_group_past_its_limit() {
-    let boss = boss_with_queue("fx_race").await;
+    let boss = common::boss_with_queue("fx_race").await;
     boss.insert(
         "q",
         (0..20).map(|_| (None, in_group("solo"))),
@@ -148,7 +140,7 @@ async fn futures_sum(tasks: impl Iterator<Item = tokio::task::JoinHandle<usize>>
 
 #[tokio::test]
 async fn a_detailed_worker_gets_every_stored_field() {
-    let boss = boss_with_queue("fx_detailed").await;
+    let boss = common::boss_with_queue("fx_detailed").await;
     let options = SendOptions::builder().priority(7).build().unwrap();
     boss.send("q", json!({ "x": 1 }), options).await.unwrap();
     let seen = Arc::new(std::sync::Mutex::new(None));
@@ -189,7 +181,7 @@ async fn a_detailed_worker_gets_every_stored_field() {
 
 #[tokio::test]
 async fn off_work_without_waiting_returns_while_the_handler_runs() {
-    let boss = boss_with_queue("fx_off_nowait").await;
+    let boss = common::boss_with_queue("fx_off_nowait").await;
     boss.send("q", None, SendOptions::default()).await.unwrap();
     let started = Arc::new(AtomicBool::new(false));
     let flag = started.clone();
@@ -232,7 +224,7 @@ async fn off_work_without_waiting_returns_while_the_handler_runs() {
 
 #[tokio::test]
 async fn notify_worker_by_id_wakes_that_worker() {
-    let boss = boss_with_queue("fx_notify_id").await;
+    let boss = common::boss_with_queue("fx_notify_id").await;
     let handled = Arc::new(AtomicUsize::new(0));
     let count = handled.clone();
     let id = boss
@@ -267,7 +259,7 @@ async fn notify_worker_by_id_wakes_that_worker() {
 
 #[tokio::test]
 async fn get_queues_by_name_returns_only_those_named() {
-    let boss = boss_with_queue("fx_queues_named").await;
+    let boss = common::boss_with_queue("fx_queues_named").await;
     for name in ["a", "b"] {
         boss.create_queue(name, QueueOptions::default())
             .await

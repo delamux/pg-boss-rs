@@ -10,6 +10,7 @@ use std::{future::Future, time::Duration};
 
 use crate::{
     Error, PgBoss,
+    events::EventSource,
     rt::{self, Instant, Task},
 };
 
@@ -38,7 +39,7 @@ impl Anchor {
 /// reported on the event bus as `source`.
 pub(crate) fn spawn<F, Fut>(
     boss: PgBoss,
-    source: &'static str,
+    source: EventSource,
     interval: Duration,
     first: Duration,
     pass: F,

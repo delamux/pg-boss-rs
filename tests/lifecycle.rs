@@ -5,28 +5,14 @@ mod common;
 use std::{num::NonZeroU32, time::Duration};
 
 use pg_boss::{
-    Event, EventStream, EventStreamError, JobTarget, JobUpdate, PgBoss, QueueOptions, SendOptions,
-    StartAfter, StartOptions, WorkOptions,
+    Event, JobTarget, JobUpdate, PgBoss, QueueOptions, SendOptions, StartAfter, StartOptions,
+    WorkOptions,
 };
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
 
 /// The schema version this crate installs.
 const RELEASE_SCHEMA_VERSION: i64 = 49;
-
-async fn next_matching(events: &mut EventStream, wanted: impl Fn(&Event) -> bool) -> Event {
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            match events.recv().await {
-                Ok(event) if wanted(&event) => return event,
-                Ok(_) | Err(EventStreamError::Lagged(_)) => continue,
-                Err(error) => panic!("event stream ended: {error}"),
-            }
-        }
-    })
-    .await
-    .expect("event did not arrive")
-}
 
 fn is_warning(event: &Event, wanted: &str) -> bool {
     matches!(event, Event::Warning { kind, .. } if kind == wanted)
@@ -63,7 +49,7 @@ async fn reports_how_many_attempts_the_listener_took() {
     let mut events = boss.events();
     boss.start().await.unwrap();
 
-    let event = next_matching(&mut events, |event| {
+    let event = common::next_matching(&mut events, |event| {
         matches!(event, Event::Listening { .. })
     })
     .await;
@@ -94,7 +80,7 @@ async fn updating_a_deferred_job_to_now_wakes_a_listening_worker() {
         )
         .await
         .unwrap();
-    next_matching(&mut events, |event| {
+    common::next_matching(&mut events, |event| {
         matches!(event, Event::Listening { .. })
     })
     .await;
@@ -233,7 +219,7 @@ async fn a_newer_schema_in_the_database_raises_a_warning() {
         previous,
         Some(RELEASE_SCHEMA_VERSION as i32 + 1)
     );
-    let Event::Warning { data, .. } = next_matching(&mut events, |event| {
+    let Event::Warning { data, .. } = common::next_matching(&mut events, |event| {
         is_warning(event, "schema_newer")
     })
     .await
@@ -283,7 +269,7 @@ async fn stop_interrupts_a_start_waiting_to_try_again() {
                 .await
         }
     });
-    next_matching(&mut events, |event| {
+    common::next_matching(&mut events, |event| {
         is_warning(event, "start_retry")
     })
     .await;
@@ -318,7 +304,7 @@ async fn warning_events_carry_the_data_a_persisted_warning_keeps() {
 
     boss.supervise().await.unwrap();
 
-    let Event::Warning { data, .. } = next_matching(&mut events, |event| {
+    let Event::Warning { data, .. } = common::next_matching(&mut events, |event| {
         is_warning(event, "queue_backlog")
     })
     .await

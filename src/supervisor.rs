@@ -8,6 +8,7 @@ use crate::{
     claim_timer::{self, Anchor},
     db::Statement,
     domain::{JobId, Queue, SuperviseOptions, Timestamp, WarningType},
+    events::EventSource,
     plans::{
         queue::reduce_retained_count,
         stats::{
@@ -41,7 +42,7 @@ pub(crate) fn spawn(boss: PgBoss) -> Task<()> {
     let every = boss.settings().supervise_interval;
     claim_timer::spawn(
         boss,
-        "supervise",
+        EventSource::Supervise,
         every,
         std::time::Duration::ZERO,
         move |boss| async move { Ok(background_pass(&boss, every).await) },
@@ -55,17 +56,17 @@ async fn background_pass(boss: &PgBoss, every: std::time::Duration) -> Option<An
     let queues = boss
         .get_queues()
         .await
-        .inspect_err(|error| boss.event_bus().error("supervise", error))
+        .inspect_err(|error| boss.event_bus().error(EventSource::Supervise, error))
         .ok()?;
     let anchor = supervise_anchored(boss, &queues, every)
         .await
-        .inspect_err(|error| boss.event_bus().error("supervise", error))
+        .inspect_err(|error| boss.event_bus().error(EventSource::Supervise, error))
         .ok()
         .flatten();
     let tables = tables_of(&queues);
     let reindex = crate::nurse::configured_options(boss);
     if let Err(error) = crate::nurse::run(boss, reindex, tables.as_deref()).await {
-        boss.event_bus().error("reindex", &error);
+        boss.event_bus().error(EventSource::Reindex, &error);
     }
     anchor
 }

@@ -14,7 +14,7 @@ use crate::{
         QueueName, Settlement, Timestamp, TokenBucket, WarningType, WorkOptions, WorkerId,
         group_fetch::Claimed, is_permanent,
     },
-    events::WorkerState,
+    events::{EventSource, WorkerState},
     rows::{JobDetailsRow, JobRow},
     rt::{self, Instant, Notify, Task, watch},
     signal::{BatchSignal, CancelReason, JobSignal},
@@ -397,7 +397,7 @@ impl<T: Fetched> Worker<T> {
                     count
                 }
                 Err(error) => {
-                    self.boss.event_bus().error("worker", &error);
+                    self.boss.event_bus().error(EventSource::Worker, &error);
                     0
                 }
             };
@@ -426,7 +426,7 @@ impl<T: Fetched> Worker<T> {
                     .next_deferred_delay(&self.name)
                     .await
                     .unwrap_or_else(|error| {
-                        events.error("worker", &error);
+                        events.error(EventSource::Worker, &error);
                         None
                     }),
                 false => None,
@@ -562,7 +562,7 @@ impl<T: Fetched> Worker<T> {
         let (settled, failures) = span.wrap(settling).await;
         span.finish(outcome_error.clone());
         if let Err(error) = settled {
-            self.boss.event_bus().error("worker", &error);
+            self.boss.event_bus().error(EventSource::Worker, &error);
         }
         {
             let mut held = self.in_flight.locked();
@@ -657,7 +657,7 @@ impl<T: Fetched> Worker<T> {
                             .for_each(|(_, signal)| signal.cancel(CancelReason::ClaimLost));
                     }
                     // A heartbeat that could not run says nothing about the claims.
-                    Err(error) => boss.event_bus().error("worker", &error),
+                    Err(error) => boss.event_bus().error(EventSource::Worker, &error),
                 }
             }
         })

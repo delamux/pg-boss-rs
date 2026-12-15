@@ -11,6 +11,7 @@ use crate::{
         SchedulePrecision, Sending, Timestamp, WarningType, claim_retry_delay, due_occurrences,
         next_slot_payload, occurrence_key, throttle_slot,
     },
+    events::EventSource,
     manager::{job_from_options, scheduled_job},
     plans::{jobs::insert_jobs, schedule as plan},
     rt::{self, Instant, Task},
@@ -32,7 +33,7 @@ pub(crate) fn spawn(boss: PgBoss) -> Task<()> {
     let interval = boss.settings().cron_interval;
     claim_timer::spawn(
         boss,
-        "cron",
+        EventSource::Cron,
         interval,
         Duration::ZERO,
         |boss| async move {
@@ -70,7 +71,7 @@ impl CronClaim {
 async fn hold_lease(boss: &PgBoss, claim: &CronClaim) {
     let mut schedules = match boss.second_precision_schedules().await {
         Ok(schedules) => schedules,
-        Err(error) => return boss.event_bus().error("cron", &error),
+        Err(error) => return boss.event_bus().error(EventSource::Cron, &error),
     };
     let mut shutdown = boss.shutdown_signal();
     let mut next = Instant::now() + SECOND;
@@ -139,7 +140,7 @@ pub(crate) fn spawn_clock_monitor(boss: PgBoss) -> Task<()> {
     rt::spawn(async move {
         while !*shutdown.borrow() {
             if let Err(error) = check_clock(&boss).await {
-                boss.event_bus().error("cron", &error);
+                boss.event_bus().error(EventSource::Cron, &error);
             }
             rt::nap(every, &mut shutdown).await;
         }
@@ -193,7 +194,7 @@ async fn cron_pass(boss: &PgBoss) -> Result<CronClaim, Error> {
         if !boss.is_stopped()
             && let Err(error) = drain_send_it(boss).await
         {
-            boss.event_bus().error("cron", &error);
+            boss.event_bus().error(EventSource::Cron, &error);
         }
     }
     Ok(claim)
@@ -441,7 +442,7 @@ async fn drain_send_it(boss: &PgBoss) -> Result<(), Error> {
                     }
                 }
                 Ok(None) => {}
-                Err(error) => boss.event_bus().error("cron", &error),
+                Err(error) => boss.event_bus().error(EventSource::Cron, &error),
             }
         }
         let ids: Vec<JobId> = jobs.iter().map(|job| job.id()).collect();

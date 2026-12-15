@@ -42,6 +42,17 @@ impl QueuePolicy {
             QueuePolicy::KeyStrictFifo => "key_strict_fifo",
         }
     }
+
+    /// Fails when this policy orders jobs by singleton key and `key` is none.
+    pub(crate) fn check_singleton_key(self, key: Option<&str>) -> Result<(), Error> {
+        match self == QueuePolicy::KeyStrictFifo && key.is_none() {
+            true => Err(Error::InvalidOption {
+                option: "singleton_key",
+                rule: "required by key_strict_fifo queues",
+            }),
+            false => Ok(()),
+        }
+    }
 }
 
 impl FromStr for QueuePolicy {
@@ -64,6 +75,23 @@ impl fmt::Display for QueuePolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_key_strict_fifo_queues_need_a_singleton_key_on_every_job() {
+        assert!(matches!(
+            QueuePolicy::KeyStrictFifo.check_singleton_key(None),
+            Err(Error::InvalidOption {
+                option: "singleton_key",
+                ..
+            })
+        ));
+        assert!(
+            QueuePolicy::KeyStrictFifo
+                .check_singleton_key(Some("k"))
+                .is_ok()
+        );
+        assert!(QueuePolicy::Standard.check_singleton_key(None).is_ok());
+    }
 
     #[test]
     fn round_trips_every_policy_through_its_text() {

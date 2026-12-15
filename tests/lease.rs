@@ -8,8 +8,6 @@ use pg_boss::{FetchOptions, JobId, JobState, PgBoss, QueueOptions, SendOptions};
 use serde::Deserialize;
 use serde_json::json;
 
-const PATIENCE: Duration = Duration::from_secs(5);
-
 async fn boss_with_job(schema: &str) -> (PgBoss, JobId) {
     let boss = common::fresh_boss(schema).await;
     let options = QueueOptions::builder()
@@ -32,13 +30,6 @@ async fn boss_with_job(schema: &str) -> (PgBoss, JobId) {
 
 async fn state(boss: &PgBoss, id: JobId) -> JobState {
     boss.get_job_by_id("q", id).await.unwrap().unwrap().state()
-}
-
-async fn reaches(boss: &PgBoss, id: JobId, wanted: JobState) -> bool {
-    common::eventually(PATIENCE, || async {
-        state(boss, id).await == wanted
-    })
-    .await
 }
 
 #[tokio::test]
@@ -88,7 +79,7 @@ async fn a_lease_dropped_unsettled_fails_its_job_at_once() {
     let (boss, id) = boss_with_job("lease_dropped").await;
     let leases = boss.lease("q", FetchOptions::default()).await.unwrap();
     drop(leases);
-    assert!(reaches(&boss, id, JobState::Retry).await);
+    assert!(common::reaches(&boss, id, JobState::Retry).await);
     let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output().and_then(|output| output.get("name")),
@@ -176,7 +167,7 @@ async fn a_typed_lease_dropped_unsettled_fails_its_job_at_once() {
     let (boss, id) = boss_with_job("lease_typed_dropped").await;
     let counts = boss.queue::<Count>("q").unwrap();
     drop(counts.lease(FetchOptions::default()).await.unwrap());
-    assert!(reaches(&boss, id, JobState::Retry).await);
+    assert!(common::reaches(&boss, id, JobState::Retry).await);
 }
 
 #[tokio::test]

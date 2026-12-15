@@ -18,7 +18,6 @@ const NODE_SCRIPT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/node/interop.mjs"
 );
-const PATIENCE: Duration = Duration::from_secs(10);
 const BAM_PATIENCE: Duration = Duration::from_secs(30);
 const OLDEST_MIGRATABLE: i32 = 25;
 
@@ -73,16 +72,6 @@ async fn send(boss: &PgBoss, data: Value) -> JobId {
         .unwrap()
 }
 
-async fn reaches(boss: &PgBoss, id: JobId, state: JobState) -> bool {
-    common::eventually(PATIENCE, || async {
-        boss.get_job_by_id("q", id)
-            .await
-            .unwrap()
-            .is_some_and(|job| job.state() == state)
-    })
-    .await
-}
-
 fn quick_polling() -> WorkOptions {
     WorkOptions::builder()
         .polling_interval(Duration::from_millis(500))
@@ -118,7 +107,7 @@ async fn rust_works_jobs_node_sent_on_a_schema_node_installed() {
     })
     .await
     .unwrap();
-    assert!(reaches(&boss, id, JobState::Completed).await);
+    assert!(common::reaches(&boss, id, JobState::Completed).await);
     let job = node(
         "job",
         schema,
@@ -199,7 +188,7 @@ async fn node_receives_a_job_rust_failed_for_good_in_its_dead_letter_queue() {
     })
     .await
     .unwrap();
-    assert!(reaches(&boss, id, JobState::Failed).await);
+    assert!(common::reaches(&boss, id, JobState::Failed).await);
     let dead = node("fetch", schema, json!({"name": "dlq"})).await;
     assert_eq!(
         dead[0]["data"],

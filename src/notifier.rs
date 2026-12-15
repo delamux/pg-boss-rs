@@ -10,7 +10,7 @@ use crate::{
     adapters::sql::ListenConnection,
     db::{Listener, Statement},
     domain::{QueueName, WarningType, lifecycle::listen_retry_delay},
-    events::Event,
+    events::{Event, EventSource},
     plans::notify::channel_name,
     rt::{self, Instant, Task},
 };
@@ -55,7 +55,7 @@ pub(crate) fn spawn(boss: PgBoss) -> Task<()> {
             if session.attempts == 1 {
                 warn_unavailable(&boss, &error).await;
             }
-            boss.event_bus().error("notify", &error);
+            boss.event_bus().error(EventSource::Notify, &error);
             let wait = listen_retry_delay(session.failures);
             session.failures += 1;
             rt::nap(wait, &mut shutdown).await;

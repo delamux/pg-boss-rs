@@ -6,17 +6,6 @@ use pg_boss::{
 };
 use serde_json::json;
 
-async fn boss_with_queue(schema: &str) -> PgBoss {
-    let boss = common::fresh_boss(schema).await;
-    boss.create_queue(
-        "q",
-        QueueOptions::builder().build().unwrap(),
-    )
-    .await
-    .unwrap();
-    boss
-}
-
 async fn rewind(boss: &PgBoss, sent_on: &str) {
     let schema = boss.schema();
     common::execute(
@@ -37,7 +26,7 @@ async fn queued(boss: &PgBoss) -> usize {
 
 #[tokio::test]
 async fn stores_and_replaces_a_schedule() {
-    let boss = boss_with_queue("schedule_store").await;
+    let boss = common::boss_with_queue("schedule_store").await;
     let options = ScheduleOptions::builder()
         .timezone("Europe/Madrid".parse().unwrap())
         .build()
@@ -78,7 +67,7 @@ async fn stores_and_replaces_a_schedule() {
 
 #[tokio::test]
 async fn keys_tell_schedules_apart_and_unschedule_removes_one() {
-    let boss = boss_with_queue("schedule_keys").await;
+    let boss = common::boss_with_queue("schedule_keys").await;
     for key in ["a", "b"] {
         let options = ScheduleOptions::builder().key(key).build().unwrap();
         boss.schedule("q", "* * * * *", None, options)
@@ -97,7 +86,7 @@ async fn keys_tell_schedules_apart_and_unschedule_removes_one() {
 
 #[tokio::test]
 async fn refuses_bad_input() {
-    let boss = boss_with_queue("schedule_bad").await;
+    let boss = common::boss_with_queue("schedule_bad").await;
     assert!(matches!(
         boss.schedule(
             "q",
@@ -116,7 +105,7 @@ async fn refuses_bad_input() {
 
 #[tokio::test]
 async fn a_cron_pass_sends_the_due_occurrence_once() {
-    let boss = boss_with_queue("schedule_send").await;
+    let boss = common::boss_with_queue("schedule_send").await;
     let options = ScheduleOptions::builder()
         .send_options(SendOptions::builder().retry_limit(7).build().unwrap())
         .build()
@@ -157,7 +146,7 @@ async fn a_cron_pass_sends_the_due_occurrence_once() {
 
 #[tokio::test]
 async fn a_recent_pass_blocks_another_one() {
-    let boss = boss_with_queue("schedule_claim").await;
+    let boss = common::boss_with_queue("schedule_claim").await;
     boss.schedule(
         "q",
         "* * * * *",
@@ -216,7 +205,7 @@ async fn missed_occurrences_follow_the_policy() {
 
 #[tokio::test]
 async fn deleting_the_queue_drops_its_schedules() {
-    let boss = boss_with_queue("schedule_cascade").await;
+    let boss = common::boss_with_queue("schedule_cascade").await;
     boss.schedule(
         "q",
         "* * * * *",
@@ -278,7 +267,7 @@ async fn second_precision_sends_every_occurrence_from_the_tick() {
 
 #[tokio::test]
 async fn previews_upcoming_occurrences() {
-    let boss = boss_with_queue("schedule_preview").await;
+    let boss = common::boss_with_queue("schedule_preview").await;
     let from: Timestamp = "2026-03-02T10:00:00Z".parse().unwrap();
     let next = boss
         .preview_schedule(
@@ -305,7 +294,7 @@ async fn previews_upcoming_occurrences() {
 
 #[tokio::test]
 async fn sends_a_recurrence_rule() {
-    let boss = boss_with_queue("schedule_rrule").await;
+    let boss = common::boss_with_queue("schedule_rrule").await;
     boss.schedule(
         "q",
         "FREQ=MINUTELY",

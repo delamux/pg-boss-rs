@@ -8,12 +8,8 @@ use std::{
     time::Duration,
 };
 
-use pg_boss::{
-    Error, HandlerError, JobId, JobState, PgBoss, QueueOptions, SendOptions, WorkOptions,
-};
+use pg_boss::{Error, HandlerError, JobId, JobState, QueueOptions, SendOptions, WorkOptions};
 use serde_json::{Value, json};
-
-const PATIENCE: Duration = Duration::from_secs(5);
 
 fn queue(retry_limit: u32) -> QueueOptions {
     QueueOptions::builder()
@@ -27,20 +23,6 @@ fn slow_polling() -> WorkOptions {
         .polling_interval(Duration::from_secs(20))
         .build()
         .unwrap()
-}
-
-async fn state_of(boss: &PgBoss, id: JobId) -> Option<JobState> {
-    boss.get_job_by_id("q", id)
-        .await
-        .unwrap()
-        .map(|job| job.state())
-}
-
-async fn reaches(boss: &PgBoss, id: JobId, state: JobState) -> bool {
-    common::eventually(PATIENCE, || async {
-        state_of(boss, id).await == Some(state)
-    })
-    .await
 }
 
 #[tokio::test]
@@ -67,7 +49,7 @@ async fn completes_a_job_and_keeps_the_handler_output() {
     )
     .await
     .unwrap();
-    assert!(reaches(&boss, id, JobState::Completed).await);
+    assert!(common::reaches(&boss, id, JobState::Completed).await);
     let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output(),
@@ -90,7 +72,7 @@ async fn fails_a_job_with_the_handler_error() {
     })
     .await
     .unwrap();
-    assert!(reaches(&boss, id, JobState::Failed).await);
+    assert!(common::reaches(&boss, id, JobState::Failed).await);
     let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output().unwrap()["message"],
@@ -120,13 +102,13 @@ async fn a_panicking_handler_fails_its_job_and_the_worker_keeps_going() {
     )
     .await
     .unwrap();
-    assert!(reaches(&boss, first, JobState::Failed).await);
+    assert!(common::reaches(&boss, first, JobState::Failed).await);
     let second = boss
         .send("q", json!(2), SendOptions::default())
         .await
         .unwrap()
         .unwrap();
-    assert!(reaches(&boss, second, JobState::Completed).await);
+    assert!(common::reaches(&boss, second, JobState::Completed).await);
     boss.stop().await.unwrap();
 }
 
@@ -150,7 +132,7 @@ async fn a_handler_past_the_expiration_is_cancelled_and_failed() {
     })
     .await
     .unwrap();
-    assert!(reaches(&boss, id, JobState::Failed).await);
+    assert!(common::reaches(&boss, id, JobState::Failed).await);
     let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output().unwrap()["message"],
@@ -175,7 +157,7 @@ async fn hands_batches_to_the_handler() {
     .await
     .unwrap();
     for id in ids {
-        assert!(reaches(&boss, id, JobState::Completed).await);
+        assert!(common::reaches(&boss, id, JobState::Completed).await);
     }
     assert_eq!(largest.load(Ordering::SeqCst), 3);
     let job = boss.get_job_by_id("q", JobId::nil()).await.unwrap();
@@ -198,7 +180,7 @@ async fn a_send_wakes_local_workers_without_waiting_for_the_poll() {
         .await
         .unwrap()
         .unwrap();
-    assert!(reaches(&boss, id, JobState::Completed).await);
+    assert!(common::reaches(&boss, id, JobState::Completed).await);
     boss.stop().await.unwrap();
 }
 
@@ -228,7 +210,7 @@ async fn notify_wakes_workers_of_another_client() {
         .await
         .unwrap()
         .unwrap();
-    assert!(reaches(&worker, id, JobState::Completed).await);
+    assert!(common::reaches(&worker, id, JobState::Completed).await);
     worker.stop().await.unwrap();
 }
 
@@ -249,7 +231,7 @@ async fn off_work_stops_the_queue_workers() {
         .unwrap();
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(
-        state_of(&boss, id).await,
+        common::state_of(&boss, id).await,
         Some(JobState::Created)
     );
 }
@@ -290,7 +272,7 @@ async fn heartbeats_keep_a_long_job_alive() {
     })
     .await
     .unwrap();
-    assert!(reaches(&boss, id, JobState::Active).await);
+    assert!(common::reaches(&boss, id, JobState::Active).await);
     let heartbeat = async || {
         boss.get_job_by_id("q", id)
             .await
@@ -312,7 +294,7 @@ async fn heartbeats_keep_a_long_job_alive() {
         refreshed,
         "the heartbeat never moved past {first:?}"
     );
-    assert!(reaches(&boss, id, JobState::Completed).await);
+    assert!(common::reaches(&boss, id, JobState::Completed).await);
     boss.stop().await.unwrap();
 }
 

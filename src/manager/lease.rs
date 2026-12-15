@@ -7,6 +7,7 @@ use serde_json::json;
 use crate::{
     Error, Payload, PgBoss,
     domain::{CommandResponse, FetchOptions, Job, JobAttempt, QueueName},
+    events::EventSource,
     plans::jobs as plan,
     rt,
 };
@@ -162,7 +163,7 @@ impl Drop for Guard {
         let output = json!({"name": LEASE_DROPPED, "message": "job lease dropped unsettled"});
         let failing = rt::try_spawn(async move {
             if let Err(error) = boss.fail(name.as_str(), attempt, Some(output)).await {
-                boss.event_bus().error("lease", &error);
+                boss.event_bus().error(EventSource::Lease, &error);
             }
         });
         if failing.is_none() {

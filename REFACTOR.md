@@ -185,21 +185,39 @@ Ground rules for every item:
   and clock monitor, the notifier, the registrar, the client's periodic tasks, and the worker's
   rate-limit wait.
 
-### 4.6 Event sources and singleton-key error — [ ]
+### 4.6 Event sources and singleton-key error — [x]
 
 - Event source literals (`"registrar"` ×4, `"cron"` ×4, …, ~17 in all) should become an
   `EventSource` enum with `as_str`.
 - The singleton-key error built twice should become one constructor.
+- **Done:**
+  - `events::EventSource`, a crate-private enum, names the 11 sources. The public
+    `Event::Error { source: &'static str }` is unchanged, and its doc now lists every value.
+  - The key_strict_fifo rule is `QueuePolicy::check_singleton_key`. It was written three times:
+    send, insert and upsert.
 
-### 4.7 `wake_workers` after autocommit — [ ]
+### 4.7 `wake_workers` after autocommit — [x]
 
 - The repeated "run, then wake the queue's workers" pattern should become one helper.
+- **Done as:** `PgBoss::wake_workers_after(db, name)`, which says why in one place. It is used by
+  insert, upsert, restore and the group hop.
 
-### 4.8 Test helpers — [ ]
+### 4.8 Test helpers — [x]
 
 - **Now:** `boss_with_queue` ×11, `reaches` ×4, `next_matching`, `rewind` and `slow_polling` are
   copied across `tests/*.rs` (~120 lines).
 - **Replace with:** `tests/common/mod.rs`.
+- **Done:** `common` now has `boss_with_queue`, `boss_with_queue_options`, `state_of`, `reaches`
+  and `next_matching`.
+- **Kept local:** the two `slow_polling` copies differ (one also slows the notify polling). The
+  three `rewind` helpers move different clocks. Each stays in its file.
+
+### 4.9 Flaky BAM interop test — [ ]
+
+- `node_migrates_a_schema_rust_rolled_back_and_rust_works_on_it` fails now and then: 2 of 5
+  runs on 55b8944, before this refactor. It waits 30 s for every BAM command to complete after
+  Node migrated the schema. To investigate: whether a command Node left `in_progress` must wait
+  out its liveness grace.
 
 ---
 

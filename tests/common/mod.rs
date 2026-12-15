@@ -2,7 +2,11 @@
 
 pub mod catalog;
 
-use pg_boss::{PgBoss, PgBossBuilder};
+use std::time::Duration;
+
+use pg_boss::{
+    Event, EventStream, EventStreamError, JobId, JobState, PgBoss, PgBossBuilder, QueueOptions,
+};
 use sqlx::{AssertSqlSafe, PgPool, postgres::PgPoolOptions};
 
 pub fn database_url() -> String {
@@ -86,4 +90,47 @@ where
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     false
+}
+
+/// A quiet client with queue `q`, created with default options.
+pub async fn boss_with_queue(schema: &str) -> PgBoss {
+    boss_with_queue_options(schema, QueueOptions::default()).await
+}
+
+/// A quiet client with queue `q`, created with `options`.
+pub async fn boss_with_queue_options(schema: &str, options: QueueOptions) -> PgBoss {
+    let boss = fresh_boss(schema).await;
+    boss.create_queue("q", options).await.unwrap();
+    boss
+}
+
+/// The state of job `id` of queue `q`, if it still exists.
+pub async fn state_of(boss: &PgBoss, id: JobId) -> Option<JobState> {
+    boss.get_job_by_id("q", id)
+        .await
+        .unwrap()
+        .map(|job| job.state())
+}
+
+/// Whether job `id` of queue `q` reaches `state` within ten seconds.
+pub async fn reaches(boss: &PgBoss, id: JobId, state: JobState) -> bool {
+    eventually(Duration::from_secs(10), || async {
+        state_of(boss, id).await == Some(state)
+    })
+    .await
+}
+
+/// The next event `wanted` accepts, skipping the rest; panics after fifteen seconds.
+pub async fn next_matching(events: &mut EventStream, wanted: impl Fn(&Event) -> bool) -> Event {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            match events.recv().await {
+                Ok(event) if wanted(&event) => return event,
+                Ok(_) | Err(EventStreamError::Lagged(_)) => continue,
+                Err(error) => panic!("event stream ended: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("event did not arrive")
 }

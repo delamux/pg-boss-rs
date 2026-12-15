@@ -37,6 +37,13 @@ impl JobTarget {
     pub(crate) fn by_key(&self) -> bool {
         matches!(self, JobTarget::Key(..))
     }
+
+    pub(crate) fn singleton_key(&self) -> Option<&str> {
+        match self {
+            JobTarget::Id(_) => None,
+            JobTarget::Key(key, _) => Some(key),
+        }
+    }
 }
 
 /// Changes to a waiting job. Fields left unset keep their value.

@@ -16,7 +16,7 @@ use crate::{
     db::{Db, RowReader, Statement, from_row},
     domain::{GroupConcurrency, Instance, InstancesQuery, QueueName},
     domain::{InstanceId, Timestamp, WorkerId},
-    events::WipData,
+    events::{EventSource, WipData},
     host_metrics::Sampler,
     plans::instances as plan,
 };
@@ -90,7 +90,7 @@ impl Registration {
 /// Registers this client. A failure is logged; the next heartbeat registers again.
 pub(crate) async fn register(boss: &PgBoss) {
     if let Err(error) = try_register(boss).await {
-        boss.event_bus().error("registrar", &error);
+        boss.event_bus().error(EventSource::Registrar, &error);
     }
 }
 
@@ -99,7 +99,7 @@ pub(crate) fn spawn(boss: PgBoss) -> Task<()> {
     let every = boss.settings().instance_heartbeat;
     every_until_shutdown(boss, every, |boss| async move {
         if let Err(error) = beat(&boss).await {
-            boss.event_bus().error("registrar", &error);
+            boss.event_bus().error(EventSource::Registrar, &error);
         }
     })
 }
@@ -188,7 +188,7 @@ fn recount_crash_restarts(boss: PgBoss, at: Timestamp) {
                 return;
             }
             next = count_crash_restarts(&boss).await.unwrap_or_else(|error| {
-                boss.event_bus().error("registrar", &error);
+                boss.event_bus().error(EventSource::Registrar, &error);
                 None
             });
         }
@@ -533,7 +533,7 @@ pub(crate) async fn maintain(boss: &PgBoss) {
         plan::trim_dead_instances(boss.schema()),
     ] {
         if let Err(error) = Statement::new(sql).execute(&mut boss.pool()).await {
-            boss.event_bus().error("registrar", &error);
+            boss.event_bus().error(EventSource::Registrar, &error);
             return;
         }
     }

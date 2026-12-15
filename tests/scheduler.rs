@@ -14,17 +14,6 @@ use sqlx::AssertSqlSafe;
 
 const SEND_IT: &str = "__pgboss__send-it";
 
-async fn boss_with_queue(schema: &str) -> PgBoss {
-    let boss = common::fresh_boss(schema).await;
-    boss.create_queue(
-        "q",
-        QueueOptions::builder().build().unwrap(),
-    )
-    .await
-    .unwrap();
-    boss
-}
-
 /// Moves every schedule's cursor back and frees the cron claim.
 async fn rewind(boss: &PgBoss, by: &str) {
     let schema = boss.schema();
@@ -65,7 +54,7 @@ async fn bridges(
 
 #[tokio::test]
 async fn a_minute_occurrence_files_a_completed_bridge_row() {
-    let boss = boss_with_queue("sch_bridge").await;
+    let boss = common::boss_with_queue("sch_bridge").await;
     boss.schedule(
         "q",
         "* * * * *",
@@ -93,7 +82,7 @@ async fn a_minute_occurrence_files_a_completed_bridge_row() {
 
 #[tokio::test]
 async fn an_occurrence_an_older_release_filed_is_not_sent_again() {
-    let boss = boss_with_queue("sch_bridged").await;
+    let boss = common::boss_with_queue("sch_bridged").await;
     boss.create_queue(
         SEND_IT,
         QueueOptions::builder().build().unwrap(),
@@ -129,7 +118,7 @@ async fn an_occurrence_an_older_release_filed_is_not_sent_again() {
 
 #[tokio::test]
 async fn the_pass_forwards_what_an_older_release_left_on_send_it() {
-    let boss = boss_with_queue("sch_drain").await;
+    let boss = common::boss_with_queue("sch_drain").await;
     boss.schedule(
         "q",
         "0 0 1 1 *",
@@ -177,7 +166,7 @@ async fn the_pass_forwards_what_an_older_release_left_on_send_it() {
 
 #[tokio::test]
 async fn a_throttled_occurrence_moves_to_the_next_slot() {
-    let boss = boss_with_queue("sch_next_slot").await;
+    let boss = common::boss_with_queue("sch_next_slot").await;
     let throttled = SendOptions::builder()
         .singleton(Duration::from_secs(60))
         .build()
@@ -205,7 +194,7 @@ async fn a_throttled_occurrence_moves_to_the_next_slot() {
 
 #[tokio::test]
 async fn next_slot_is_refused_with_second_precision() {
-    let boss = boss_with_queue("sch_refuse").await;
+    let boss = common::boss_with_queue("sch_refuse").await;
     let next_slot = SendOptions::builder()
         .singleton_next_slot(Duration::from_secs(60))
         .build()

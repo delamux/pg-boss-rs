@@ -42,16 +42,6 @@ fn quick_polling() -> WorkOptions {
         .unwrap()
 }
 
-async fn reaches(boss: &PgBoss, id: JobId, state: JobState) -> bool {
-    common::eventually(PATIENCE, || async {
-        boss.get_job_by_id("q", id)
-            .await
-            .unwrap()
-            .is_some_and(|job| job.state() == state)
-    })
-    .await
-}
-
 async fn output(boss: &PgBoss, id: JobId) -> Option<Value> {
     boss.get_job_by_id("q", id)
         .await
@@ -74,7 +64,7 @@ async fn a_blocking_handler_completes_its_job() {
     })
     .await
     .unwrap();
-    assert!(reaches(&boss, id, JobState::Completed).await);
+    assert!(common::reaches(&boss, id, JobState::Completed).await);
     assert_eq!(
         output(&boss, id).await,
         Some(json!({"sum": 55}))
@@ -89,7 +79,7 @@ async fn a_blocking_handler_error_fails_its_job() {
     })
     .await
     .unwrap();
-    assert!(reaches(&boss, id, JobState::Retry).await);
+    assert!(common::reaches(&boss, id, JobState::Retry).await);
     assert_eq!(
         output(&boss, id)
             .await
@@ -108,7 +98,7 @@ async fn a_blocking_handler_panic_fails_its_job() {
     )
     .await
     .unwrap();
-    assert!(reaches(&boss, id, JobState::Retry).await);
+    assert!(common::reaches(&boss, id, JobState::Retry).await);
     let message = output(&boss, id)
         .await
         .and_then(|output| output.get("message").cloned());
@@ -148,7 +138,7 @@ async fn a_blocking_handler_leaves_the_runtime_free() {
         "the handler starts"
     );
     release.send(()).unwrap();
-    assert!(reaches(&boss, id, JobState::Completed).await);
+    assert!(common::reaches(&boss, id, JobState::Completed).await);
 }
 
 #[tokio::test]
@@ -161,7 +151,7 @@ async fn a_typed_blocking_handler_gets_its_payload() {
         })
         .await
         .unwrap();
-    assert!(reaches(&boss, id, JobState::Completed).await);
+    assert!(common::reaches(&boss, id, JobState::Completed).await);
     assert_eq!(
         output(&boss, id).await,
         Some(json!({"sum": 55}))

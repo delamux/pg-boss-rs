@@ -9,21 +9,8 @@ use std::{
     time::Duration,
 };
 
-use pg_boss::{
-    FetchOptions, GroupConcurrency, JobGroup, PgBoss, QueueOptions, SendOptions, WorkOptions,
-};
+use pg_boss::{FetchOptions, GroupConcurrency, JobGroup, SendOptions, WorkOptions};
 use serde_json::{Value, json};
-
-async fn boss_with_queue(schema: &str) -> PgBoss {
-    let boss = common::fresh_boss(schema).await;
-    boss.create_queue(
-        "q",
-        QueueOptions::builder().build().unwrap(),
-    )
-    .await
-    .unwrap();
-    boss
-}
 
 fn in_group(id: &str, tier: Option<&str>) -> SendOptions {
     let group = match tier {
@@ -39,7 +26,7 @@ fn batch(size: u32) -> pg_boss::FetchOptionsBuilder {
 
 #[tokio::test]
 async fn fetch_respects_a_priority_range() {
-    let boss = boss_with_queue("groups_priority").await;
+    let boss = common::boss_with_queue("groups_priority").await;
     for priority in [1, 5, 10] {
         let options = SendOptions::builder().priority(priority).build().unwrap();
         boss.send("q", json!({"p": priority}), options)
@@ -71,7 +58,7 @@ async fn fetch_respects_a_priority_range() {
 
 #[tokio::test]
 async fn global_group_limit_counts_running_jobs() {
-    let boss = boss_with_queue("groups_global").await;
+    let boss = common::boss_with_queue("groups_global").await;
     for _ in 0..3 {
         boss.send("q", None, in_group("tenant-a", None))
             .await
@@ -111,7 +98,7 @@ async fn global_group_limit_counts_running_jobs() {
 
 #[tokio::test]
 async fn tiers_raise_the_limit_for_their_groups() {
-    let boss = boss_with_queue("groups_tiers").await;
+    let boss = common::boss_with_queue("groups_tiers").await;
     for _ in 0..3 {
         boss.send("q", None, in_group("big", Some("gold")))
             .await
@@ -146,7 +133,7 @@ async fn tiers_raise_the_limit_for_their_groups() {
 
 #[tokio::test]
 async fn ignore_groups_skips_them() {
-    let boss = boss_with_queue("groups_ignore").await;
+    let boss = common::boss_with_queue("groups_ignore").await;
     boss.send("q", None, in_group("skip", None)).await.unwrap();
     boss.send("q", None, in_group("keep", None)).await.unwrap();
     let jobs = boss
@@ -162,7 +149,7 @@ async fn ignore_groups_skips_them() {
 
 #[tokio::test]
 async fn local_group_limit_caps_concurrent_handlers() {
-    let boss = boss_with_queue("groups_local").await;
+    let boss = common::boss_with_queue("groups_local").await;
     for _ in 0..6 {
         boss.send("q", None, in_group("tenant", None))
             .await

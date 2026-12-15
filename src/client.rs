@@ -17,6 +17,7 @@ use crate::{
         defaults::SCHEMA_VERSION,
         lifecycle::{is_newer_schema, start_retry_delay},
     },
+    events::EventSource,
     notifier,
     plans::notify,
     rt::{self, Notify, Task, watch},
@@ -345,7 +346,7 @@ impl PgBoss {
             .fetch_scalar::<bool>(&mut self.pool())
             .await;
         if let Err(error) = cancelled {
-            self.inner.events.error("bam", &error);
+            self.inner.events.error(EventSource::Bam, &error);
         }
     }
 
@@ -707,6 +708,14 @@ impl PgBoss {
             .clone()
     }
 
+    /// Wakes the queue's local workers once a write through `db` is committed: inside a caller's
+    /// transaction it may still roll back, and the workers would not see it yet anyway.
+    pub(crate) fn wake_workers_after(&self, db: &impl crate::db::Db, name: &QueueName) {
+        if db.autocommits() {
+            self.wake_workers(name);
+        }
+    }
+
     pub(crate) fn wake_workers(&self, name: &QueueName) {
         if let Some(waker) = self.inner.wakers.locked().get(name) {
             waker.notify_waiters();
@@ -748,7 +757,7 @@ fn spawn_flow_resolver(boss: PgBoss) -> Task<()> {
     let every = boss.settings().flow_interval;
     crate::claim_timer::spawn(
         boss,
-        "flow",
+        EventSource::Flow,
         every,
         every,
         |boss| async move {
@@ -763,7 +772,7 @@ fn spawn_cache_refresh(boss: PgBoss) -> Task<()> {
     let every = boss.settings().queue_cache_interval;
     every_until_shutdown(boss, every, |boss| async move {
         if let Err(error) = boss.refresh_queue_cache().await {
-            boss.event_bus().error("queue_cache", &error);
+            boss.event_bus().error(EventSource::QueueCache, &error);
         }
     })
 }

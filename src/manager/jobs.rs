@@ -7,7 +7,7 @@ use crate::{
     db::{Db, Statement},
     domain::{
         CommandResponse, CompleteOptions, JobDetails, JobId, JobRefs, Queue, QueueName,
-        QueuePolicy, SendOptions, StartAfter, debounce_delay_seconds, output_value,
+        SendOptions, StartAfter, debounce_delay_seconds, output_value,
     },
     plans::jobs as plan,
     rows::JobDetailsRow,
@@ -45,7 +45,9 @@ impl PgBoss {
         let name = QueueName::try_from(name)?;
         let data = data.filter(|value| !value.is_null());
         let queue = self.queue_cache(&name).await?;
-        require_singleton_key(&queue, &options)?;
+        queue
+            .policy()
+            .check_singleton_key(options.singleton_key.as_deref())?;
         let sent = self
             .telemetry()
             .send(
@@ -182,8 +184,11 @@ impl PgBoss {
     ) -> Result<Vec<JobId>, Error> {
         let queue = self.queue_for(name).await?;
         let name = queue.name().clone();
-        jobs.iter()
-            .try_for_each(|(_, options)| require_singleton_key(&queue, options))?;
+        jobs.iter().try_for_each(|(_, options)| {
+            queue
+                .policy()
+                .check_singleton_key(options.singleton_key.as_deref())
+        })?;
         // A spy records each job from what was sent, matched by id: skipped conflicts shift the
         // returned ids out of line with the jobs, and reading the jobs back could find a woken
         // worker already holding one. So every job gets its id here, as the database would.
@@ -573,8 +578,8 @@ impl PgBoss {
             .fetch_scalars(db)
             .await
             .map_err(|error| self.insert_error(queue, dead_letter, error))?;
-        if !ids.is_empty() && db.autocommits() {
-            self.wake_workers(queue.name());
+        if !ids.is_empty() {
+            self.wake_workers_after(db, queue.name());
         }
         Ok(ids)
     }
@@ -648,16 +653,5 @@ impl PgBoss {
             .execute(&mut self.pool())
             .await
             .map(drop)
-    }
-}
-
-fn require_singleton_key(queue: &Queue, options: &SendOptions) -> Result<(), Error> {
-    let missing = queue.policy() == QueuePolicy::KeyStrictFifo && options.singleton_key.is_none();
-    match missing {
-        true => Err(Error::InvalidOption {
-            option: "singleton_key",
-            rule: "required by key_strict_fifo queues",
-        }),
-        false => Ok(()),
     }
 }

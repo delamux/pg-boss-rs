@@ -78,6 +78,8 @@ it is compatible with.
 - A failed lookup of a queue's next deferred job is reported as an `Error` event from the
   worker, not only logged. A job lease dropped outside a runtime logs that its job stays active
   until it expires.
+- Error events document every source they can name: `bam`, `cron`, `fetch`, `flow`, `lease`,
+  `notify`, `queue_cache`, `registrar`, `reindex`, `supervise` and `worker`.
 
 - A panic while the client held one of its in-memory locks (workers, wakers, the queue cache,
   drain and spy state, group and rate limits) no longer turns later uses of that state into

@@ -298,9 +298,17 @@ fn mismatches(
         .collect()
 }
 
+// Spacing around punctuation is layout too: pg-boss and this crate lay out the same function
+// bodies on different lines.
 fn normalize_whitespace(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let spaced = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    TIGHT_PUNCTUATION.iter().fold(spaced, |text, mark| {
+        text.replace(&format!(" {mark}"), mark)
+            .replace(&format!("{mark} "), mark)
+    })
 }
+
+const TIGHT_PUNCTUATION: [&str; 3] = ["(", ")", ","];
 
 fn column_drift(
     table: &str,
@@ -487,6 +495,23 @@ mod tests {
             report.partition_drift.is_empty(),
             "the detached table is also missing"
         );
+    }
+
+    #[test]
+    fn a_function_laid_out_on_other_lines_is_not_a_mismatch() {
+        let mut expected = sample();
+        let mut live = sample();
+        expected.functions.insert(
+            "job_now()".to_string(),
+            "INSERT INTO bam (name, version) VALUES (command_name, version);".to_string(),
+        );
+        live.functions.insert(
+            "job_now()".to_string(),
+            "INSERT INTO bam (name, version)\n  VALUES (\n    command_name,\n    version\n  );"
+                .to_string(),
+        );
+        let report = compare(&expected, &live, &BTreeSet::new());
+        assert!(report.mismatched_functions.is_empty());
     }
 
     #[test]

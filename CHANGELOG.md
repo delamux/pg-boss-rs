@@ -24,6 +24,10 @@ it is compatible with.
   verbatim. `SchemaName::resolved` gives the name in the catalog, and `Display` the identifier
   as Postgres prints it. The NOTIFY channel and the advisory lock keys still hash the configured
   text, so they match pg-boss instances on the same schema configured the same way.
+- An interoperability test, run in CI, with pg-boss 12.42.0 on Node.js and pg-boss-rs on one
+  database: jobs and retries crossing both ways, a dead letter from a Rust permanent error
+  fetched by Node, schedules created on one side and run by the other, and a schema Rust rolled
+  back to version 25 migrated by Node and then worked, its deferred index builds finished, by Rust.
 - Property tests for the domain parsers (`proptest`) and cargo-fuzz targets for cron, RRULE,
   options and timestamps under `fuzz/`, documented in the book.
 
@@ -48,6 +52,9 @@ it is compatible with.
 
 ### Fixed
 
+- Schema drift detection no longer reports pg-boss's own functions as changed on a schema that
+  pg-boss on Node.js installed: function bodies laid out on other lines, with or without spaces
+  inside parentheses, compare equal.
 - An hourly or sub-hourly RRULE no longer yields the end of a spring-forward gap twice.
 - The previous occurrence of an RRULE is searched backwards from the instant it precedes, so a
   frequent rule (`FREQ=MINUTELY`, `SECONDLY`) no longer lists its whole past. A schedule with

@@ -13,7 +13,10 @@ Both libraries read and write the same tables with the same semantics, so you ca
 
 Conformance is checked by behaviour, not by byte-for-byte SQL: fresh installs, every migration
 and every rollback are compared with what pg-boss itself produces in the same database, and the
-job lifecycle is covered by integration tests against PostgreSQL.
+job lifecycle is covered by integration tests against PostgreSQL. A separate test runs pg-boss
+12.42.0 on Node.js beside pg-boss-rs on one database (`tests/node_interop.rs`, run in CI): jobs,
+retries and dead letters crossing both ways, schedules created on one side and run by the other,
+and a schema Node migrated being worked by Rust.
 
 ## Naming
 
@@ -26,7 +29,7 @@ pg-boss uses strings (`QueuePolicy`, `JobState`, `Backoff`).
 - Only PostgreSQL is supported. The ORM adapters (Drizzle, Knex, Prisma, PGlite, Bun), the
   CockroachDB, YugabyteDB and Citus backends, the dashboard and the proxy packages are not
   ported.
-- Schema names must be lower-case bare identifiers.
-- Rust-only additions: typed payloads, middleware, per-job cancellation signals, a per-worker
-  rate limit and the `metrics` feature.
+- Rust-only additions: typed queues and payloads, permanent errors, middleware, per-job
+  cancellation signals, attempt-fenced commands, a per-worker rate limit and the `metrics`
+  feature.
 - Caller-supplied connections (pg-boss's `db` option) are `boss.on(&mut tx)`, a scoped handle.

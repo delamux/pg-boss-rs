@@ -1,0 +1,9 @@
+{
+  "name": "pg-boss-rs-node-interop",
+  "private": true,
+  "type": "module",
+  "description": "pg-boss on Node.js, driven by tests/node_interop.rs on the database pg-boss-rs uses",
+  "dependencies": {
+    "pg-boss": "12.42.0"
+  }
+}

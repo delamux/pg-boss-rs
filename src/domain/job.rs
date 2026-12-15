@@ -2,8 +2,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::JobSignal;
 use super::{Backoff, JobAttempt, JobId, JobState, QueueName, QueuePolicy, Timestamp};
-use crate::{Payload, signal::JobSignal};
+use crate::Payload;
 
 /// A job fetched by a worker.
 #[derive(Debug, Clone, PartialEq)]

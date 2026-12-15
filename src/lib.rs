@@ -70,7 +70,6 @@ mod plans;
 mod registrar;
 mod rt;
 mod scoped;
-mod signal;
 mod spy;
 mod supervisor;
 mod sync;
@@ -116,10 +115,10 @@ pub use error::Error;
 /// A job's payload, output or any other JSON value pg-boss stores. JSON is the database contract,
 /// so this is `serde_json::Value` itself.
 pub type Payload = serde_json::Value;
+pub use domain::{CancelReason, JobSignal};
 pub use events::{BamEvent, Event, EventStream, EventStreamError, WipData, WorkerState};
 pub use manager::{JobLease, JobTransaction, TypedJob, TypedLease, TypedQueue};
 pub use scoped::Scoped;
-pub use signal::{CancelReason, JobSignal};
 pub use spy::{JobSpy, SpyJob, SpyState};
 #[cfg(feature = "opentelemetry")]
 pub use telemetry::TelemetryOptions;

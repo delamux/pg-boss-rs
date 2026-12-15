@@ -247,13 +247,17 @@ Ground rules for every item:
   `Eq`/`Hash`/`Clone` over the engine, so dynamic dispatch would mean hand-written equality for
   no gain: the engines are already our own adapter types, and no library type reaches the domain.
 
-### 5.2 `Job` depends on the runtime — [ ]
+### 5.2 `Job` depends on the runtime — [x]
 
 - **Now:** `domain/job.rs:6` imports `crate::signal::JobSignal`, which wraps tokio-util's
   `CancellationToken`.
 - **Replace with:** the signal lives on the handler context outside the domain, or the domain
   defines a small cancellation port that `signal.rs` implements. Pick whichever keeps the public
   `Job::signal()` working.
+- **Done as:** `JobSignal` and `CancelReason` moved into `domain/signal.rs`. Their rules (why a
+  signal tripped, per job or per batch) are domain rules. The token comes through
+  `domain/engines.rs` as the runtime port's `CancellationToken`, the same seam as the calendar and
+  cron engines. Public paths (`pg_boss::JobSignal`, `pg_boss::CancelReason`) are unchanged.
 
 ### 5.3 Transactions only in `db/` — [x]
 

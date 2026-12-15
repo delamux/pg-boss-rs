@@ -33,6 +33,7 @@ pub(crate) mod retry;
 mod schedule;
 mod schema_name;
 mod send_options;
+mod signal;
 mod stop_options;
 mod subscription;
 mod supervise_options;
@@ -104,6 +105,8 @@ pub(crate) use schedule::{
 pub use schema_name::SchemaName;
 pub(crate) use send_options::Throttle;
 pub use send_options::{JobGroup, SendOptions, SendOptionsBuilder, StartAfter};
+pub(crate) use signal::BatchSignal;
+pub use signal::{CancelReason, JobSignal};
 pub use stop_options::StopOptions;
 pub use subscription::{EventName, Subscription};
 pub use supervise_options::{SuperviseOptions, SuperviseOptionsBuilder};

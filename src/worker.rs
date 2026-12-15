@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::{
     Error, PgBoss,
     db::rows::{JobDetailsRow, JobRow},
+    domain::{BatchSignal, CancelReason, JobSignal},
     domain::{
         FetchOptions, Job, JobAttempt, JobDetails, JobId, JobRefs, JobResult, LocalGroups,
         QueueName, Settlement, Timestamp, TokenBucket, WarningType, WorkOptions, WorkerId,
@@ -17,7 +18,6 @@ use crate::{
     },
     events::{EventSource, WorkerState},
     rt::{self, Instant, Notify, Task, watch},
-    signal::{BatchSignal, CancelReason, JobSignal},
     sync::Locked,
 };
 

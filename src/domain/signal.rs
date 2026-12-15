@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use crate::rt::CancellationToken;
+use super::engines::CancellationToken;
 
 /// Why a job's signal was cancelled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

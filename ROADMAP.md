@@ -114,9 +114,21 @@ current API, so none of them needs a breaking release.
 - [x] Typed leases: `TypedQueue::lease` returns `TypedLease<T>`s, leases over typed jobs
 - [x] CPU-bound handlers: `work_blocking` (and `TypedQueue::work_blocking`) runs a synchronous
   handler on the blocking pool, so heavy jobs use every core without starving the async workers
-- [ ] Bulk insert through `COPY ... FROM STDIN BINARY` for very large batches
-- [ ] Pipelined statements: a second SQL adapter on `tokio-postgres`, which pipelines queries, so
-  settling a job and fetching the next share one round trip
+- [x] ~~Bulk insert through `COPY ... FROM STDIN BINARY`~~ dropped after measuring: inserting
+  100,000 jobs on a local Postgres takes 1.3–1.6 s even with a raw binary `COPY` straight into
+  the job table, against 1.7–1.8 s through the JSON parameter `insert` uses, because the cost is
+  in the job table's indexes rather than in the transport. A faithful `COPY` would also have to
+  stage rows and repeat every insert rule (queue defaults, singletons, upserts, notify)
+- [ ] Faster `insert`: of the ~2.5 s `boss.insert` takes for those 100,000 jobs, the client
+  spends ~70 ms; the rest is the database: the job table's indexes (~1 s) and its deferred
+  queue foreign keys (~0.4 s at commit), both pg-boss's catalog, then parsing the JSON
+  recordset (~0.4 s, spilled to disk) and sorting by singleton key (~0.1 s, spilled to disk).
+  Ours to trim: skip the sort when no job has a singleton key, and read the recordset
+  more cheaply (column arrays with `unnest`, or chunks that fit `work_mem`)
+- [ ] Settle and fetch in one statement: completing a job and fetching the next share one round
+  trip through a single SQL statement (CTEs) on sqlx, instead of a second adapter on
+  `tokio-postgres` for pipelining, which would mean two drivers, two pools and two type mappings.
+  Only if a benchmark against a remote database shows the round trip is worth the SQL
 - [ ] Bindings for other languages from the same core: Python (PyO3), Ruby (magnus) and a C ABI
 
 ## Phase 6: beyond pg-boss

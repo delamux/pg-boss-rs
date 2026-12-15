@@ -11,7 +11,7 @@ pub struct FetchOptions {
 
 /// Which waiting jobs a fetch may claim, beyond the queue's own rules.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct JobFilter {
+pub(crate) struct JobFilter {
     pub(crate) min_priority: Option<i32>,
     pub(crate) max_priority: Option<i32>,
     pub(crate) group_concurrency: Option<GroupConcurrency>,

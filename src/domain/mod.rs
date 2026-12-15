@@ -53,7 +53,8 @@ pub use drift::{
     PartitionDrift, SchemaDriftReport, TableColumnDrift,
 };
 pub(crate) use fetch_options::debounce_delay_seconds;
-pub use fetch_options::{FetchOptions, FetchOptionsBuilder, JobFilter};
+pub use fetch_options::{FetchOptions, FetchOptionsBuilder};
+pub(crate) use fetch_options::JobFilter;
 pub use find_jobs::{FindJobs, FindJobsBuilder};
 pub(crate) use flow::Flow;
 pub use flow::{DependencyOutput, DependencyRef, FlowJob};

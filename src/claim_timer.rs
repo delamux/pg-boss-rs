@@ -51,9 +51,8 @@ where
     rt::spawn(async move {
         let mut next = Instant::now() + first;
         while !*shutdown.borrow() {
-            rt::select! {
-                () = rt::sleep_until(next) => {}
-                _ = shutdown.changed() => continue,
+            if !rt::nap_until(next, &mut shutdown).await {
+                continue;
             }
             let anchor = pass(boss.clone())
                 .await

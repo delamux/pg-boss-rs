@@ -58,10 +58,7 @@ pub(crate) fn spawn(boss: PgBoss) -> Task<()> {
             boss.event_bus().error("notify", &error);
             let wait = listen_retry_delay(session.failures);
             session.failures += 1;
-            rt::select! {
-                () = rt::sleep(wait) => {}
-                _ = shutdown.changed() => {}
-            }
+            rt::nap(wait, &mut shutdown).await;
         }
     })
 }

@@ -181,9 +181,8 @@ fn recount_crash_restarts(boss: PgBoss, at: Timestamp) {
         let mut next = Some(at);
         while let Some(at) = next {
             let wait = recount_delay(at, Timestamp::now());
-            rt::select! {
-                () = rt::sleep(wait) => {}
-                _ = shutdown.changed() => return,
+            if !rt::nap(wait, &mut shutdown).await {
+                return;
             }
             if *shutdown.borrow() {
                 return;

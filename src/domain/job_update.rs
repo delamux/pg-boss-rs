@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use super::{
     Backoff, JobGroup, JobId, Patch, QueueName, QueueSettings, StartAfter, queue_options::validate,
@@ -55,101 +55,6 @@ impl JobUpdate {
     /// Starts building an update.
     pub fn builder() -> JobUpdateBuilder {
         JobUpdateBuilder::default()
-    }
-
-    /// The payload pg-boss reads, with only the fields that change, plus the target.
-    pub(crate) fn payload(&self, target: &JobTarget) -> Value {
-        let settings = &self.settings;
-        let seconds = |duration: Option<Duration>| duration.map(|value| json!(value.as_secs()));
-        let start_after = self.start_after.map(|start| match start {
-            StartAfter::At(instant) => {
-                json!(instant.to_rfc3339_micros())
-            }
-            StartAfter::Delay(delay) => json!(format!(
-                "{} milliseconds",
-                delay.as_millis()
-            )),
-        });
-        let patched = |patch: Patch<Value>| match patch {
-            Patch::Keep => None,
-            Patch::Set(value) => Some(value),
-            Patch::Clear => Some(Value::Null),
-        };
-        let group = self.group.as_ref();
-        let (id, key) = match target {
-            JobTarget::Id(id) => (Some(json!(id)), None),
-            JobTarget::Key(key, _) => (None, Some(json!(key))),
-        };
-        [
-            ("id", id),
-            ("singletonKey", key),
-            ("data", self.data.clone()),
-            (
-                "priority",
-                self.priority.map(|priority| json!(priority)),
-            ),
-            ("startAfter", start_after),
-            (
-                "retentionSeconds",
-                seconds(settings.retention),
-            ),
-            (
-                "expireInSeconds",
-                seconds(settings.expire_in),
-            ),
-            (
-                "deleteAfterSeconds",
-                seconds(settings.delete_after),
-            ),
-            (
-                "retryLimit",
-                settings.retry_limit.map(|limit| json!(limit)),
-            ),
-            (
-                "retryDelay",
-                seconds(settings.retry_delay),
-            ),
-            (
-                "retryBackoff",
-                settings
-                    .backoff
-                    .map(|backoff| json!(backoff.is_exponential())),
-            ),
-            (
-                "retryDelayMax",
-                settings.backoff.map(|backoff| {
-                    backoff
-                        .max_delay()
-                        .map_or(Value::Null, |max| json!(max.as_secs()))
-                }),
-            ),
-            (
-                "deadLetter",
-                patched(self.dead_letter.as_ref().map(|name| json!(name.as_str()))),
-            ),
-            (
-                "heartbeatSeconds",
-                patched(
-                    self.heartbeat
-                        .as_ref()
-                        .map(|interval| json!(interval.as_secs())),
-                ),
-            ),
-            (
-                "groupId",
-                patched(group.map(|group| json!(group.id))),
-            ),
-            (
-                "groupTier",
-                patched(
-                    group.map(|group| group.tier.as_ref().map_or(Value::Null, |tier| json!(tier))),
-                ),
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(key, value)| value.map(|present| (key.to_string(), present)))
-        .collect::<Map<String, Value>>()
-        .into()
     }
 }
 
@@ -283,27 +188,6 @@ pub struct UpsertResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn payload_carries_only_the_changes_and_the_target() {
-        let update = JobUpdate::builder()
-            .priority(4)
-            .clear_dead_letter()
-            .build()
-            .unwrap();
-        assert_eq!(
-            update.payload(&JobTarget::key("k")),
-            json!({"singletonKey": "k", "priority": 4, "deadLetter": null})
-        );
-    }
-
-    #[test]
-    fn clearing_a_group_clears_its_tier_too() {
-        let update = JobUpdate::builder().clear_group().build().unwrap();
-        let payload = update.payload(&JobTarget::Id(JobId::nil()));
-        assert_eq!(payload["groupId"], Value::Null);
-        assert_eq!(payload["groupTier"], Value::Null);
-    }
 
     #[test]
     fn reuses_the_queue_rules() {

@@ -75,9 +75,8 @@ async fn hold_lease(boss: &PgBoss, claim: &CronClaim) {
     let mut shutdown = boss.shutdown_signal();
     let mut next = Instant::now() + SECOND;
     while !schedules.is_empty() && next < claim.lease_until() && !*shutdown.borrow() {
-        rt::select! {
-            () = rt::sleep_until(next) => {}
-            _ = shutdown.changed() => return,
+        if !rt::nap_until(next, &mut shutdown).await {
+            return;
         }
         next += SECOND;
         let now = claim.database_time();
@@ -142,10 +141,7 @@ pub(crate) fn spawn_clock_monitor(boss: PgBoss) -> Task<()> {
             if let Err(error) = check_clock(&boss).await {
                 boss.event_bus().error("cron", &error);
             }
-            rt::select! {
-                () = rt::sleep(every) => {}
-                _ = shutdown.changed() => {}
-            }
+            rt::nap(every, &mut shutdown).await;
         }
     })
 }

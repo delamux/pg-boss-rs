@@ -1,11 +1,10 @@
-use std::time::Duration;
-
 use serde_json::{Map, Value, json};
 
-use super::sql::{ACTIVE, BAM_COMPLETED, RETAINED_STATES, literal, locked};
-use crate::domain::{
-    Patch, QueueName, QueueOptions, QueueSettings, SchemaName, UpdateQueueOptions,
+use super::{
+    payload,
+    sql::{ACTIVE, BAM_COMPLETED, RETAINED_STATES, literal, locked},
 };
+use crate::domain::{QueueName, QueueOptions, QueueSettings, SchemaName, UpdateQueueOptions};
 
 pub(crate) const DELETION_BATCH_SIZE: u32 = 10_000;
 const MAX_UUID: &str = "ffffffff-ffff-ffff-ffff-ffffffffffff";
@@ -37,20 +36,22 @@ pub(crate) fn create_queue(
 }
 
 pub(crate) fn update_payload(options: &UpdateQueueOptions) -> Value {
-    let mut payload = settings_json(options.settings());
-    patch_into(
-        &mut payload,
-        "deadLetter",
-        options.dead_letter().map(|name| json!(name.as_str())),
-    );
-    patch_into(
-        &mut payload,
-        "heartbeatSeconds",
-        options
-            .heartbeat()
-            .map(|interval| json!(interval.as_secs())),
-    );
-    Value::Object(payload)
+    let mut fields = settings_json(options.settings());
+    fields.extend(payload::object([
+        (
+            "deadLetter",
+            payload::patched(options.dead_letter().map(|name| json!(name.as_str()))),
+        ),
+        (
+            "heartbeatSeconds",
+            payload::patched(
+                options
+                    .heartbeat()
+                    .map(|interval| json!(interval.as_secs())),
+            ),
+        ),
+    ]));
+    Value::Object(fields)
 }
 
 pub(crate) fn update_queue(schema: &SchemaName) -> String {
@@ -274,42 +275,7 @@ pub(crate) fn reduce_retained_count(schema: &SchemaName) -> String {
 }
 
 fn settings_json(settings: &QueueSettings) -> Map<String, Value> {
-    let seconds = |duration: Option<Duration>| duration.map(|value| json!(value.as_secs()));
-    [
-        (
-            "retryLimit",
-            settings.retry_limit.map(|limit| json!(limit)),
-        ),
-        (
-            "retryDelay",
-            seconds(settings.retry_delay),
-        ),
-        (
-            "retryBackoff",
-            settings
-                .backoff
-                .map(|backoff| json!(backoff.is_exponential())),
-        ),
-        (
-            "retryDelayMax",
-            settings.backoff.map(|backoff| {
-                backoff
-                    .max_delay()
-                    .map_or(Value::Null, |max| json!(max.as_secs()))
-            }),
-        ),
-        (
-            "expireInSeconds",
-            seconds(settings.expire_in),
-        ),
-        (
-            "retentionSeconds",
-            seconds(settings.retention),
-        ),
-        (
-            "deleteAfterSeconds",
-            seconds(settings.delete_after),
-        ),
+    let own = [
         (
             "warningQueueSize",
             settings.warning_queue_size.map(|size| json!(size)),
@@ -327,28 +293,16 @@ fn settings_json(settings: &QueueSettings) -> Map<String, Value> {
         ),
         (
             "heartbeatSeconds",
-            seconds(settings.heartbeat),
+            payload::seconds(settings.heartbeat),
         ),
-    ]
-    .into_iter()
-    .filter_map(|(key, value)| value.map(|present| (key.to_string(), present)))
-    .collect()
-}
-
-fn patch_into(payload: &mut Map<String, Value>, key: &str, patch: Patch<Value>) {
-    match patch {
-        Patch::Keep => {}
-        Patch::Set(value) => {
-            payload.insert(key.to_string(), value);
-        }
-        Patch::Clear => {
-            payload.insert(key.to_string(), Value::Null);
-        }
-    }
+    ];
+    payload::object(payload::settings_fields(settings).into_iter().chain(own))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::domain::{Backoff, QueuePolicy};
 

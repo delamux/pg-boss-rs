@@ -777,9 +777,8 @@ where
     let mut shutdown = boss.shutdown_signal();
     rt::spawn(async move {
         while !*shutdown.borrow() {
-            rt::select! {
-                () = rt::sleep(every) => tick(boss.clone()).await,
-                _ = shutdown.changed() => {}
+            if rt::nap(every, &mut shutdown).await {
+                tick(boss.clone()).await;
             }
         }
     })

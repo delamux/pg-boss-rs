@@ -1,14 +1,15 @@
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{
     notify::channel,
+    payload,
     sql::{
         ACTIVE, CANCELLED, COMPLETED, CREATED, FAILED, KEY_STRICT_FIFO, RETAINED_STATES, RETRY,
         literal,
     },
 };
 use crate::domain::{
-    JobGroup, QueueName, SchemaName, SendOptions, StartAfter, Throttle,
+    JobGroup, QueueName, SchemaName, SendOptions, Throttle,
     defaults::{
         DELETION_SECONDS, EXPIRE_SECONDS, RETENTION_SECONDS, RETRY_DELAY_SECONDS, RETRY_LIMIT,
     },
@@ -64,24 +65,18 @@ pub(crate) fn job_payload(
     offset: Option<u64>,
 ) -> Value {
     let settings = &options.settings;
-    let seconds =
-        |duration: Option<std::time::Duration>| duration.map(|value| json!(value.as_secs()));
-    let start_after = options.start_after.map(|start| match start {
-        StartAfter::At(instant) => json!(instant.to_rfc3339_micros()),
-        StartAfter::Delay(delay) => json!(format!(
-            "{} milliseconds",
-            delay.as_millis()
-        )),
-    });
     let group = options.group.as_ref();
-    [
+    let own = [
         ("id", options.id.map(|id| json!(id))),
         ("data", data.cloned()),
         (
             "priority",
             options.priority.map(|priority| json!(priority)),
         ),
-        ("startAfter", start_after),
+        (
+            "startAfter",
+            payload::start_after(options.start_after),
+        ),
         (
             "singletonKey",
             options.singleton_key.as_ref().map(|key| json!(key)),
@@ -107,41 +102,8 @@ pub(crate) fn job_payload(
                 .map(|tier| json!(tier)),
         ),
         (
-            "expireInSeconds",
-            seconds(settings.expire_in),
-        ),
-        (
-            "deleteAfterSeconds",
-            seconds(settings.delete_after),
-        ),
-        (
-            "retentionSeconds",
-            seconds(settings.retention),
-        ),
-        (
-            "retryLimit",
-            settings.retry_limit.map(|limit| json!(limit)),
-        ),
-        (
-            "retryDelay",
-            seconds(settings.retry_delay),
-        ),
-        (
-            "retryBackoff",
-            settings
-                .backoff
-                .map(|backoff| json!(backoff.is_exponential())),
-        ),
-        (
-            "retryDelayMax",
-            settings
-                .backoff
-                .and_then(|backoff| backoff.max_delay())
-                .map(|max| json!(max.as_secs())),
-        ),
-        (
             "heartbeatSeconds",
-            seconds(settings.heartbeat),
+            payload::seconds(settings.heartbeat),
         ),
         (
             "deadLetter",
@@ -150,11 +112,8 @@ pub(crate) fn job_payload(
                 .as_ref()
                 .map(|name| json!(name.as_str())),
         ),
-    ]
-    .into_iter()
-    .filter_map(|(key, value)| value.map(|present| (key.to_string(), present)))
-    .collect::<Map<String, Value>>()
-    .into()
+    ];
+    payload::object(own.into_iter().chain(payload::settings_fields(settings))).into()
 }
 
 /// Inserts the jobs in `$1`, a JSON array of job payloads, and returns the ids of those that were
@@ -638,7 +597,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::domain::Backoff;
+    use crate::domain::{Backoff, StartAfter};
 
     #[test]
     fn payload_leaves_out_what_was_not_set() {

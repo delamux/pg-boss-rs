@@ -16,6 +16,19 @@ pub(crate) use crate::adapters::rt::{
 #[cfg(test)]
 pub(crate) use crate::adapters::rt::{test, yield_now};
 
+/// Sleeps for `duration` unless `stop` changes first. Returns whether the whole wait passed.
+pub(crate) async fn nap(duration: std::time::Duration, stop: &mut watch::Receiver<bool>) -> bool {
+    nap_until(Instant::now() + duration, stop).await
+}
+
+/// Sleeps until `deadline` unless `stop` changes first. Returns whether the deadline passed.
+pub(crate) async fn nap_until(deadline: Instant, stop: &mut watch::Receiver<bool>) -> bool {
+    select! {
+        () = sleep_until(deadline) => true,
+        _ = stop.changed() => false,
+    }
+}
+
 /// A wait that ran out of time before its future resolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Elapsed;
@@ -34,6 +47,26 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[crate::rt::test]
+    async fn a_nap_runs_to_its_end_when_nothing_changes() {
+        let (_sender, mut stop) = watch::channel(false);
+        assert!(nap(Duration::from_millis(5), &mut stop).await);
+    }
+
+    #[crate::rt::test]
+    async fn a_nap_ends_early_when_its_watch_changes() {
+        let (sender, mut stop) = watch::channel(false);
+        let napping = spawn(async move {
+            nap_until(
+                Instant::now() + Duration::from_secs(60),
+                &mut stop,
+            )
+            .await
+        });
+        sender.send_replace(true);
+        assert_eq!(napping.await.ok(), Some(false));
+    }
 
     #[crate::rt::test]
     async fn a_task_yields_its_output() {

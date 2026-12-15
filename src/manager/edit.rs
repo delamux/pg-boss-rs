@@ -3,8 +3,8 @@ use crate::{
     adapters::sql::{self, PgConnection},
     db::{Db, Statement},
     domain::{
-        FindJobs, JobDetails, JobId, JobTarget, JobUpdate, Queue, QueueName, QueuePolicy,
-        Timestamp, UpsertResult,
+        FindJobs, JobDetails, JobId, JobTarget, JobUpdate, Queue, QueuePolicy, Timestamp,
+        UpsertResult,
     },
     plans::{
         jobs::{DETAIL_COLUMNS, JOB_COLUMNS, insert_jobs_marked},
@@ -44,7 +44,7 @@ impl PgBoss {
         target: &JobTarget,
         changes: &JobUpdate,
     ) -> Result<Vec<JobId>, Error> {
-        let queue = self.queue_named(name).await?;
+        let queue = self.queue_for(name).await?;
         let ids = run_update(
             db,
             self.schema(),
@@ -78,7 +78,7 @@ impl PgBoss {
         changes: &JobUpdate,
         connection: Option<&mut PgConnection>,
     ) -> Result<UpsertResult, Error> {
-        let queue = self.queue_named(name).await?;
+        let queue = self.queue_for(name).await?;
         if queue.policy() == QueuePolicy::KeyStrictFifo && !target.by_key() {
             return Err(Error::InvalidOption {
                 option: "singleton_key",
@@ -188,7 +188,9 @@ impl PgBoss {
                     queue.notify(),
                     target.by_key(),
                 );
-                let mut payload = serde_json::Value::Array(vec![changes.payload(target)]);
+                let mut payload = serde_json::Value::Array(vec![plan::job_update_payload(
+                    changes, target,
+                )]);
                 attach_carrier(&mut payload, carrier);
                 let inserted: Vec<JobId> = Statement::new(sql)
                     .bind(payload.to_string())
@@ -224,7 +226,7 @@ impl PgBoss {
         name: &str,
         ids: &[JobId],
     ) -> Result<(), Error> {
-        let queue = self.queue_named(name).await?;
+        let queue = self.queue_for(name).await?;
         Statement::new(plan::restore_jobs(
             self.schema(),
             queue.table(),
@@ -241,7 +243,7 @@ impl PgBoss {
 
     /// Lists a queue's jobs, oldest first, with every stored field.
     pub async fn find_jobs(&self, name: &str, filters: FindJobs) -> Result<Vec<JobDetails>, Error> {
-        let queue = self.queue_named(name).await?;
+        let queue = self.queue_for(name).await?;
         let anchor = match filters.after {
             None => None,
             Some(after) => Some(self.find_anchor(&queue, after).await?),
@@ -277,11 +279,6 @@ impl PgBoss {
         crate::contractor::installed_version(self.db(), self.schema()).await
     }
 
-    async fn queue_named(&self, name: &str) -> Result<Queue, Error> {
-        let name = QueueName::try_from(name)?;
-        self.queue_cache(&name).await
-    }
-
     async fn find_anchor(&self, queue: &Queue, after: JobId) -> Result<Timestamp, Error> {
         Statement::new(plan::find_anchor(
             self.schema(),
@@ -314,7 +311,7 @@ async fn run_update(
         queue.notify(),
     );
     Statement::new(sql)
-        .bind(changes.payload(target).to_string())
+        .bind(plan::job_update_payload(changes, target).to_string())
         .fetch_scalars(db)
         .await
 }

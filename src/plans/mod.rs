@@ -7,6 +7,7 @@ pub(crate) mod job_table;
 pub(crate) mod jobs;
 pub(crate) mod migrations;
 pub(crate) mod notify;
+pub(crate) mod payload;
 pub(crate) mod pubsub;
 pub(crate) mod queue;
 pub(crate) mod redrive;

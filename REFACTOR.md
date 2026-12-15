@@ -134,24 +134,36 @@ Ground rules for every item:
 
 ## 4. DRY: one place for each piece of knowledge
 
-### 4.1 Job/queue options JSON — [ ]
+### 4.1 Job/queue options JSON — [x]
 
 - **Now:** three near-copies at `plans/jobs.rs:55`, `domain/job_update.rs:61` and
   `plans/queue.rs:276`, including the `retryDelayMax` builder (`plans/jobs.rs:130`,
   `domain/job_update.rs:119`, `plans/queue.rs:294`).
 - **Replace with:** one `plans/payload.rs`, tested once. The domain gives the values; plans
   writes the JSON.
+- **Done:** `plans/payload.rs` has `object`, `seconds`, `start_after`, `patched` and
+  `settings_fields`, the seven settings jobs and queues share. `JobUpdate::payload` left the
+  domain for `plans::update::job_update_payload`. A job insert now sends `retryDelayMax: null` for
+  a backoff with no max, as updates do. The insert reads it through
+  `COALESCE(x."retryDelayMax", q.retry_delay_max)`, so null and a missing key behave the same.
 
-### 4.2 Settle commands — [ ]
+### 4.2 Settle commands — [-] not done
 
 - **Now:** `complete_on`, `fail_on`, `cancel_on` and `delete_job_on` in `manager/jobs.rs`
   (~60 lines) share a shape.
 - **Replace with:** one private `settle_with(plan, ...)`. The public methods stay as they are.
+- **Decision:** not done. Each command builds a different plan (complete takes
+  `include_queued`), binds a different output, and delete reads one more column and adjusts the
+  retained count. A shared helper would need four parameters plus an async closure, against the
+  0–3 parameter rule, to save about 15 lines. The shared part (`settle_command`) is already
+  factored out.
 
-### 4.3 `queue_named` and `queue_for` — [ ]
+### 4.3 `queue_named` and `queue_for` — [x]
 
 - `manager/edit.rs:280` and `manager/jobs.rs:534` are identical. Keep `queue_for` and delete the
   other.
+- **Done:** four more hand-written copies (`touch_on`, `insert_on`, `delete_all_jobs`,
+  `delete_jobs_of`) use `queue_for` too.
 
 ### 4.4 Backoff and jitter — [x]
 
@@ -164,10 +176,14 @@ Ground rules for every item:
   start, listen and delete-queue waits now use. Randomness is `adapters::random::below(n)`, in its
   own adapter (`random_uuid.rs`) rather than the runtime port, since it is not the runtime's.
 
-### 4.5 Waiting for shutdown — [ ]
+### 4.5 Waiting for shutdown — [x]
 
 - `select! { sleep, shutdown }` appears in 6 places. Replace it with one
   `rt::sleep_or_cancelled(duration, &token) -> bool`.
+- **Done as:** `rt::nap(duration, &mut stop)` and `rt::nap_until(deadline, &mut stop)`, which
+  return whether the whole wait passed. They are used in 7 places: the claim timer, the cron loop
+  and clock monitor, the notifier, the registrar, the client's periodic tasks, and the worker's
+  rate-limit wait.
 
 ### 4.6 Event sources and singleton-key error — [ ]
 

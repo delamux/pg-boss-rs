@@ -220,8 +220,7 @@ impl PgBoss {
         name: &str,
         jobs: JobRefs,
     ) -> Result<CommandResponse, Error> {
-        let name = QueueName::try_from(name)?;
-        let queue = self.queue_cache(&name).await?;
+        let queue = self.queue_for(name).await?;
         let sql = plan::touch_jobs(
             self.schema(),
             queue.table(),

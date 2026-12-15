@@ -1,5 +1,62 @@
-use super::sql::{ACTIVE, CREATED, literal};
-use crate::domain::{JobTarget, KeyMatch, QueueName, SchemaName};
+use serde_json::{Value, json};
+
+use super::{
+    payload,
+    sql::{ACTIVE, CREATED, literal},
+};
+use crate::domain::{JobTarget, JobUpdate, KeyMatch, QueueName, SchemaName};
+
+/// The payload `update_jobs` reads: only the fields that change, plus the target. A cleared
+/// setting is written as `null`.
+pub(crate) fn job_update_payload(update: &JobUpdate, target: &JobTarget) -> Value {
+    let group = update.group.as_ref();
+    let (id, key) = match target {
+        JobTarget::Id(id) => (Some(json!(id)), None),
+        JobTarget::Key(key, _) => (None, Some(json!(key))),
+    };
+    let own = [
+        ("id", id),
+        ("singletonKey", key),
+        ("data", update.data.clone()),
+        (
+            "priority",
+            update.priority.map(|priority| json!(priority)),
+        ),
+        (
+            "startAfter",
+            payload::start_after(update.start_after),
+        ),
+        (
+            "deadLetter",
+            payload::patched(update.dead_letter.as_ref().map(|name| json!(name.as_str()))),
+        ),
+        (
+            "heartbeatSeconds",
+            payload::patched(
+                update
+                    .heartbeat
+                    .as_ref()
+                    .map(|interval| json!(interval.as_secs())),
+            ),
+        ),
+        (
+            "groupId",
+            payload::patched(group.map(|group| json!(group.id))),
+        ),
+        (
+            "groupTier",
+            payload::patched(
+                group.map(|group| group.tier.as_ref().map_or(Value::Null, |tier| json!(tier))),
+            ),
+        ),
+    ];
+    payload::object(
+        own.into_iter().chain(payload::settings_fields(
+            &update.settings,
+        )),
+    )
+    .into()
+}
 
 /// When `startAfter` is in the payload, the start time it names; otherwise the job's own.
 fn new_start_after(schema: &SchemaName) -> String {
@@ -139,4 +196,31 @@ pub(crate) fn find_jobs(schema: &SchemaName, table: &str, columns: &str) -> Stri
 /// `$1` queue, `$2` id. The creation time of the job a page continues after.
 pub(crate) fn find_anchor(schema: &SchemaName, table: &str) -> String {
     format!("SELECT created_on FROM {schema}.{table} WHERE name = $1 AND id = $2")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::JobId;
+
+    #[test]
+    fn a_job_update_payload_carries_only_the_changes_and_the_target() {
+        let update = JobUpdate::builder()
+            .priority(4)
+            .clear_dead_letter()
+            .build()
+            .unwrap();
+        assert_eq!(
+            job_update_payload(&update, &JobTarget::key("k")),
+            json!({"singletonKey": "k", "priority": 4, "deadLetter": null})
+        );
+    }
+
+    #[test]
+    fn clearing_a_group_clears_its_tier_too() {
+        let update = JobUpdate::builder().clear_group().build().unwrap();
+        let payload = job_update_payload(&update, &JobTarget::Id(JobId::nil()));
+        assert_eq!(payload["groupId"], Value::Null);
+        assert_eq!(payload["groupTier"], Value::Null);
+    }
 }

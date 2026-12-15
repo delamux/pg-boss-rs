@@ -155,15 +155,14 @@ impl PgBoss {
     /// Deletes every job of a queue. Returns how many were deleted, or `None` for a partitioned
     /// queue, whose table is truncated instead and leaves nothing to count.
     pub async fn delete_all_jobs(&self, name: &str) -> Result<Option<u64>, Error> {
-        let name = QueueName::try_from(name)?;
-        let queue = self.queue_cache(&name).await?;
+        let queue = self.queue_for(name).await?;
         if !queue.partition() {
             return self
                 .delete_in_batches(&queue, JobSelection::All)
                 .await
                 .map(Some);
         }
-        self.truncate_jobs(queue.table(), Some(&name)).await
+        self.truncate_jobs(queue.table(), Some(queue.name())).await
     }
 
     /// Deletes every job of every queue by truncating the job tables, and zeroes the queues'
@@ -277,8 +276,7 @@ impl PgBoss {
     }
 
     async fn delete_jobs_of(&self, name: &str, selection: JobSelection) -> Result<u64, Error> {
-        let name = QueueName::try_from(name)?;
-        let queue = self.queue_cache(&name).await?;
+        let queue = self.queue_for(name).await?;
         self.delete_in_batches(&queue, selection).await
     }
 

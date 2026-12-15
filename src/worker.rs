@@ -353,10 +353,11 @@ impl<T: Fetched> Worker<T> {
 
             let allowance = self.allowance();
             if allowance == 0 {
-                rt::select! {
-                    () = rt::sleep(self.rate_wait().max(MIN_SLEEP)) => {}
-                    _ = stopped.changed() => {}
-                }
+                rt::nap(
+                    self.rate_wait().max(MIN_SLEEP),
+                    &mut stopped,
+                )
+                .await;
                 continue;
             }
             let fetch = self

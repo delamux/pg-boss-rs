@@ -180,8 +180,8 @@ impl PgBoss {
         name: &str,
         jobs: Vec<(Option<Value>, SendOptions)>,
     ) -> Result<Vec<JobId>, Error> {
-        let name = QueueName::try_from(name)?;
-        let queue = self.queue_cache(&name).await?;
+        let queue = self.queue_for(name).await?;
+        let name = queue.name().clone();
         jobs.iter()
             .try_for_each(|(_, options)| require_singleton_key(&queue, options))?;
         // A spy records each job from what was sent, matched by id: skipped conflicts shift the

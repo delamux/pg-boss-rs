@@ -68,6 +68,12 @@ it is compatible with.
 
 ### Fixed
 
+- A panic while the client held one of its in-memory locks (workers, wakers, the queue cache,
+  drain and spy state, group and rate limits) no longer turns later uses of that state into
+  silent no-ops: a drain could report done early, local group concurrency and the rate limit
+  could go unenforced, and a new worker could go untracked and never be stopped. The lock is now
+  taken back and the state used as it stands.
+
 - Schema drift detection no longer reports pg-boss's own functions as changed on a schema that
   pg-boss on Node.js installed: function bodies laid out on other lines, with or without spaces
   inside parentheses, compare equal.

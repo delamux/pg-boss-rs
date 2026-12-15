@@ -1,0 +1,270 @@
+# Refactor spec
+
+Everything the code review of 2026-12-15 found to replace, as a checklist. Each item says what is
+there now, what replaces it, and how we know it is done. Items are grouped by theme and ordered by
+priority inside each group; the order of the groups is the order of the work.
+
+Ground rules for every item:
+
+- TDD: a failing test first where behaviour changes; a pure refactor keeps the suite green.
+- One theme per commit. `cargo test`, `cargo clippy --all-targets --all-features -D warnings` and
+  `cargo doc -D warnings` pass before each commit.
+- No public API change outside a minor release (0.3); items that need one say so.
+- Libraries that give the domain what Rust lacks (dates, zones, cron, rrule) are used, not
+  rewritten, but they reach the domain only through our own types, with the library inside
+  `src/adapters/`. Every library stays behind an adapter so it can be replaced and stubbed.
+
+---
+
+## 1. Poisoned locks (correctness)
+
+### 1.1 One way to take a std lock — [x]
+
+- **Now:** ~56 sites use `mutex.lock().ok()`, `if let Ok(..) = mutex.lock()` or
+  `.lock().map(..).unwrap_or(..)`. A lock poisoned by a panic then skips the update or reads a
+  default without a word: a drain reports done early (`drain.rs`), group concurrency and the rate
+  limit go unenforced (`worker.rs`), a new worker is never tracked and so never stopped
+  (`client.rs:654`), shutdown fails no held jobs (`worker.rs:482,581`).
+- **Replace with:** `crate::sync::Locked::locked()` for `Mutex`, and `Shared::reading()` /
+  `writing()` for `RwLock`. They take the guard back from a poisoned lock
+  (`unwrap_or_else(PoisonError::into_inner)`). Done: `src/sync.rs`, with its tests. Every call site
+  is switched, the queue cache's `RwLock` and the OpenTelemetry adapter's locks included.
+- **Call sites:** `client.rs` 18, `worker.rs` 10, `spy.rs` 9, `events.rs` 6, `nurse.rs` 4,
+  `vacuum.rs` 4, `registrar.rs` 2, `drain.rs` 1, `adapters/telemetry_otel.rs` 1, and
+  `host_metrics.rs` 1 plus `adapters/time_jiff.rs` 1, which already recover by hand and switch
+  to the helper. Async locks (`rt::Mutex`) are left alone.
+- **Knock-on simplifications:** `DrainBoard::with` returns `T`, not `Option<T>`, so its
+  `.unwrap_or_default()` callers go. The `bool`/`Option` fallbacks in `events.rs`, `nurse.rs` and
+  `registrar.rs` go too.
+- **Done when:** `grep -rn "\.lock()" src` shows only `rt::Mutex` sites, the test code and
+  `sync.rs`.
+
+---
+
+## 2. One definition of states and policies in SQL (no magic strings)
+
+### 2.1 Job states in SQL come from `JobState` — [x]
+
+- **Now:** 104 quoted state or policy literals in `src/plans/` outside migrations:
+  - `jobs.rs` 24, `supervise.rs` 16, `fetch.rs` 13, `redrive.rs` 12, `install.rs` 9,
+    `stats.rs` 7, `true_up.rs` 6, `queue.rs` 4, `update.rs` 4;
+  - `job_table.rs`, `mod.rs` and `schedule.rs` have 2 each;
+  - `drift.rs` and `flow.rs` have 1 each.
+- **Replace with:**
+  - `plans::job_table::state_in` becomes `pub(crate)` and moves to `plans/sql.rs`.
+  - Add a `plans::sql::state(JobState) -> String` that quotes one state, plus named fragments
+    for repeated sets: `live_states()` exists, and others are added the same way when used three
+    or more times.
+  - `format!` interpolates them; the SQL text produced is unchanged.
+- **Proof:** each plan's existing unit test keeps its expected SQL, or gains one first. The
+  conformance and integration suites are unchanged.
+- **Done as:** `plans::sql` holds the quoted constants `CREATED` … `FAILED`, the policies and
+  `BAM_COMPLETED`/`BAM_REJECTED`, built from each enum's `as_str` (now a `const fn`). It also
+  holds `StatesIn` with `RETAINED_STATES` and `LIVE_STATES`. Templates read `state < {ACTIVE}`.
+  Only test expectations keep literal SQL.
+- **Out of scope:** `src/plans/migrations/` (34 literals). Migrations are frozen history: they
+  must produce the SQL of their version even if an enum changes later.
+
+### 2.2 Queue policies in SQL come from `QueuePolicy` — [x]
+
+- Same as 2.1 for `'standard' | 'short' | 'singleton' | 'stately' | 'exclusive' |
+  'key_strict_fifo'`, via `QueuePolicy::as_str`.
+
+### 2.3 Public enums are `#[non_exhaustive]` — [ ] (0.3, breaking)
+
+- **Now:** `JobState` and `QueuePolicy` are exhaustive. The house rule says otherwise.
+- **Replace with:** `#[non_exhaustive]`. This breaks users who `match` exhaustively, so it waits
+  for 0.3 and goes in the CHANGELOG.
+
+---
+
+## 3. Latent panics, casts and swallowed errors
+
+### 3.1 Flow validation indexes maps — [ ]
+
+- **Now:** `domain/flow.rs:157-160` uses `ids[...]` and `names[parent]`. These are safe only
+  because a check in another block ran first.
+- **Replace with:** `.get(..)` with `?` into `Error`. While at it, split the ~90-line `try_from`
+  (lines 75–165) into named steps: uniqueness, parents known, no cycles, ids assigned. Each step
+  uses iterators with `try_for_each` and `?`.
+
+### 3.2 `attempt - 1` underflow — [ ]
+
+- **Now:** `manager/queues.rs:340-341`; with `attempt == 0` it panics in debug and wraps in
+  release.
+- **Replace with:** `attempt.saturating_sub(1)` as part of 4.4 (one backoff helper), with a test
+  for attempt 0.
+
+### 3.3 Truncating `as` casts — [ ]
+
+- **Now:** `manager/fetch.rs:280` has `len() as u32`, and `worker.rs:599-600` has `as u32/u64`.
+- **Replace with:** `u32::try_from(..).unwrap_or(u32::MAX)`, or the like, behind one helper
+  where it repeats. About 8 copies of `try_from(i64).unwrap_or_default()` become one
+  `non_negative(i64) -> u64`, kept beside the row mapping.
+
+### 3.4 Errors read as "nothing" — [ ]
+
+- `manager/work.rs:238-250`: `.ok().flatten()` cannot tell "no job" from "query failed". It should
+  propagate the error.
+- `manager/flow.rs:262`: invalid queue names are dropped silently. They should become an error.
+- `domain/vacuum`: a `last_vacuum` of `None` is read as `0.0`. "Never vacuumed" should be its own
+  case.
+- `nurse.rs:279`: the 6-tuple of evidence should be a named struct.
+- The lease `Drop` without a runtime should log that the job was left to expire.
+
+---
+
+## 4. DRY: one place for each piece of knowledge
+
+### 4.1 Job/queue options JSON — [ ]
+
+- **Now:** three near-copies at `plans/jobs.rs:55`, `domain/job_update.rs:61` and
+  `plans/queue.rs:276`, including the `retryDelayMax` builder (`plans/jobs.rs:130`,
+  `domain/job_update.rs:119`, `plans/queue.rs:294`).
+- **Replace with:** one `plans/payload.rs`, tested once. The domain gives the values; plans
+  writes the JSON.
+
+### 4.2 Settle commands — [ ]
+
+- **Now:** `complete_on`, `fail_on`, `cancel_on` and `delete_job_on` in `manager/jobs.rs`
+  (~60 lines) share a shape.
+- **Replace with:** one private `settle_with(plan, ...)`. The public methods stay as they are.
+
+### 4.3 `queue_named` and `queue_for` — [ ]
+
+- `manager/edit.rs:280` and `manager/jobs.rs:534` are identical. Keep `queue_for` and delete the
+  other.
+
+### 4.4 Backoff and jitter — [ ]
+
+- **Now:** exponential backoff with a cap appears three times (`domain/lifecycle.rs:44,54`,
+  `manager/queues.rs:340`). Jitter taken from a UUID appears twice (`manager/fetch.rs:540`,
+  `manager/queues.rs:342`).
+- **Replace with:** one pure `domain::retry::backoff(attempt, base, cap)`, and one
+  `rt::random_below(n)` behind the runtime port, so tests can stub it.
+
+### 4.5 Waiting for shutdown — [ ]
+
+- `select! { sleep, shutdown }` appears in 6 places. Replace it with one
+  `rt::sleep_or_cancelled(duration, &token) -> bool`.
+
+### 4.6 Event sources and singleton-key error — [ ]
+
+- Event source literals (`"registrar"` ×4, `"cron"` ×4, …, ~17 in all) should become an
+  `EventSource` enum with `as_str`.
+- The singleton-key error built twice should become one constructor.
+
+### 4.7 `wake_workers` after autocommit — [ ]
+
+- The repeated "run, then wake the queue's workers" pattern should become one helper.
+
+### 4.8 Test helpers — [ ]
+
+- **Now:** `boss_with_queue` ×11, `reaches` ×4, `next_matching`, `rewind` and `slow_polling` are
+  copied across `tests/*.rs` (~120 lines).
+- **Replace with:** `tests/common/mod.rs`.
+
+---
+
+## 5. Module boundaries: domain, adapters, shared
+
+### 5.1 Domain ports, not engine names — [ ]
+
+- **Now:** the domain already owns its types and ports:
+  - `Timestamp` and `TimeZone` are value objects;
+  - `Recurrence` is the port that cron and rrule implement in `adapters/`.
+- **Two leaks remain:**
+  - `domain/schedule.rs:9` and `domain/recurrence.rs:4` name the concrete engine
+    (`adapters::CronEngine`, `adapters::RuleEngine`) to parse text, so the domain picks the
+    library.
+  - `domain/time.rs:17` calls the time adapter's free functions.
+- **Replace with:** parsing behind the port as well, through a domain trait implemented by the
+  adapter (for example `RecurrenceParser`), wired in `adapters/mod.rs`. Domain code then names only
+  domain items. The time adapter keeps a narrow, documented contract (`rfc3339`,
+  `parse_rfc3339`, zones) that the domain calls through one module alias. That is acceptable as a
+  port if the architecture test pins it.
+- **Done when:** the architecture test (5.5) allows `domain → adapters` only through the named
+  port aliases.
+
+### 5.2 `Job` depends on the runtime — [ ]
+
+- **Now:** `domain/job.rs:6` imports `crate::signal::JobSignal`, which wraps tokio-util's
+  `CancellationToken`.
+- **Replace with:** the signal lives on the handler context outside the domain, or the domain
+  defines a small cancellation port that `signal.rs` implements. Pick whichever keeps the public
+  `Job::signal()` working.
+
+### 5.3 Transactions only in `db/` — [ ]
+
+- **Now:** `sql::begin` and `sql::commit` are called in `manager/flow.rs:108,117`,
+  `manager/transactional.rs:97,133` and `manager/edit.rs:150,160`.
+- **Replace with:** `Database::in_transaction(|tx| ...)`.
+
+### 5.4 Libraries outside `adapters/` — [ ]
+
+- `telemetry/metrics.rs` uses the `metrics` crate: move it to `adapters/metrics_*.rs`.
+- `host_metrics.rs` reads `/proc` and cgroups. That is environment, so it moves to `adapters/`.
+- `rows.rs` moves to `db/rows.rs`, next to the driver that produces the rows.
+
+### 5.5 Architecture test covers internal rules — [ ]
+
+- **Now:** `tests/architecture.rs` `CONFINED` lists the stale `chrono_tz` and misses `metrics`
+  and `uuid`. It checks only external crates.
+- **Replace with:**
+  - fix the list;
+  - add rules between our own modules: `domain` uses no crate module except the named ports;
+    `plans` uses only `domain`; raw SQL runs only in `db/`.
+  - Today's exceptions are listed explicitly and shrink as items land.
+
+### 5.6 Group the crate root — [ ] (internal paths only)
+
+- `schema/`: contractor, migrations, drifter, bam.
+- `maintenance/`: supervisor, vacuum, nurse, timekeeper, claim_timer, registrar, notifier.
+- `work/`: worker, signal, drain, spy.
+- `sync.rs` stays at the root as shared code. No catch-all `util/`: each helper lives next to its
+  concept.
+- Public paths (`admin`, `middleware`, re-exports in `lib.rs`) do not change.
+
+---
+
+## 6. Functional style
+
+### 6.1 Imperative loops — [ ]
+
+- `domain/vacuum.rs:153,232` are hand-written folds. Replace them with `max_by_key`, keeping the
+  tie order and covering it with a test.
+- `domain/recurrence.rs:62` allocates for each line. Use an iterator chain.
+- Two hard-to-read combinator chains, `worker.rs:274` and `percentile()` in `queue_stats.rs:245`,
+  should be named steps.
+
+### 6.2 `match` on `bool` — [ ] (house rule decision first)
+
+- About 60 sites use `match cond { true => .., false => .. }` to obey "no else".
+- **Decide:** keep it, or allow `then` / `then_some` / `bool::then` and `if let ... else` for
+  guards. Apply the decision in one sweep.
+
+### 6.3 Small things — [ ]
+
+- `invalid(&format!(..))` allocates twice.
+- `warning.rs:93` has an eager `unwrap_or`.
+- There are 4 `map_or_else` that read better as `if let`.
+
+---
+
+## 7. Dead or over-exposed API
+
+- [ ] `JobFilter` is `pub` but not re-exported. Make it `pub(crate)`.
+- [ ] `rows::count` should be private.
+- [ ] `JobSignal::token()` has been deprecated since 0.2, has no callers and exposes tokio-util.
+  Remove it in 0.3.
+- [ ] `JobId::FromStr::Err = uuid::Error` leaks uuid. Use our own error in 0.3.
+- [ ] Review whether `add_bins` belongs in the public surface.
+
+---
+
+## Not doing
+
+- Clippy pedantic/nursery bulk lints: `must_use` ×285, redundant `pub(crate)` ×273,
+  `const fn` ×254, `Self` ×147, `# Errors` docs ×147. They are noise next to the items above.
+  Revisit `# Errors` on public items only.
+- A rename of `adapters/` to `infra/`, or a new `ports/` folder: churn without a rule behind it.

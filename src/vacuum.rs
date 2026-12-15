@@ -15,6 +15,7 @@ use crate::{
         },
     },
     plans::vacuum as plan,
+    sync::Locked,
 };
 
 /// Columns of the xmin horizon query besides one per source, named as `plans::vacuum` names them.
@@ -75,9 +76,7 @@ pub(crate) async fn check(boss: &PgBoss) -> Result<(), Error> {
         .await?;
     let tables: Vec<TableStats> = rows.into_iter().map(table_stats).collect();
     let (unvacuumed, stuck, autovacuum) = {
-        let Ok(mut watch) = boss.nurse().vacuum().lock() else {
-            return Ok(());
-        };
+        let mut watch = boss.nurse().vacuum().locked();
         let diagnosis = watch.observe(&tables);
         let autovacuum = watch.autovacuum_warning(&diagnosis.unvacuumed).cloned();
         let stuck = match watch.xmin_warned() {
@@ -151,9 +150,7 @@ async fn warn_xmin_horizon(boss: &PgBoss, stuck: &[Garbage]) -> Result<(), Error
     let Some(table) = worst(stuck) else {
         return Ok(());
     };
-    if let Ok(mut watch) = boss.nurse().vacuum().lock() {
-        watch.mark_xmin_warned();
-    }
+    boss.nurse().vacuum().locked().mark_xmin_warned();
     let backend = horizon.backend(source);
     let data = json!({
         "source": source.as_str(),
@@ -191,12 +188,7 @@ async fn read_horizon(
     boss: &PgBoss,
     last_vacuum: Timestamp,
 ) -> Result<Option<(XminHorizon, Vec<XminSource>)>, Error> {
-    let attempted = boss
-        .nurse()
-        .vacuum()
-        .lock()
-        .map(|watch| watch.sources())
-        .unwrap_or_default();
+    let attempted = boss.nurse().vacuum().locked().sources();
     if attempted.is_empty() {
         return Ok(None);
     }
@@ -216,9 +208,7 @@ async fn read_horizon(
                 }
             }
             let none_readable = readable.is_empty();
-            if let Ok(mut watch) = boss.nurse().vacuum().lock() {
-                watch.narrow_to(readable);
-            }
+            boss.nurse().vacuum().locked().narrow_to(readable);
             if none_readable {
                 let data = json!({
                     "type": WarningType::XminHorizon.as_str(),

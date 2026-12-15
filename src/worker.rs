@@ -18,6 +18,7 @@ use crate::{
     rows::{JobDetailsRow, JobRow},
     rt::{self, Instant, Notify, Task, watch},
     signal::{BatchSignal, CancelReason, JobSignal},
+    sync::Locked,
 };
 
 /// Job ids a handler overrun warning lists.
@@ -233,16 +234,13 @@ impl WorkerHandle {
         }
         let held: Vec<JobAttempt> = self
             .in_flight
-            .lock()
-            .map(|held| {
-                held.iter()
-                    .map(|(attempt, signal)| {
-                        signal.cancel(CancelReason::Shutdown);
-                        *attempt
-                    })
-                    .collect()
+            .locked()
+            .iter()
+            .map(|(attempt, signal)| {
+                signal.cancel(CancelReason::Shutdown);
+                *attempt
             })
-            .unwrap_or_default();
+            .collect();
         if !held.is_empty() {
             let output = error_output(SHUTDOWN_MESSAGE);
             if let Err(error) = boss.fail(self.name.as_str(), held, Some(output)).await {
@@ -271,44 +269,34 @@ type Rate = Arc<Mutex<TokenBucket>>;
 impl<T: Fetched> Worker<T> {
     /// Jobs the next fetch may ask for: the batch size, capped by the rate limit's tokens.
     fn allowance(&self) -> u32 {
-        self.rate.as_ref().and_then(|rate| rate.lock().ok()).map_or(
-            self.options.batch_size,
-            |mut bucket| {
-                bucket.take(
-                    self.options.batch_size,
-                    Instant::now().into_std(),
-                )
-            },
-        )
+        self.rate.as_ref().map_or(self.options.batch_size, |rate| {
+            rate.locked().take(
+                self.options.batch_size,
+                Instant::now().into_std(),
+            )
+        })
     }
 
     /// Gives back the tokens of jobs a fetch asked for but did not get.
     fn return_unused(&self, asked: u32, got: usize) {
         let unused = asked.saturating_sub(u32::try_from(got).unwrap_or(u32::MAX));
-        if let Some(mut bucket) = self.rate.as_ref().and_then(|rate| rate.lock().ok()) {
-            bucket.give_back(unused);
+        if let Some(rate) = &self.rate {
+            rate.locked().give_back(unused);
         }
     }
 
     /// How long until the rate limit allows another job.
     fn rate_wait(&self) -> Duration {
-        self.rate
-            .as_ref()
-            .and_then(|rate| rate.lock().ok())
-            .map_or(Duration::ZERO, |mut bucket| {
-                bucket.until_next(Instant::now().into_std())
-            })
+        self.rate.as_ref().map_or(Duration::ZERO, |rate| {
+            rate.locked().until_next(Instant::now().into_std())
+        })
     }
 
     /// The next fetch: the worker's filter, minus groups at this handle's local limit.
     fn fetch_options(&self, batch_size: u32) -> FetchOptions {
         let mut filter = self.options.filter.clone();
         if let Some(limits) = &self.options.local_group_concurrency {
-            let full = self
-                .groups
-                .lock()
-                .map(|groups| groups.full(limits))
-                .unwrap_or_default();
+            let full = self.groups.locked().full(limits);
             filter.ignore_groups.extend(full);
         }
         FetchOptions {
@@ -323,10 +311,7 @@ impl<T: Fetched> Worker<T> {
         let Some(limits) = &self.options.local_group_concurrency else {
             return jobs;
         };
-        let (allowed, excess) = match self.groups.lock() {
-            Ok(mut groups) => groups.admit(jobs, limits),
-            Err(_) => (jobs, Vec::new()),
-        };
+        let (allowed, excess) = self.groups.locked().admit(jobs, limits);
         if !excess.is_empty() {
             let ids: Vec<JobId> = excess.iter().map(|claim| claim.job().id()).collect();
             if let Err(error) = self.boss.restore(self.name.as_str(), &ids).await {
@@ -339,17 +324,12 @@ impl<T: Fetched> Worker<T> {
     /// What this handle's loops hold per group, for the group hop to leave room by.
     fn local_snapshot(&self) -> Option<crate::domain::group_fetch::LocalSnapshot> {
         let limits = self.options.local_group_concurrency.as_ref()?;
-        self.groups
-            .lock()
-            .ok()
-            .map(|groups| groups.snapshot(limits))
+        Some(self.groups.locked().snapshot(limits))
     }
 
     fn release(&self, jobs: &[Job]) {
-        if self.options.local_group_concurrency.is_some()
-            && let Ok(mut groups) = self.groups.lock()
-        {
-            groups.release(jobs);
+        if self.options.local_group_concurrency.is_some() {
+            self.groups.locked().release(jobs);
         }
     }
 
@@ -479,13 +459,11 @@ impl<T: Fetched> Worker<T> {
 
         let batch = jobs;
         let attempts = JobRefs::from(&batch);
-        if let Ok(mut held) = self.in_flight.lock() {
-            held.extend(
-                batch
-                    .iter()
-                    .map(|job| (job.attempt(), job.signal().clone())),
-            );
-        }
+        self.in_flight.locked().extend(
+            batch
+                .iter()
+                .map(|job| (job.attempt(), job.signal().clone())),
+        );
         self.boss.spy_on(&self.name, &ids).await;
         let began = Instant::now();
         self.boss.event_bus().progress(self.drain_key, |wip| {
@@ -578,7 +556,8 @@ impl<T: Fetched> Worker<T> {
         if let Err(error) = settled {
             self.boss.event_bus().error("worker", &error);
         }
-        if let Ok(mut held) = self.in_flight.lock() {
+        {
+            let mut held = self.in_flight.locked();
             batch.iter().for_each(|job| {
                 held.remove(&job.attempt());
             });

@@ -8,6 +8,7 @@ use std::{
 use crate::domain::JobId;
 use crate::domain::QueueName;
 use crate::rt::oneshot;
+use crate::sync::Locked;
 use serde_json::Value;
 
 /// The points in a job's life a spy records.
@@ -62,12 +63,8 @@ impl std::fmt::Debug for JobSpy {
 impl JobSpy {
     /// Forgets every recorded job and drops every pending wait.
     pub fn clear(&self) {
-        if let Ok(mut seen) = self.seen.lock() {
-            seen.clear();
-        }
-        if let Ok(mut waiting) = self.waiting.lock() {
-            waiting.clear();
-        }
+        self.seen.locked().clear();
+        self.waiting.locked().clear();
     }
 
     /// Resolves with the first job in `state` whose data `selector` accepts, already recorded or
@@ -91,7 +88,7 @@ impl JobSpy {
 
     async fn wait(&self, selector: Selector, state: SpyState) -> Option<SpyJob> {
         let receiver = {
-            let seen = self.seen.lock().ok()?;
+            let seen = self.seen.locked();
             if let Some(job) = seen
                 .values()
                 .find(|job| job.state == state && selector(job))
@@ -99,7 +96,7 @@ impl JobSpy {
                 return Some(job.clone());
             }
             let (reply, receiver) = oneshot::channel();
-            self.waiting.lock().ok()?.push(Waiter {
+            self.waiting.locked().push(Waiter {
                 state,
                 selector,
                 reply,
@@ -111,19 +108,16 @@ impl JobSpy {
 
     /// Records a job and resolves the waits it matches.
     pub(crate) fn record(&self, job: SpyJob) {
-        let Ok(mut seen) = self.seen.lock() else {
-            return;
-        };
+        let mut seen = self.seen.locked();
         seen.insert((job.id, job.state), job.clone());
-        if let Ok(mut waiting) = self.waiting.lock() {
-            let (matched, rest): (Vec<Waiter>, Vec<Waiter>) = std::mem::take(&mut *waiting)
-                .into_iter()
-                .partition(|waiter| waiter.state == job.state && (waiter.selector)(&job));
-            *waiting = rest;
-            matched
-                .into_iter()
-                .for_each(|waiter| drop(waiter.reply.send(job.clone())));
-        }
+        let mut waiting = self.waiting.locked();
+        let (matched, rest): (Vec<Waiter>, Vec<Waiter>) = std::mem::take(&mut *waiting)
+            .into_iter()
+            .partition(|waiter| waiter.state == job.state && (waiter.selector)(&job));
+        *waiting = rest;
+        matched
+            .into_iter()
+            .for_each(|waiter| drop(waiter.reply.send(job.clone())));
     }
 }
 
@@ -136,22 +130,18 @@ pub(crate) struct Spies {
 impl Spies {
     pub(crate) fn get_or_create(&self, name: &QueueName) -> Arc<JobSpy> {
         self.by_queue
-            .lock()
-            .map(|mut spies| spies.entry(name.clone()).or_default().clone())
-            .unwrap_or_default()
+            .locked()
+            .entry(name.clone())
+            .or_default()
+            .clone()
     }
 
     pub(crate) fn get(&self, name: &QueueName) -> Option<Arc<JobSpy>> {
-        self.by_queue
-            .lock()
-            .ok()
-            .and_then(|spies| spies.get(name).cloned())
+        self.by_queue.locked().get(name).cloned()
     }
 
     pub(crate) fn clear(&self) {
-        if let Ok(spies) = self.by_queue.lock() {
-            spies.values().for_each(|spy| spy.clear());
-        }
+        self.by_queue.locked().values().for_each(|spy| spy.clear());
     }
 }
 

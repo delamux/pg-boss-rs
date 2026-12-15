@@ -21,6 +21,7 @@ use crate::{
     plans::notify,
     rt::{self, Notify, Task, watch},
     supervisor,
+    sync::{Locked, Shared},
     worker::WorkerHandle,
 };
 
@@ -309,12 +310,7 @@ impl PgBoss {
             worker.stop_by(self, Some(deadline)).await;
         }
         self.inner.shutdown.send_replace(true);
-        let mut tasks = self
-            .inner
-            .background
-            .lock()
-            .map(|mut tasks| std::mem::take(&mut *tasks))
-            .unwrap_or_default();
+        let mut tasks = std::mem::take(&mut *self.inner.background.locked());
         let finished = async {
             for task in &mut tasks {
                 if let Err(error) = task.await {
@@ -341,7 +337,7 @@ impl PgBoss {
     /// Cancels the deferred migration command this client is running, if any. The row stays in
     /// progress and is claimed again once its liveness grace passes.
     async fn cancel_bam(&self) {
-        let Some(id) = self.inner.bam_claim.lock().ok().and_then(|claim| *claim) else {
+        let Some(id) = *self.inner.bam_claim.locked() else {
             return;
         };
         let cancelled = Statement::new(crate::plans::migrations::bam::cancel_command())
@@ -354,9 +350,7 @@ impl PgBoss {
     }
 
     pub(crate) fn set_bam_claim(&self, claim: Option<crate::BamId>) {
-        if let Ok(mut current) = self.inner.bam_claim.lock() {
-            *current = claim;
-        }
+        *self.inner.bam_claim.locked() = claim;
     }
 
     /// The schema this client works in.
@@ -391,20 +385,16 @@ impl PgBoss {
     )> {
         self.inner
             .workers
-            .lock()
-            .map(|workers| {
-                workers
-                    .iter()
-                    .map(|worker| {
-                        (
-                            worker.id,
-                            worker.name.clone(),
-                            worker.options.clone(),
-                        )
-                    })
-                    .collect()
+            .locked()
+            .iter()
+            .map(|worker| {
+                (
+                    worker.id,
+                    worker.name.clone(),
+                    worker.options.clone(),
+                )
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     pub(crate) fn settings(&self) -> &Settings {
@@ -595,32 +585,26 @@ impl PgBoss {
                 .register_instance
                 .then(|| crate::registrar::spawn(self.clone())),
         ];
-        if let Ok(mut background) = self.inner.background.lock() {
-            background.extend(tasks.into_iter().flatten());
-        }
+        self.inner
+            .background
+            .locked()
+            .extend(tasks.into_iter().flatten());
     }
 
     pub(crate) fn add_worker(&self, worker: WorkerHandle) {
-        if let Ok(mut workers) = self.inner.workers.lock() {
-            workers.push(worker);
-        }
+        self.inner.workers.locked().push(worker);
     }
 
     pub(crate) fn take_workers(
         &self,
         matches: impl Fn(&WorkerHandle) -> bool,
     ) -> Vec<WorkerHandle> {
-        self.inner
-            .workers
-            .lock()
-            .map(|mut workers| {
-                let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *workers)
-                    .into_iter()
-                    .partition(|worker| matches(worker));
-                *workers = kept;
-                taken
-            })
-            .unwrap_or_default()
+        let mut workers = self.inner.workers.locked();
+        let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *workers)
+            .into_iter()
+            .partition(|worker| matches(worker));
+        *workers = kept;
+        taken
     }
 
     /// Takes out a queue's loops: all of them, or those `id` names (a `work` call or one loop).
@@ -629,19 +613,14 @@ impl PgBoss {
         name: &QueueName,
         id: Option<crate::WorkerId>,
     ) -> Vec<WorkerHandle> {
-        self.inner
-            .workers
-            .lock()
-            .map(|mut workers| {
-                let taken = workers
-                    .iter_mut()
-                    .filter(|worker| &worker.name == name)
-                    .filter_map(|worker| worker.split_off(id.unwrap_or(worker.id)))
-                    .collect();
-                workers.retain(|worker| !worker.is_empty());
-                taken
-            })
-            .unwrap_or_default()
+        let mut workers = self.inner.workers.locked();
+        let taken = workers
+            .iter_mut()
+            .filter(|worker| &worker.name == name)
+            .filter_map(|worker| worker.split_off(id.unwrap_or(worker.id)))
+            .collect();
+        workers.retain(|worker| !worker.is_empty());
+        taken
     }
 
     /// Puts back handles told to stop, and removes them once their loops end, so a stop meanwhile
@@ -651,9 +630,7 @@ impl PgBoss {
             return;
         }
         handles.iter().for_each(WorkerHandle::signal_stop);
-        if let Ok(mut workers) = self.inner.workers.lock() {
-            workers.extend(handles);
-        }
+        self.inner.workers.locked().extend(handles);
         let boss = self.clone();
         let reaper = rt::spawn(async move {
             loop {
@@ -661,116 +638,99 @@ impl PgBoss {
                 let pending = boss
                     .inner
                     .workers
-                    .lock()
-                    .map(|workers| workers.iter().any(WorkerHandle::is_stopping))
-                    .unwrap_or_default();
+                    .locked()
+                    .iter()
+                    .any(WorkerHandle::is_stopping);
                 if !pending {
                     return;
                 }
                 rt::sleep(REAP_EVERY).await;
             }
         });
-        if let Ok(mut background) = self.inner.background.lock() {
-            background.push(reaper);
-        }
+        self.inner.background.locked().push(reaper);
     }
 
     /// Wakes the loops `id` names: one loop, or every loop of a `work` call.
     pub(crate) fn wake_worker(&self, id: crate::WorkerId) {
-        if let Ok(workers) = self.inner.workers.lock() {
-            workers
-                .iter()
-                .filter(|worker| worker.answers_to(id))
-                .for_each(|worker| worker.wake(id));
-        }
+        self.inner
+            .workers
+            .locked()
+            .iter()
+            .filter(|worker| worker.answers_to(id))
+            .for_each(|worker| worker.wake(id));
     }
 
     /// Runs `f` on the group fetch state: hop cursors and full scan timers.
-    pub(crate) fn with_group_fetch<T: Default>(
+    pub(crate) fn with_group_fetch<T>(
         &self,
         f: impl FnOnce(&mut crate::domain::group_fetch::GroupFetchState) -> T,
     ) -> T {
-        self.inner
-            .group_fetch
-            .lock()
-            .map(|mut state| f(&mut state))
-            .unwrap_or_default()
+        f(&mut self.inner.group_fetch.locked())
     }
 
     /// Runs `f` on the transactional batches this process has open.
-    pub(crate) fn with_handler_batches<T: Default>(
+    pub(crate) fn with_handler_batches<T>(
         &self,
         f: impl FnOnce(&mut crate::domain::HandlerBatches) -> T,
     ) -> T {
-        self.inner
-            .handler_batches
-            .lock()
-            .map(|mut batches| f(&mut batches))
-            .unwrap_or_default()
+        f(&mut self.inner.handler_batches.locked())
     }
 
     pub(crate) fn cached_queue(&self, name: &QueueName) -> Option<Queue> {
-        self.inner
-            .queues
-            .read()
-            .ok()
-            .and_then(|queues| queues.get(name).cloned())
+        self.inner.queues.reading().get(name).cloned()
     }
 
     pub(crate) fn cache_queue(&self, queue: Queue) {
-        if let Ok(mut queues) = self.inner.queues.write() {
-            queues.insert(queue.name().clone(), queue);
-        }
+        self.inner
+            .queues
+            .writing()
+            .insert(queue.name().clone(), queue);
     }
 
     pub(crate) fn evict_queue_cache(&self, name: &QueueName) {
-        if let Ok(mut queues) = self.inner.queues.write() {
-            queues.remove(name);
-        }
+        self.inner.queues.writing().remove(name);
     }
 
     pub(crate) fn replace_queue_cache(&self, fresh: Vec<Queue>) {
-        if let Ok(mut queues) = self.inner.queues.write() {
-            *queues = fresh
-                .into_iter()
-                .map(|queue| (queue.name().clone(), queue))
-                .collect();
-        }
+        *self.inner.queues.writing() = fresh
+            .into_iter()
+            .map(|queue| (queue.name().clone(), queue))
+            .collect();
     }
 
     pub(crate) fn waker(&self, name: &QueueName) -> Arc<Notify> {
         self.inner
             .wakers
-            .lock()
-            .map(|mut wakers| wakers.entry(name.clone()).or_default().clone())
-            .unwrap_or_default()
+            .locked()
+            .entry(name.clone())
+            .or_default()
+            .clone()
     }
 
     pub(crate) fn wake_workers(&self, name: &QueueName) {
-        if let Ok(wakers) = self.inner.wakers.lock() {
-            wakers
-                .get(name)
-                .iter()
-                .for_each(|waker| waker.notify_waiters());
+        if let Some(waker) = self.inner.wakers.locked().get(name) {
+            waker.notify_waiters();
         }
     }
 
     /// Wakes the local workers of queues that use LISTEN/NOTIFY, so they fetch what notifications
     /// lost while the listener was down would have announced.
     pub(crate) fn wake_notify_workers(&self) {
-        if let Ok(wakers) = self.inner.wakers.lock() {
-            wakers
-                .iter()
-                .filter(|(name, _)| self.cached_queue(name).is_some_and(|queue| queue.notify()))
-                .for_each(|(_, waker)| waker.notify_waiters());
-        }
+        self.inner
+            .wakers
+            .locked()
+            .iter()
+            .filter(|(name, _)| self.cached_queue(name).is_some_and(|queue| queue.notify()))
+            .for_each(|(_, waker)| waker.notify_waiters());
     }
 
     /// Wakes every local worker, for changes that may touch any queue.
     pub(crate) fn wake_all_workers(&self) {
-        if let Ok(wakers) = self.inner.wakers.lock() {
-            wakers.values().for_each(|waker| waker.notify_waiters());
-        }
+        self.inner
+            .wakers
+            .locked()
+            .values()
+            .for_each(|waker| waker.notify_waiters());
     }
 
     pub(crate) async fn notify_queue(&self, name: &QueueName) -> Result<(), Error> {

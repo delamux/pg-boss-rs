@@ -14,6 +14,8 @@ use std::{
 
 use serde_json::{Value, json};
 
+use crate::sync::Locked;
+
 /// cgroup v1 writes "no limit" as the largest page-aligned int64, not as a word.
 const V1_UNLIMITED: f64 = 1_152_921_504_606_846_976.0;
 const SELF_CGROUP: &str = "/proc/self/cgroup";
@@ -468,10 +470,7 @@ impl Sampler {
     /// JavaScript heap and event loop) are null.
     pub(crate) fn check(&self) -> Value {
         let cgroup = self.cgroup();
-        let mut previous = self
-            .previous
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut previous = self.previous.locked();
         let cpu = self.cpu(&mut previous);
         let quota = cgroup.and_then(|cgroup| self.cpu_quota(cgroup));
         let memory_limit = cgroup.and_then(|cgroup| self.memory_limit(cgroup));

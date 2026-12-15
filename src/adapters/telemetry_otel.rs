@@ -26,6 +26,7 @@ use crate::telemetry::conventions::{
 use crate::{
     Error,
     domain::{Job, JobId},
+    sync::{Locked, Shared},
 };
 
 type SharedMeterProvider = Arc<dyn MeterProvider + Send + Sync>;
@@ -179,16 +180,16 @@ impl Otel {
     }
 
     pub(crate) fn set_database(&self, database: &str) {
-        if let Ok(mut namespace) = self.namespace.write() {
-            *namespace = namespace.clone().in_database(database);
-        }
+        let mut namespace = self.namespace.writing();
+        *namespace = namespace.clone().in_database(database);
     }
 
     fn attributes(&self, operation: Operation, destination: Option<&str>) -> Attributes {
-        self.namespace
-            .read()
-            .map(|namespace| base_attributes(&namespace, operation, destination))
-            .unwrap_or_default()
+        base_attributes(
+            &self.namespace.reading(),
+            operation,
+            destination,
+        )
     }
 
     /// The instruments of the current meter provider, rebuilt when the provider changed.
@@ -197,7 +198,7 @@ impl Otel {
             .meter_provider
             .clone()
             .unwrap_or_else(global::meter_provider);
-        let mut cached = self.instruments.lock().ok()?;
+        let mut cached = self.instruments.locked();
         if let Some((current, instruments)) = cached.as_ref()
             && Arc::ptr_eq(current, &provider)
         {
@@ -245,13 +246,8 @@ impl Otel {
                     if !queues.observing.load(Ordering::SeqCst) {
                         return;
                     }
-                    let namespace = namespace
-                        .read()
-                        .map(|namespace| namespace.attributes())
-                        .unwrap_or_default();
-                    let Ok(counts) = queues.counts.read() else {
-                        return;
-                    };
+                    let namespace = namespace.reading().attributes();
+                    let counts = queues.counts.reading();
                     for (name, counts) in counts.iter() {
                         let mut base: Attributes = vec![
                             (
@@ -276,9 +272,7 @@ impl Otel {
     }
 
     pub(crate) fn observe_queues(&self, counts: Vec<(String, crate::domain::QueueCounts)>) {
-        if let Ok(mut current) = self.queues.counts.write() {
-            *current = counts;
-        }
+        *self.queues.counts.writing() = counts;
         self.queues.observing.store(true, Ordering::SeqCst);
         self.instruments();
     }

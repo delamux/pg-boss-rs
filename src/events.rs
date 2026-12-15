@@ -9,6 +9,7 @@ use std::{
 use crate::{
     domain::{BamId, BamStatus, QueueName, Timestamp, WarningType, WorkerId},
     rt::{Broadcast, RecvError, Subscription},
+    sync::Locked,
 };
 use serde_json::Value;
 
@@ -224,16 +225,12 @@ impl EventBus {
 
     /// Whether a warning about `subject` is due: never raised, or last raised `every` ago.
     pub(crate) fn warning_due(&self, subject: String, every: Duration) -> bool {
-        self.warned
-            .lock()
-            .map(|mut warned| {
-                let due = warned.get(&subject).is_none_or(|at| at.elapsed() >= every);
-                if due {
-                    warned.insert(subject, Instant::now());
-                }
-                due
-            })
-            .unwrap_or(true)
+        let mut warned = self.warned.locked();
+        let due = warned.get(&subject).is_none_or(|at| at.elapsed() >= every);
+        if due {
+            warned.insert(subject, Instant::now());
+        }
+        due
     }
 
     pub(crate) fn join(&self, id: WorkerId, work_id: WorkerId, name: &QueueName) {
@@ -251,32 +248,23 @@ impl EventBus {
             last_error: None,
             last_error_on: None,
         };
-        if let Ok(mut wip) = self.wip.lock() {
-            wip.insert(id, entry);
-        }
+        self.wip.locked().insert(id, entry);
     }
 
     pub(crate) fn leave(&self, id: WorkerId) {
-        if let Ok(mut wip) = self.wip.lock() {
-            wip.remove(&id);
-        }
+        self.wip.locked().remove(&id);
     }
 
     /// Changes a loop's progress, then reports the workers with jobs in hand if it is time to.
     pub(crate) fn progress(&self, id: WorkerId, change: impl FnOnce(&mut WipData)) {
-        if let Ok(mut wip) = self.wip.lock()
-            && let Some(entry) = wip.get_mut(&id)
-        {
+        if let Some(entry) = self.wip.locked().get_mut(&id) {
             change(entry);
         }
         self.maybe_emit_wip();
     }
 
     pub(crate) fn wip(&self) -> Vec<WipData> {
-        self.wip
-            .lock()
-            .map(|wip| wip.values().cloned().collect())
-            .unwrap_or_default()
+        self.wip.locked().values().cloned().collect()
     }
 
     /// Reports the workers when any has jobs in hand and the last report is old enough.
@@ -285,17 +273,14 @@ impl EventBus {
         if !wip.iter().any(|entry| entry.count > 0) {
             return;
         }
-        let due = self
-            .wip_emitted
-            .lock()
-            .map(|mut last| {
-                let due = last.is_none_or(|at| at.elapsed() >= WIP_EVERY);
-                if due {
-                    *last = Some(Instant::now());
-                }
-                due
-            })
-            .unwrap_or_default();
+        let due = {
+            let mut last = self.wip_emitted.locked();
+            let due = last.is_none_or(|at| at.elapsed() >= WIP_EVERY);
+            if due {
+                *last = Some(Instant::now());
+            }
+            due
+        };
         if due {
             self.emit(Event::Wip(wip));
         }

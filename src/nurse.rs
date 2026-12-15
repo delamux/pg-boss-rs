@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use crate::rt::Instant;
+use crate::{rt::Instant, sync::Locked};
 
 use crate::{
     Error, PgBoss, PgBossBuilder,
@@ -109,45 +109,32 @@ impl Nurse {
     }
 
     fn unavailable(&self) -> Option<String> {
-        self.state
-            .lock()
-            .ok()
-            .and_then(|state| state.unavailable.clone())
+        self.state.locked().unavailable.clone()
     }
 
     fn mark_unavailable(&self, reason: &str) {
-        if let Ok(mut state) = self.state.lock() {
-            state.unavailable = Some(reason.to_string());
-        }
+        self.state.locked().unavailable = Some(reason.to_string());
     }
 
     /// Whether a detection-only pass is due; claims the next window when it is.
     fn take_detection_window(&self) -> bool {
         let now = Instant::now();
-        self.state
-            .lock()
-            .map(
-                |mut state| match state.detect_after.is_some_and(|after| now < after) {
-                    true => false,
-                    false => {
-                        state.detect_after = Some(now + self.config.interval);
-                        true
-                    }
-                },
-            )
-            .unwrap_or(false)
+        let mut state = self.state.locked();
+        match state.detect_after.is_some_and(|after| now < after) {
+            true => false,
+            false => {
+                state.detect_after = Some(now + self.config.interval);
+                true
+            }
+        }
     }
 
     /// Replaces the warned set with `still_bloated`, returning the ones not warned about before.
     fn newly_bloated(&self, still_bloated: HashSet<String>) -> HashSet<String> {
-        self.state
-            .lock()
-            .map(|mut state| {
-                let fresh = still_bloated.difference(&state.warned).cloned().collect();
-                state.warned = still_bloated;
-                fresh
-            })
-            .unwrap_or_default()
+        let mut state = self.state.locked();
+        let fresh = still_bloated.difference(&state.warned).cloned().collect();
+        state.warned = still_bloated;
+        fresh
     }
 }
 

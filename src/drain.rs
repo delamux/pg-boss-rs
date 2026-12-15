@@ -6,6 +6,7 @@ use crate::{
     Error, PgBoss,
     domain::{QueueName, WorkerId},
     rt::{self, Instant, Notify},
+    sync::Locked,
 };
 
 /// What a drain saw its workers do.
@@ -35,8 +36,8 @@ pub(crate) struct DrainBoard {
 }
 
 impl DrainBoard {
-    fn with<T>(&self, read: impl FnOnce(&mut Board) -> T) -> Option<T> {
-        self.board.lock().ok().map(|mut board| read(&mut board))
+    fn with<T>(&self, read: impl FnOnce(&mut Board) -> T) -> T {
+        read(&mut self.board.locked())
     }
 
     /// Registers a worker loop; it counts as busy until it reports an idle fetch.
@@ -53,11 +54,11 @@ impl DrainBoard {
 
     /// The drain round a fetch starting now belongs to.
     pub(crate) fn epoch(&self) -> u64 {
-        self.with(|board| board.epoch).unwrap_or_default()
+        self.with(|board| board.epoch)
     }
 
     pub(crate) fn draining(&self) -> bool {
-        self.with(|board| board.draining > 0).unwrap_or_default()
+        self.with(|board| board.draining > 0)
     }
 
     /// A fetch that started in `epoch` came back empty.
@@ -89,7 +90,6 @@ impl DrainBoard {
                     |(processed, failed), (_, (p, f))| (processed + p, failed + f),
                 )
         })
-        .unwrap_or_default()
     }
 
     fn begin(&self) -> u64 {
@@ -98,7 +98,6 @@ impl DrainBoard {
             board.draining += 1;
             board.epoch
         })
-        .unwrap_or_default()
     }
 
     fn end(&self) {
@@ -113,7 +112,6 @@ impl DrainBoard {
                 .filter(|(queue, _)| covers(queue))
                 .all(|(_, seen)| *seen >= epoch)
         })
-        .unwrap_or(true)
     }
 
     /// One round: wakes the workers and waits until each covered loop has fetched nothing since.

@@ -7,12 +7,12 @@
 
 use std::{
     collections::HashSet,
-    sync::{Mutex, OnceLock, PoisonError},
+    sync::{Mutex, OnceLock},
 };
 
 use jiff::{SignedDuration, ZonedDateTime, civil, tz};
 
-use crate::domain::Timestamp;
+use crate::{domain::Timestamp, sync::Locked};
 
 /// The zone representation behind [`crate::TimeZone`]: its IANA name, interned so the domain type
 /// stays `Copy`. The zone's rules are looked up in jiff's database, which caches them.
@@ -219,10 +219,7 @@ pub(crate) fn in_zone(instant: Timestamp, zone: Zone) -> ZonedDateTime {
 /// bounded by the size of the IANA database.
 fn intern(name: &str) -> Zone {
     static NAMES: OnceLock<Mutex<HashSet<Zone>>> = OnceLock::new();
-    let mut names = NAMES
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let mut names = NAMES.get_or_init(Mutex::default).locked();
     match names.get(name) {
         Some(interned) => interned,
         None => {

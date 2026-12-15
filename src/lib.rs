@@ -75,6 +75,7 @@ mod scoped;
 mod signal;
 mod spy;
 mod supervisor;
+mod sync;
 mod telemetry;
 mod timekeeper;
 mod vacuum;

@@ -3,7 +3,10 @@
 
 use std::sync::{Mutex, OnceLock};
 
-use crate::rt::{self, Task};
+use crate::{
+    rt::{self, Task},
+    sync::Locked,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -76,13 +79,11 @@ impl Registration {
     }
 
     fn started_on(&self) -> Option<Timestamp> {
-        self.started_on.lock().ok().and_then(|started| *started)
+        *self.started_on.locked()
     }
 
     fn set_started_on(&self, value: Option<Timestamp>) {
-        if let Ok(mut started) = self.started_on.lock() {
-            *started = value;
-        }
+        *self.started_on.locked() = value;
     }
 }
 

@@ -179,22 +179,21 @@ fn resolve_cgroup(prefix: &str, cgroup: &str, mountinfo: Option<&str>) -> Option
             .iter()
             .map(|entry| {
                 if entry.controllers.is_empty() {
-                    Mount {
+                    return Mount {
                         root: "/".into(),
                         mount_point: DEFAULT_CGROUP_ROOT.into(),
                         fs_type: CGROUP_V2.into(),
                         super_options: Vec::new(),
-                    }
-                } else {
-                    Mount {
-                        root: "/".into(),
-                        mount_point: format!(
-                            "{DEFAULT_CGROUP_ROOT}/{}",
-                            entry.controllers.join(",")
-                        ),
-                        fs_type: CGROUP_V1.into(),
-                        super_options: entry.controllers.clone(),
-                    }
+                    };
+                }
+                Mount {
+                    root: "/".into(),
+                    mount_point: format!(
+                        "{DEFAULT_CGROUP_ROOT}/{}",
+                        entry.controllers.join(",")
+                    ),
+                    fs_type: CGROUP_V1.into(),
+                    super_options: entry.controllers.clone(),
                 }
             })
             .collect()

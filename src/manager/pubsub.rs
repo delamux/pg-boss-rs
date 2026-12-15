@@ -119,14 +119,13 @@ impl PgBoss {
                 Err(error) => failures.push((name, error.to_string())),
             }
         }
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(Error::PublishFailed {
+        if !failures.is_empty() {
+            return Err(Error::PublishFailed {
                 event: event.to_string(),
                 failures,
-            })
+            });
         }
+        Ok(())
     }
 
     async fn subscription_command(

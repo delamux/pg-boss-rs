@@ -331,10 +331,9 @@ fn recorded_work_options(options: &WorkOptions) -> Value {
 /// A group limit as pg-boss writes it: a number, or the default with its tiers.
 fn group_concurrency(limits: &GroupConcurrency) -> Value {
     if limits.tiers.is_empty() {
-        json!(limits.default)
-    } else {
-        json!({"default": limits.default, "tiers": limits.tiers})
+        return json!(limits.default);
     }
+    json!({"default": limits.default, "tiers": limits.tiers})
 }
 
 /// The options this client runs with, named as pg-boss names them, never connection details.

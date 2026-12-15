@@ -289,10 +289,9 @@ impl CommandResponse {
     pub(crate) fn landed(&self) -> Vec<JobId> {
         self.settled.clone().unwrap_or_else(|| {
             if self.affected < u64::try_from(self.requested).unwrap_or(u64::MAX) {
-                Vec::new()
-            } else {
-                self.jobs.clone()
+                return Vec::new();
             }
+            self.jobs.clone()
         })
     }
 }

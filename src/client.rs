@@ -490,17 +490,18 @@ impl PgBoss {
         id: crate::JobId,
         data: Option<&serde_json::Value>,
     ) {
-        if let Some(spy) = self.spy(name) {
-            spy.record(crate::work::spy::SpyJob {
-                id,
-                name: name.clone(),
-                data: data
-                    .cloned()
-                    .unwrap_or_else(|| serde_json::Value::Object(Default::default())),
-                state: crate::work::spy::SpyState::Created,
-                output: None,
-            });
-        }
+        let Some(spy) = self.spy(name) else {
+            return;
+        };
+        spy.record(crate::work::spy::SpyJob {
+            id,
+            name: name.clone(),
+            data: data
+                .cloned()
+                .unwrap_or_else(|| serde_json::Value::Object(Default::default())),
+            state: crate::work::spy::SpyState::Created,
+            output: None,
+        });
     }
 
     /// Records jobs on their queue's spy as they now stand, mapping database states to spy ones;
@@ -520,15 +521,16 @@ impl PgBoss {
                 crate::domain::JobState::Failed => Some(crate::work::spy::SpyState::Failed),
                 crate::domain::JobState::Retry | crate::domain::JobState::Cancelled => None,
             };
-            if let Some(state) = state {
-                spy.record(crate::work::spy::SpyJob {
-                    id: *id,
-                    name: name.clone(),
-                    data: details.job().data().clone(),
-                    state,
-                    output: details.output().cloned(),
-                });
-            }
+            let Some(state) = state else {
+                continue;
+            };
+            spy.record(crate::work::spy::SpyJob {
+                id: *id,
+                name: name.clone(),
+                data: details.job().data().clone(),
+                state,
+                output: details.output().cloned(),
+            });
         }
     }
 

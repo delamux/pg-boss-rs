@@ -342,6 +342,19 @@ Ground rules for every item:
   in one mechanical sweep, and CLAUDE.md now says so. Guard clauses stay the first choice;
   `if … else` is for picking a value.
 
+### 6.4 Leave the function early — [x]
+
+- **Decided (Tech Lead, 2026-12-15):** leave the function as early as possible.
+- **Done:**
+  - 17 tail `if … else` blocks whose one branch is an exit case (an error, empty, zero, `None` or
+    `false`) became a guard clause with `return`, and the main path comes last.
+  - 6 tail `if let` blocks wrapping several statements became `let … else { return | continue }`.
+- **Kept:**
+  - `if … else` where both branches are equivalent one-line values: `SchemaName`'s display, a
+    sign, two messages, a bool mapped to an enum.
+  - `if let` around a single statement.
+  - The upsert's `let result = if …`, whose value is used afterwards.
+
 ### 6.3 Small things — [x]
 
 - `invalid(&format!(..))` allocates twice.

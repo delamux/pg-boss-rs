@@ -46,14 +46,13 @@ async fn refuse_case_variants(db: &Database, schema: &SchemaName) -> Result<(), 
         .fetch_scalars(&mut db.pool())
         .await
         .unwrap_or_default();
-    if variants.is_empty() {
-        Ok(())
-    } else {
-        Err(Error::SchemaCaseVariant {
+    if !variants.is_empty() {
+        return Err(Error::SchemaCaseVariant {
             schema: schema.to_string(),
             variants,
-        })
+        });
     }
+    Ok(())
 }
 
 pub(crate) async fn installed_version(

@@ -49,11 +49,10 @@ impl StopOptions {
     /// How long running work may still take: the timeout, or nothing for a stop that is not
     /// graceful.
     pub fn grace(&self) -> Duration {
-        if self.graceful {
-            self.timeout
-        } else {
-            Duration::ZERO
+        if !self.graceful {
+            return Duration::ZERO;
         }
+        self.timeout
     }
 
     /// Whether to close an owned pool.

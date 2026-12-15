@@ -256,11 +256,10 @@ pub(crate) fn attempt_fence(param: u8) -> String {
 }
 
 fn fence_if(fenced: bool, param: u8) -> String {
-    if fenced {
-        attempt_fence(param)
-    } else {
-        String::new()
+    if !fenced {
+        return String::new();
     }
+    attempt_fence(param)
 }
 
 /// `$1` queue, `$2` ids, `$3` output, `$4` attempts when `fenced`. With `include_queued`, jobs not

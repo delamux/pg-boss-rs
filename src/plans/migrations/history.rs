@@ -260,20 +260,19 @@ fn foreign_key(schema: &SchemaName, constraint: &str, column: &str) -> String {
 /// How `create_queue` runs one base-table statement against the new partition at `version`.
 fn execute(schema: &SchemaName, version: i32, statement: &str) -> String {
     if version >= JOB_TABLE_FORMAT_SINCE {
-        format!("EXECUTE {schema}.job_table_format($cmd${statement}$cmd$, tablename);")
-    } else {
-        let partition = statement
-            .replace(
-                &format!("{schema}.{BASE_JOB_TABLE} "),
-                &format!("{schema}.%1$I "),
-            )
-            .replace(
-                &format!("INDEX {BASE_JOB_TABLE}_i"),
-                "INDEX %1$s_i",
-            )
-            .replace('\'', "''");
-        format!("EXECUTE format('{partition}', tablename);")
+        return format!("EXECUTE {schema}.job_table_format($cmd${statement}$cmd$, tablename);");
     }
+    let partition = statement
+        .replace(
+            &format!("{schema}.{BASE_JOB_TABLE} "),
+            &format!("{schema}.%1$I "),
+        )
+        .replace(
+            &format!("INDEX {BASE_JOB_TABLE}_i"),
+            "INDEX %1$s_i",
+        )
+        .replace('\'', "''");
+    format!("EXECUTE format('{partition}', tablename);")
 }
 
 /// `create_queue` as schema `version` defined it.

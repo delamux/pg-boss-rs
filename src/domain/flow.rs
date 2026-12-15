@@ -114,14 +114,13 @@ fn unique_references(jobs: &[FlowJob]) -> Result<HashSet<&str>, Error> {
                 "every job needs a non-empty reference",
             ));
         }
-        if references.insert(job.reference.as_str()) {
-            Ok(())
-        } else {
-            Err(invalid(format!(
+        if !references.insert(job.reference.as_str()) {
+            return Err(invalid(format!(
                 "duplicate reference {:?}",
                 job.reference
-            )))
+            )));
         }
+        Ok(())
     })?;
     Ok(references)
 }
@@ -134,13 +133,12 @@ fn check_parents(job: &FlowJob, references: &HashSet<&str>) -> Result<(), Error>
                 job.reference
             )));
         }
-        if references.contains(parent.as_str()) {
-            Ok(())
-        } else {
-            Err(invalid(format!(
+        if !references.contains(parent.as_str()) {
+            return Err(invalid(format!(
                 "dependency {parent:?} is not in the flow"
-            )))
+            )));
         }
+        Ok(())
     })
 }
 
@@ -209,11 +207,12 @@ fn has_cycle(jobs: &[FlowJob]) -> bool {
     while let Some(current) = ready.pop_front() {
         visited += 1;
         for child in children.get(current).into_iter().flatten() {
-            if let Some(count) = pending.get_mut(child) {
-                *count -= 1;
-                if *count == 0 {
-                    ready.push_back(child);
-                }
+            let Some(count) = pending.get_mut(child) else {
+                continue;
+            };
+            *count -= 1;
+            if *count == 0 {
+                ready.push_back(child);
             }
         }
     }

@@ -102,11 +102,12 @@ impl LocalGroups {
     /// Stops counting the given jobs' groups once their batch settles.
     pub(crate) fn release(&mut self, jobs: &[Job]) {
         for group in jobs.iter().filter_map(Job::group_id) {
-            if let Some(count) = self.active.get_mut(group) {
-                *count = count.saturating_sub(1);
-                if *count == 0 {
-                    self.active.remove(group);
-                }
+            let Some(count) = self.active.get_mut(group) else {
+                continue;
+            };
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.active.remove(group);
             }
         }
     }

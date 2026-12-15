@@ -409,18 +409,19 @@ impl Otel {
     }
 
     fn record_send(&self, started: Instant, sent: usize, attributes: &Attributes) {
-        if let Some(instruments) = self.instruments() {
-            let attributes = key_values(attributes);
-            instruments.operation_duration.record(
-                started.elapsed().as_secs_f64(),
+        let Some(instruments) = self.instruments() else {
+            return;
+        };
+        let attributes = key_values(attributes);
+        instruments.operation_duration.record(
+            started.elapsed().as_secs_f64(),
+            &attributes,
+        );
+        if sent > 0 {
+            instruments.sent_messages.add(
+                u64::try_from(sent).unwrap_or(u64::MAX),
                 &attributes,
             );
-            if sent > 0 {
-                instruments.sent_messages.add(
-                    u64::try_from(sent).unwrap_or(u64::MAX),
-                    &attributes,
-                );
-            }
         }
     }
 

@@ -146,14 +146,13 @@ pub(crate) fn reindex_commands<'a>(
         .map(|name| reindex_index(schema, name))
         .collect();
     if rebuilds.is_empty() {
-        Vec::new()
-    } else {
-        leftovers
-            .iter()
-            .map(|name| drop_index_concurrently(schema, name))
-            .chain(rebuilds)
-            .collect()
+        return Vec::new();
     }
+    leftovers
+        .iter()
+        .map(|name| drop_index_concurrently(schema, name))
+        .chain(rebuilds)
+        .collect()
 }
 
 #[cfg(test)]

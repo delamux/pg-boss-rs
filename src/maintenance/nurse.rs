@@ -47,13 +47,12 @@ impl ReindexConfig {
             });
         }
         if self.options.is_some_and(|options| options.force) {
-            Err(Error::InvalidOption {
+            return Err(Error::InvalidOption {
                 option: "reindex.force",
                 rule: "cannot be configured; pass it to an explicit reindex call",
-            })
-        } else {
-            Ok(())
+            });
         }
+        Ok(())
     }
 }
 
@@ -122,11 +121,10 @@ impl Nurse {
         let now = Instant::now();
         let mut state = self.state.locked();
         if state.detect_after.is_some_and(|after| now < after) {
-            false
-        } else {
-            state.detect_after = Some(now + self.config.interval);
-            true
+            return false;
         }
+        state.detect_after = Some(now + self.config.interval);
+        true
     }
 
     /// Replaces the warned set with `still_bloated`, returning the ones not warned about before.

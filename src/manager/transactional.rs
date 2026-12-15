@@ -172,14 +172,13 @@ impl PgBoss {
         jobs: &JobRefs,
     ) -> Result<Option<SessionId>, Error> {
         let ids = jobs.ids();
-        if self.with_handler_batches(|batches| batches.claims_any(&ids)) {
-            Statement::new(SESSION_ID)
-                .fetch_scalar::<i32>(connection)
-                .await
-                .map(|pid| Some(SessionId::from(pid)))
-        } else {
-            Ok(None)
+        if !self.with_handler_batches(|batches| batches.claims_any(&ids)) {
+            return Ok(None);
         }
+        Statement::new(SESSION_ID)
+            .fetch_scalar::<i32>(connection)
+            .await
+            .map(|pid| Some(SessionId::from(pid)))
     }
 
     /// `jobs`, fenced to the attempts their batch holds when `session` is that batch's.

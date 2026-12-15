@@ -64,11 +64,10 @@ enum AsyncTarget {
 impl AsyncCommand {
     fn text(&self, schema: &SchemaName) -> String {
         let command = (self.command)(schema);
-        if self.legacy {
-            format!("{LEGACY_COMMAND_PADDING}{command}{LEGACY_COMMAND_PADDING}")
-        } else {
-            command
+        if !self.legacy {
+            return command;
         }
+        format!("{LEGACY_COMMAND_PADDING}{command}{LEGACY_COMMAND_PADDING}")
     }
 
     fn enqueue(&self, schema: &SchemaName, version: i32) -> String {

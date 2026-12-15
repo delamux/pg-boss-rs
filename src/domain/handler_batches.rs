@@ -101,13 +101,14 @@ impl HandlerBatches {
 
     /// Records the batch jobs a settle on `session` landed on as settled by the handler.
     pub(crate) fn record(&mut self, session: SessionId, response: &CommandResponse) {
-        if let Some(batch) = self.by_session.get_mut(&session) {
-            let landed = response.landed();
-            let ours = landed
-                .into_iter()
-                .filter(|id| batch.claims.contains_key(id));
-            batch.settled.extend(ours);
-        }
+        let Some(batch) = self.by_session.get_mut(&session) else {
+            return;
+        };
+        let landed = response.landed();
+        let ours = landed
+            .into_iter()
+            .filter(|id| batch.claims.contains_key(id));
+        batch.settled.extend(ours);
     }
 
     /// Closes the batch `ticket` opened on `session`, returning the jobs its handler settled.

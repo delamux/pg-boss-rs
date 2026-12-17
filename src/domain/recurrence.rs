@@ -337,6 +337,110 @@ mod tests {
     }
 
     #[test]
+    fn an_hourly_rule_runs_every_real_hour_across_the_fall_overlap() {
+        assert_eq!(
+            rule_upcoming("FREQ=HOURLY", FALL_EVE, 4),
+            vec![
+                at("2026-10-25T00:00:00Z"),
+                at("2026-10-25T01:00:00Z"),
+                at("2026-10-25T02:00:00Z"),
+                at("2026-10-25T03:00:00Z")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_minutely_rule_runs_its_minutes_in_both_passes_of_the_fall_overlap() {
+        assert_eq!(
+            rule_upcoming(
+                "FREQ=MINUTELY;BYMINUTE=0,30",
+                "2026-10-25T00:15:00Z",
+                4
+            ),
+            vec![
+                at("2026-10-25T00:30:00Z"),
+                at("2026-10-25T01:00:00Z"),
+                at("2026-10-25T01:30:00Z"),
+                at("2026-10-25T02:00:00Z")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sub_daily_rule_that_pins_its_hour_runs_once_in_the_fall_overlap() {
+        assert_eq!(
+            rule_upcoming("FREQ=HOURLY;BYHOUR=2", FALL_EVE, 2),
+            vec![at("2026-10-25T00:00:00Z"), at("2026-10-26T01:00:00Z")]
+        );
+    }
+
+    #[test]
+    fn an_rdate_in_the_fall_overlap_runs_once() {
+        assert_eq!(
+            rule_upcoming(
+                "RRULE:FREQ=HOURLY\nRDATE:20261025T001500Z",
+                FALL_EVE,
+                4
+            ),
+            vec![
+                at("2026-10-25T00:00:00Z"),
+                at("2026-10-25T00:15:00Z"),
+                at("2026-10-25T01:00:00Z"),
+                at("2026-10-25T02:00:00Z")
+            ]
+        );
+    }
+
+    #[test]
+    fn an_exdate_can_exclude_the_second_pass_alone() {
+        assert_eq!(
+            rule_upcoming(
+                "RRULE:FREQ=HOURLY\nEXDATE:20261025T010000Z",
+                FALL_EVE,
+                3
+            ),
+            vec![
+                at("2026-10-25T00:00:00Z"),
+                at("2026-10-25T02:00:00Z"),
+                at("2026-10-25T03:00:00Z")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_frequent_rule_read_from_inside_the_fall_overlap_still_has_occurrences() {
+        assert_eq!(
+            rule_upcoming(
+                "FREQ=MINUTELY;BYHOUR=9;BYMINUTE=0",
+                "2026-10-25T00:15:00Z",
+                1
+            ),
+            vec![at("2026-10-25T08:00:00Z")]
+        );
+    }
+
+    #[test]
+    fn the_occurrences_of_the_second_pass_are_found_by_a_window_and_by_previous() {
+        let rule = RecurrenceRule::parse("FREQ=HOURLY", madrid()).unwrap();
+        assert_eq!(
+            rule.occurrences(
+                madrid(),
+                at("2026-10-25T00:30:00Z"),
+                at("2026-10-25T01:30:00Z")
+            ),
+            vec![at("2026-10-25T01:00:00Z")]
+        );
+        assert_eq!(
+            rule.previous(
+                madrid(),
+                Timestamp::MIN,
+                at("2026-10-25T01:30:00Z")
+            ),
+            Some(at("2026-10-25T01:00:00Z"))
+        );
+    }
+
+    #[test]
     fn finds_the_previous_occurrence_of_a_frequent_rule_without_listing_its_whole_past() {
         let rule = RecurrenceRule::parse("FREQ=MINUTELY", madrid()).unwrap();
         let started = std::time::Instant::now();

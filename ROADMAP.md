@@ -91,8 +91,8 @@ Telemetry and tests:
 - [x] ~~RRULE engine without chrono~~ dropped: rrule, chrono and chrono-tz are mature and stay,
   behind the `RuleEngine` port; a young jiff-based engine or our own RFC 5545 engine is not worth
   trading for them (decided 2026-12-17)
-- [ ] Hourly and sub-hourly RRULEs skip the repeated hour of a fall-back transition (rrule walks
-  wall-clock time); cron already runs every real hour
+- [x] Hourly and sub-hourly RRULEs run every real hour through a fall-back transition, like cron:
+  the adapter adds the second pass rrule leaves out, since rrule walks wall-clock time
 - [x] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
 - [x] Spy records for `insert` taken from the sent rows, like `send`, instead of a read-back
 

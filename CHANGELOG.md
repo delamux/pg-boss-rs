@@ -56,6 +56,14 @@ it is compatible with.
 - Property tests for the domain parsers (`proptest`) and cargo-fuzz targets for cron, RRULE,
   options and timestamps under `fuzz/`, documented in the book.
 
+### Fixed
+
+- Hourly, minutely and secondly RRULEs that do not pin their hours with `BYHOUR` run every real
+  hour through a fall-back DST transition, as cron does: the repeated wall times run in both
+  passes. An RDATE in the overlap still runs once, and an EXDATE can exclude the second pass alone.
+- A frequent RRULE read from a point inside a fall-back overlap returned no occurrences, because
+  the start it was re-anchored to fell on a repeated wall time that rrule refuses.
+
 ### Changed (internal)
 
 - tokio sits behind a runtime port. The crate spawns, sleeps, times out and waits on channels and

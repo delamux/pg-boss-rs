@@ -26,6 +26,8 @@ The package is `pg-boss-rs`; the library is imported as `pg_boss`.
 | `opentelemetry` | Spans for send, fetch, process and settle, and the messaging metrics, through OpenTelemetry. |
 | `metrics` | The same metrics through the [`metrics`](https://docs.rs/metrics) facade, without OpenTelemetry. |
 | `chrono` | Conversions between `Timestamp` and `chrono::DateTime<Utc>`, for code that already uses chrono. |
+| `codec-aes-gcm` | The `AesGcm` [payload codec](../guide/codecs.md): payloads stored encrypted with AES-256-GCM. |
+| `codec-zstd` | The `Zstd` [payload codec](../guide/codecs.md): payloads stored compressed with zstd. |
 
 ## A database to try it
 

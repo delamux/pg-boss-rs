@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::adapters::sql;
+use crate::{adapters::sql, domain::CodecError};
 
 /// Every error this crate returns.
 #[derive(Debug, Error)]
@@ -129,6 +129,10 @@ pub enum Error {
     /// A typed payload or output did not convert to or from JSON.
     #[error("invalid job payload: {0}")]
     Payload(serde_json::Error),
+
+    /// A typed queue's payload codec could not encode or decode a payload.
+    #[error(transparent)]
+    Codec(#[from] CodecError),
 }
 
 /// SQLSTATEs that say the server dropped the connection: admin_shutdown, crash_shutdown,

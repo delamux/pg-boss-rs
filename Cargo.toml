@@ -32,6 +32,11 @@ uuid = { version = "1.29.3", features = ["v4", "serde"] }
 opentelemetry = { version = "0.33.1", optional = true, default-features = false, features = ["trace", "metrics"] }
 tokio-util = "0.7"
 metrics = { version = "0.24", optional = true }
+# Writes encoded payloads as text inside their jsonb envelope.
+base64 = "0.22.1"
+# Only for the opt-in payload codecs.
+aes-gcm = { version = "0.11.1", optional = true }
+zstd = { version = "0.14.5", default-features = false, optional = true }
 
 [dev-dependencies]
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
@@ -46,6 +51,9 @@ proptest = "1"
 chrono = ["dep:chrono"]
 opentelemetry = ["dep:opentelemetry"]
 metrics = ["dep:metrics"]
+# Payload codecs for typed queues: AES-256-GCM encryption and zstd compression.
+codec-aes-gcm = ["dep:aes-gcm"]
+codec-zstd = ["dep:zstd"]
 
 [lints.rust]
 # `cargo fuzz` builds with `--cfg fuzzing`, which exposes the entry points in src/fuzzing.rs.

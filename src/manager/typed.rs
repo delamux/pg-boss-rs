@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use crate::{
     Error, JobLease, Payload, PgBoss,
     domain::{
-        CommandResponse, FetchOptions, FlowJob, Job, JobId, JobResult, QueueName, SendOptions,
-        WorkOptions, WorkerId, is_permanent,
+        CommandResponse, FetchOptions, FlowJob, Job, JobId, JobResult, PayloadCodec, PayloadFormat,
+        QueueName, SendOptions, WorkOptions, WorkerId, is_permanent,
     },
     work::worker::HandlerError,
 };
@@ -65,6 +65,7 @@ impl PgBoss {
         Ok(TypedQueue {
             boss: self.clone(),
             name: QueueName::try_from(name)?,
+            format: PayloadFormat::default(),
             payload: PhantomData,
         })
     }
@@ -99,44 +100,7 @@ impl PgBoss {
         H: Fn(Vec<TypedJob<T>>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<R, HandlerError>> + Send + 'static,
     {
-        let handler = Arc::new(handler);
-        self.work_per_job(name, options, move |jobs| {
-            let handler = handler.clone();
-            async move {
-                let (typed, rejected) = partition(jobs);
-                let ids: Vec<JobId> = typed.iter().map(|job| job.id()).collect();
-                let single = ids.len() == 1;
-                let accepted = if typed.is_empty() {
-                    Vec::new()
-                } else {
-                    match handler(typed).await {
-                        Ok(output) => {
-                            let output = serde_json::to_value(output)?;
-                            let output = single.then_some(output).filter(|value| !value.is_null());
-                            ids.into_iter()
-                                .map(|id| JobResult::completed(id, output.clone()))
-                                .collect()
-                        }
-                        Err(error) => {
-                            let output = json!({"name": "Error", "message": error.to_string()});
-                            let settle = if is_permanent(error.as_ref()) {
-                                JobResult::dead_letter
-                            } else {
-                                JobResult::failed
-                            };
-                            ids.into_iter()
-                                .map(|id| settle(id, Some(output.clone())))
-                                .collect()
-                        }
-                    }
-                };
-                let rejected = rejected
-                    .into_iter()
-                    .map(|(id, output)| JobResult::failed(id, Some(output)));
-                Ok(accepted.into_iter().chain(rejected).collect())
-            }
-        })
-        .await
+        self.queue::<T>(name)?.work(options, handler).await
     }
 }
 
@@ -167,6 +131,7 @@ impl PgBoss {
 pub struct TypedQueue<T> {
     boss: PgBoss,
     name: QueueName,
+    format: PayloadFormat,
     payload: PhantomData<fn() -> T>,
 }
 
@@ -175,20 +140,30 @@ impl<T> TypedQueue<T> {
     pub fn name(&self) -> &QueueName {
         &self.name
     }
+
+    /// The same queue with its payloads stored through `codec`, compressed or encrypted, as an
+    /// envelope naming the codec. Its fetch, lease and work read them back through it and fail a
+    /// job whose payload it cannot decode, as they fail one that does not deserialize. Every
+    /// sender and worker of the queue needs the same codec; the default stores plain JSON.
+    pub fn with_codec(self, codec: impl PayloadCodec + 'static) -> Self {
+        Self {
+            format: PayloadFormat::encoded(codec),
+            ..self
+        }
+    }
 }
 
 impl<T: Serialize> TypedQueue<T> {
     /// A [`FlowJob`] for this queue carrying `data`, known inside the flow as `reference`.
     pub fn flow_job(&self, reference: impl Into<String>, data: &T) -> Result<FlowJob, Error> {
-        let data = serde_json::to_value(data).map_err(Error::Payload)?;
+        let data = self.format.encode(data)?;
         Ok(FlowJob::new(reference, self.name.as_str()).data(data))
     }
 
     /// Sends a job carrying `data`. See [`PgBoss::send`].
     pub async fn send(&self, data: &T, options: SendOptions) -> Result<Option<JobId>, Error> {
-        self.boss
-            .send_typed(self.name.as_str(), data, options)
-            .await
+        let data = self.format.encode(data)?;
+        self.boss.send(self.name.as_str(), data, options).await
     }
 }
 
@@ -197,7 +172,7 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
     /// `T` is failed with a `PayloadError` output and left out, as a typed worker does.
     pub async fn fetch(&self, options: FetchOptions) -> Result<Vec<TypedJob<T>>, Error> {
         let jobs = self.boss.fetch(self.name.as_str(), options).await?;
-        let (typed, rejected) = partition(jobs);
+        let (typed, rejected) = partition(jobs, &self.format);
         for (id, output) in rejected {
             self.boss.fail(self.name.as_str(), id, Some(output)).await?;
         }
@@ -210,7 +185,7 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
         let leases = self.boss.lease(self.name.as_str(), options).await?;
         let mut typed = Vec::with_capacity(leases.len());
         for lease in leases {
-            match lease.job().data_as::<T>() {
+            match self.format.decode::<T>(lease.job().data()) {
                 Ok(data) => typed.push(TypedLease { lease, data }),
                 Err(error) => {
                     lease.fail(payload_error(&error)).await?;
@@ -232,13 +207,10 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
         H: Fn(Vec<TypedJob<T>>) -> Result<R, HandlerError> + Send + Sync + 'static,
     {
         let handler = Arc::new(handler);
-        self.boss
-            .work_typed(
-                self.name.as_str(),
-                options,
-                move |jobs| run_blocking(handler.clone(), jobs),
-            )
-            .await
+        self.work(options, move |jobs| {
+            run_blocking(handler.clone(), jobs)
+        })
+        .await
     }
 
     /// Works the queue like [`PgBoss::work_typed`].
@@ -248,8 +220,52 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
         H: Fn(Vec<TypedJob<T>>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<R, HandlerError>> + Send + 'static,
     {
+        let handler = Arc::new(handler);
+        let format = self.format.clone();
         self.boss
-            .work_typed(self.name.as_str(), options, handler)
+            .work_per_job(
+                self.name.as_str(),
+                options,
+                move |jobs| {
+                    let handler = handler.clone();
+                    let format = format.clone();
+                    async move {
+                        let (typed, rejected) = partition(jobs, &format);
+                        let ids: Vec<JobId> = typed.iter().map(|job| job.id()).collect();
+                        let single = ids.len() == 1;
+                        let accepted = if typed.is_empty() {
+                            Vec::new()
+                        } else {
+                            match handler(typed).await {
+                                Ok(output) => {
+                                    let output = serde_json::to_value(output)?;
+                                    let output =
+                                        single.then_some(output).filter(|value| !value.is_null());
+                                    ids.into_iter()
+                                        .map(|id| JobResult::completed(id, output.clone()))
+                                        .collect()
+                                }
+                                Err(error) => {
+                                    let output =
+                                        json!({"name": "Error", "message": error.to_string()});
+                                    let settle = if is_permanent(error.as_ref()) {
+                                        JobResult::dead_letter
+                                    } else {
+                                        JobResult::failed
+                                    };
+                                    ids.into_iter()
+                                        .map(|id| settle(id, Some(output.clone())))
+                                        .collect()
+                                }
+                            }
+                        };
+                        let rejected = rejected
+                            .into_iter()
+                            .map(|(id, output)| JobResult::failed(id, Some(output)));
+                        Ok(accepted.into_iter().chain(rejected).collect())
+                    }
+                },
+            )
             .await
     }
 }
@@ -306,6 +322,7 @@ impl<T> Clone for TypedQueue<T> {
         Self {
             boss: self.boss.clone(),
             name: self.name.clone(),
+            format: self.format.clone(),
             payload: PhantomData,
         }
     }
@@ -317,16 +334,20 @@ impl<T> fmt::Debug for TypedQueue<T> {
             .debug_struct("TypedQueue")
             .field("name", &self.name)
             .field("payload", &std::any::type_name::<T>())
+            .field("format", &self.format)
             .finish()
     }
 }
 
 /// Jobs whose payload deserializes, and the failure output for each of the rest.
-fn partition<T: DeserializeOwned>(jobs: Vec<Job>) -> (Vec<TypedJob<T>>, Vec<(JobId, Value)>) {
+fn partition<T: DeserializeOwned>(
+    jobs: Vec<Job>,
+    format: &PayloadFormat,
+) -> (Vec<TypedJob<T>>, Vec<(JobId, Value)>) {
     jobs.into_iter().fold(
         (Vec::new(), Vec::new()),
         |(mut typed, mut rejected), job| {
-            match job.data_as::<T>() {
+            match format.decode::<T>(job.data()) {
                 Ok(data) => typed.push(TypedJob { job, data }),
                 Err(error) => rejected.push((job.id(), payload_error(&error))),
             }
@@ -370,7 +391,10 @@ mod tests {
         let good = job(json!({"to": "a@example.com"}));
         let bad = job(json!({"from": 1}));
         let bad_id = bad.id();
-        let (typed, rejected) = partition::<Email>(vec![good, bad]);
+        let (typed, rejected) = partition::<Email>(
+            vec![good, bad],
+            &PayloadFormat::default(),
+        );
         assert_eq!(typed.len(), 1);
         assert_eq!(typed[0].data().to, "a@example.com");
         assert_eq!(rejected.len(), 1);

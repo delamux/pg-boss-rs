@@ -68,3 +68,6 @@ boss.work_typed("invoices", WorkOptions::default(),
 - The handler's value is serialized as the output of a single-job batch.
 
 Outside a typed worker, `job.data_as::<T>()` deserializes any job's payload.
+
+A typed queue can also store its payloads compressed or encrypted: see
+[Payload codecs](codecs.md).

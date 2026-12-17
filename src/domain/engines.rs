@@ -1,5 +1,5 @@
 //! The one seam between the domain and the libraries it builds on where Rust has nothing of its
-//! own: calendars and zones, cron expressions, recurrence rules, and the runtime's cancellation
+//! own: calendars and zones, cron expressions, recurrence rules, bytes written as text, and the runtime's cancellation
 //! token behind a job's signal.
 //!
 //! The domain owns the types and the port ([`Timestamp`](super::Timestamp),
@@ -9,7 +9,7 @@
 //! in `src/adapters/mod.rs` at it. `tests/architecture.rs` keeps it that way.
 
 pub(crate) use crate::{
-    adapters::{CronEngine, RuleEngine, time as calendar},
+    adapters::{CronEngine, RuleEngine, text_encoding, time as calendar},
     rt::CancellationToken,
 };
 

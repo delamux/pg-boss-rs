@@ -62,6 +62,8 @@ More in [`examples/`](examples): `basic`, `typed` (serde and middleware), `flows
 |---|---|
 | `opentelemetry` | Producer, receive, process and settle spans, trace context propagation through the `trace_context` column, and the messaging metrics |
 | `metrics` | The same messaging metrics through the [`metrics`](https://crates.io/crates/metrics) facade, for any exporter such as Prometheus, without OpenTelemetry |
+| `codec-aes-gcm` | The `AesGcm` payload codec: typed queues store their payloads encrypted with AES-256-GCM |
+| `codec-zstd` | The `Zstd` payload codec: typed queues store their payloads compressed with zstd |
 
 ## Development
 

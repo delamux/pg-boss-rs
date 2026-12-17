@@ -21,6 +21,13 @@ it is compatible with.
 
 ### Added
 
+- Payload codecs: `boss.queue::<T>(name)?.with_codec(codec)` stores the queue's payloads through
+  a `PayloadCodec`, as a jsonb envelope `{"$codec": name, "payload": base64}`, so the schema does
+  not change. Its `send`, `flow_job`, `fetch`, `lease` and `work` encode and decode on their own;
+  a payload the codec cannot decode (plain, from another codec, altered) fails with a
+  `PayloadError` output like one that does not deserialize. Two codecs ship behind features:
+  `AesGcm` (`codec-aes-gcm`, AES-256-GCM with a key id per payload for rotation) and `Zstd`
+  (`codec-zstd`); `a.then(b)` chains them. The new `Error::Codec` carries a `CodecError`.
 - Job progress: `boss.progress(name, &job, Progress::new(0.4)?.with_message("step 2"))` stores
   how far a running job has come under the `progress` key of its output, without a schema change,
   so it stays compatible with pg-boss on Node. `JobDetails::progress()` reads it back from any

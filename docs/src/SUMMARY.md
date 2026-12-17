@@ -16,6 +16,7 @@
 - [Workers](guide/workers.md)
     - [Handlers](guide/handlers.md)
     - [Typed payloads](guide/typed.md)
+    - [Payload codecs](guide/codecs.md)
     - [Transactional workers](guide/transactional.md)
     - [Middleware](guide/middleware.md)
     - [Concurrency, groups and rate limits](guide/concurrency.md)

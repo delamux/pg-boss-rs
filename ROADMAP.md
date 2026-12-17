@@ -136,8 +136,10 @@ current API, so none of them needs a breaking release.
 
 - [x] Job progress: `boss.progress(name, &job, Progress::new(0.4)?.with_message("step 2"))`, stored
   under the `progress` key of the output (no schema change, Node-compatible) and emitted as an event
-- [ ] Payload codecs: a `PayloadCodec` trait for encryption (AES-GCM) and compression (zstd),
-  without a schema change
+- [x] Payload codecs: `boss.queue::<T>(name)?.with_codec(Zstd::default().then(AesGcm::new(..)?))`,
+  a `PayloadCodec` trait with AES-256-GCM (key rotation by key id) and zstd behind the
+  `codec-aes-gcm` and `codec-zstd` features; the payload is stored as a jsonb envelope, so no
+  schema change
 - [ ] Rate limits shared by every instance, kept in PostgreSQL, as a per-queue cap
 - [ ] Circuit breaker per queue: pause a queue while its failure rate is over a threshold
 - [x] Permanent errors: a handler returns `Err(Permanent::new(..).into())` to fail without spending

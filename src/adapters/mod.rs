@@ -5,7 +5,12 @@
 //! to one library. Replacing a library means writing a new adapter beside the old one and pointing
 //! the aliases below at it.
 
+#[cfg(feature = "codec-aes-gcm")]
+pub(crate) mod codec_aes_gcm;
+#[cfg(feature = "codec-zstd")]
+pub(crate) mod codec_zstd;
 pub(crate) mod cron_croner;
+pub(crate) mod encoding_base64;
 pub(crate) mod host_procfs;
 #[cfg(feature = "chrono")]
 pub(crate) mod interop_chrono;
@@ -19,8 +24,14 @@ pub(crate) mod telemetry_metrics;
 pub(crate) mod telemetry_otel;
 pub(crate) mod time_jiff;
 
+#[cfg(feature = "codec-aes-gcm")]
+pub use codec_aes_gcm::AesGcm;
+#[cfg(feature = "codec-zstd")]
+pub use codec_zstd::Zstd;
 /// The cron engine in use.
 pub(crate) use cron_croner::CronerSchedule as CronEngine;
+/// How bytes are written as text inside JSON.
+pub(crate) use encoding_base64 as text_encoding;
 /// Where this process reads its own resource use and limits.
 pub(crate) use host_procfs as host;
 #[cfg(feature = "chrono")]

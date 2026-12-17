@@ -67,18 +67,22 @@ mod sync;
 mod telemetry;
 mod work;
 
+#[cfg(feature = "codec-aes-gcm")]
+pub use adapters::AesGcm;
 #[cfg(feature = "chrono")]
 pub use adapters::TimestampOutOfRange;
+#[cfg(feature = "codec-zstd")]
+pub use adapters::Zstd;
 pub use client::{PgBoss, PgBossBuilder};
 pub use clock::{Clock, SystemClock};
 pub use domain::{
-    Backoff, CommandResponse, CompleteOptions, CronExpression, DependencyOutput, DependencyRef,
-    EventName, FetchOptions, FetchOptionsBuilder, FindJobs, FindJobsBuilder, FlowJob,
-    GroupConcurrency, Job, JobAttempt, JobDetails, JobGroup, JobOutcome, JobRefs, JobResult,
-    JobSource, JobState, JobTarget, JobUpdate, JobUpdateBuilder, KeyMatch, MissedPolicy,
-    OffWorkOptions, Patch, Permanent, Progress, Queue, QueueCounts, QueueDeltas, QueueName,
-    QueueOptions, QueueOptionsBuilder, QueuePolicy, RateLimit, RecurrenceRule, RedriveOptions,
-    RedriveOptionsBuilder, RedrivePreview, Schedule, ScheduleKind, ScheduleOptions,
+    Backoff, Chain, CodecError, CommandResponse, CompleteOptions, CronExpression, DependencyOutput,
+    DependencyRef, EventName, FetchOptions, FetchOptionsBuilder, FindJobs, FindJobsBuilder,
+    FlowJob, GroupConcurrency, Job, JobAttempt, JobDetails, JobGroup, JobOutcome, JobRefs,
+    JobResult, JobSource, JobState, JobTarget, JobUpdate, JobUpdateBuilder, KeyMatch, MissedPolicy,
+    OffWorkOptions, Patch, PayloadCodec, Permanent, Progress, Queue, QueueCounts, QueueDeltas,
+    QueueName, QueueOptions, QueueOptionsBuilder, QueuePolicy, RateLimit, RecurrenceRule,
+    RedriveOptions, RedriveOptionsBuilder, RedrivePreview, Schedule, ScheduleKind, ScheduleOptions,
     ScheduleOptionsBuilder, SchedulePrecision, SchemaName, SendOptions, SendOptionsBuilder,
     StartAfter, Subscription, UpdateQueueOptions, UpdateQueueOptionsBuilder, UpsertResult,
     WorkOptions, WorkOptionsBuilder,

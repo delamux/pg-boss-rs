@@ -88,8 +88,9 @@ Telemetry and tests:
   `CancellationToken` and `EventStreamError`'s `From` tokio's broadcast `RecvError`) are kept
 - [x] Time adapter on jiff instead of chrono and chrono-tz (`src/adapters/time_jiff.rs`); croner
   works on jiff directly, rrule still pulls chrono and chrono-tz inside its adapter
-- [ ] RRULE engine without chrono, so chrono and chrono-tz leave the dependency tree and the two
-  RUSTSEC ignores go
+- [x] ~~RRULE engine without chrono~~ dropped: rrule, chrono and chrono-tz are mature and stay,
+  behind the `RuleEngine` port; a young jiff-based engine or our own RFC 5545 engine is not worth
+  trading for them (decided 2026-12-17)
 - [ ] Hourly and sub-hourly RRULEs skip the repeated hour of a fall-back transition (rrule walks
   wall-clock time); cron already runs every real hour
 - [x] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
@@ -155,6 +156,6 @@ current API, so none of them needs a breaking release.
 
 ## Open questions
 
-- chrono and chrono-tz are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0555, ignored in `deny.toml`). Time is on jiff now; they remain only because rrule needs them, and for the opt-in `chrono` interop feature.
+- chrono and chrono-tz are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0555, ignored in `deny.toml`). Time is on jiff; they stay on purpose because rrule needs them (a mature engine, kept behind the `RuleEngine` port), and for the opt-in `chrono` interop feature.
 - Whether the typed API replaces or sits beside the `Value` API (proposal: beside it).
 - The xmin horizon test assumes its transaction is the oldest on the server, so CI needs a dedicated database.

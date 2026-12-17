@@ -66,7 +66,8 @@ More in [`examples/`](examples): `basic`, `typed` (serde and middleware), `flows
 ## Development
 
 ```bash
-docker compose up -d   # Postgres 18 on 127.0.0.1:54329 (postgres/postgres, database pgboss)
+docker compose up -d          # Postgres 18 on 127.0.0.1:54329 (postgres/postgres, database pgboss)
+npm ci --prefix tests/node    # pg-boss 12.42.0 on Node, for the interoperability tests
 cargo test
 cargo test --all-features
 ```

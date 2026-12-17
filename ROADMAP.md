@@ -152,7 +152,7 @@ current API, so none of them needs a breaking release.
 
 - [x] CI test with both libraries on one database: jobs sent by Node and worked by Rust and the
   other way round, schedules created on one side and run by the other, and each accepting the
-  other's migrations (`tests/node_interop.rs`, the `node-interop` CI job)
+  other's migrations (`tests/node_interop.rs`, part of `cargo test`)
 
 ## Open questions
 

@@ -48,27 +48,14 @@ jobs:
             -e POSTGRES_DB=pgboss -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
             postgres:18 -c max_connections=400
           for _ in $(seq 1 30); do docker exec pg pg_isready -U postgres && break; sleep 1; done
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test ${{ matrix.features }}
-
-  node-interop:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Start Postgres 18
-        run: |
-          docker run -d --name pg -p 127.0.0.1:54329:5432 \
-            -e POSTGRES_DB=pgboss -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
-            postgres:18 -c max_connections=400
-          for _ in $(seq 1 30); do docker exec pg pg_isready -U postgres && break; sleep 1; done
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # tests/node_interop.rs runs pg-boss on Node beside pg-boss-rs on one database.
       - run: npm ci --prefix tests/node
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --test node_interop -- --ignored
+      - run: cargo test ${{ matrix.features }}
 
   msrv:
     runs-on: ubuntu-latest

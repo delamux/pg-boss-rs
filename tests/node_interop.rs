@@ -1,8 +1,7 @@
 //! pg-boss 12.42.0 on Node.js and pg-boss-rs on one database: jobs, retries, dead letters,
 //! schedules and migrations crossing from one library to the other.
 //!
-//! Needs Node and the pinned pg-boss: `npm ci --prefix tests/node`, then
-//! `cargo test --test node_interop -- --ignored`.
+//! Needs Node and the pinned pg-boss beside Postgres: run `npm ci --prefix tests/node` once.
 
 mod common;
 
@@ -18,6 +17,12 @@ const NODE_SCRIPT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/node/interop.mjs"
 );
+const NODE_PG_BOSS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/node/node_modules/pg-boss"
+);
+const NODE_SETUP: &str =
+    "these tests need Node and the pinned pg-boss: run `npm ci --prefix tests/node`";
 const BAM_PATIENCE: Duration = Duration::from_secs(30);
 /// The shortest BAM interval the builder accepts.
 const BAM_SHORTEST_INTERVAL: Duration = Duration::from_secs(10);
@@ -28,6 +33,10 @@ const OLDEST_MIGRATABLE: i32 = 25;
 /// Runs one action of `tests/node/interop.mjs` and returns what it printed.
 async fn node(action: &'static str, schema: &str, arguments: Value) -> Value {
     let schema = schema.to_string();
+    assert!(
+        std::path::Path::new(NODE_PG_BOSS).is_dir(),
+        "{NODE_SETUP}"
+    );
     tokio::task::spawn_blocking(move || {
         let run = Command::new("node")
             .arg(NODE_SCRIPT)
@@ -39,7 +48,7 @@ async fn node(action: &'static str, schema: &str, arguments: Value) -> Value {
                 common::database_url(),
             )
             .output()
-            .expect("node must be installed, with `npm ci --prefix tests/node`");
+            .expect(NODE_SETUP);
         assert!(
             run.status.success(),
             "node {action} failed: {}",
@@ -94,7 +103,6 @@ async fn rewind_schedules(boss: &PgBoss) {
 }
 
 #[tokio::test]
-#[ignore = "needs Node: npm ci --prefix tests/node"]
 async fn rust_works_jobs_node_sent_on_a_schema_node_installed() {
     let schema = "interop_node_sends";
     installed_by_node(schema).await;
@@ -129,7 +137,6 @@ async fn rust_works_jobs_node_sent_on_a_schema_node_installed() {
 }
 
 #[tokio::test]
-#[ignore = "needs Node: npm ci --prefix tests/node"]
 async fn node_works_jobs_rust_sent_on_a_schema_rust_installed() {
     let schema = "interop_rust_sends";
     let boss = installed_by_rust(schema, QueueOptions::default()).await;
@@ -150,7 +157,6 @@ async fn node_works_jobs_rust_sent_on_a_schema_rust_installed() {
 }
 
 #[tokio::test]
-#[ignore = "needs Node: npm ci --prefix tests/node"]
 async fn rust_retries_a_job_node_failed() {
     let schema = "interop_retry";
     let options = QueueOptions::builder()
@@ -173,7 +179,6 @@ async fn rust_retries_a_job_node_failed() {
 }
 
 #[tokio::test]
-#[ignore = "needs Node: npm ci --prefix tests/node"]
 async fn node_receives_a_job_rust_failed_for_good_in_its_dead_letter_queue() {
     let schema = "interop_dead_letter";
     let boss = common::fresh_boss(schema).await;
@@ -201,7 +206,6 @@ async fn node_receives_a_job_rust_failed_for_good_in_its_dead_letter_queue() {
 }
 
 #[tokio::test]
-#[ignore = "needs Node: npm ci --prefix tests/node"]
 async fn node_runs_a_schedule_rust_created() {
     let schema = "interop_rust_schedules";
     let boss = installed_by_rust(schema, QueueOptions::default()).await;
@@ -227,7 +231,6 @@ async fn node_runs_a_schedule_rust_created() {
 }
 
 #[tokio::test]
-#[ignore = "needs Node: npm ci --prefix tests/node"]
 async fn rust_runs_a_schedule_node_created() {
     let schema = "interop_node_schedules";
     installed_by_node(schema).await;
@@ -249,7 +252,6 @@ async fn rust_runs_a_schedule_node_created() {
 }
 
 #[tokio::test]
-#[ignore = "needs Node: npm ci --prefix tests/node"]
 async fn node_migrates_a_schema_rust_rolled_back_and_rust_works_on_it() {
     let schema = "interop_migrations";
     let pool = common::pool().await;

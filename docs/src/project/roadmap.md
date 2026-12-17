@@ -12,8 +12,8 @@ compatible with. The minimum supported Rust version is 1.94.
 ## Contributing
 
 Issues and pull requests are welcome on
-[GitHub](https://github.com/delamux/pg-boss-rs). The test suite needs a PostgreSQL database:
-`docker compose up -d`, then `cargo test --all-features`.
+[GitHub](https://github.com/delamux/pg-boss-rs). The test suite needs a PostgreSQL database
+and Node: `docker compose up -d` and `npm ci --prefix tests/node`, then `cargo test --all-features`.
 
 ## Acknowledgements
 

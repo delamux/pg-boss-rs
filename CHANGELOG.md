@@ -21,6 +21,12 @@ it is compatible with.
 
 ### Added
 
+- Job progress: `boss.progress(name, &job, Progress::new(0.4)?.with_message("step 2"))` stores
+  how far a running job has come under the `progress` key of its output, without a schema change,
+  so it stays compatible with pg-boss on Node. `JobDetails::progress()` reads it back from any
+  process. It is fenced by the attempt like the other settle commands, refreshes the heartbeat,
+  keeps what a failed attempt left in the output, and emits `Event::Progress`. Settling the job
+  replaces the output, progress included.
 - CPU-bound handlers: `boss.work_blocking(name, options, handler)` and
   `TypedQueue::work_blocking` take a synchronous handler and run each batch on the runtime's
   blocking pool, so heavy jobs do not stall the async workers. Errors, permanent errors and

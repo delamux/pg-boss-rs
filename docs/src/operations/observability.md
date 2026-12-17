@@ -32,6 +32,7 @@ tokio::spawn(async move {
 | `Listening { attempts }` | LISTEN/NOTIFY is connected. |
 | `Bam(BamEvent)` | A deferred migration command started, finished, failed or was rejected. |
 | `Flow { .. }` | The flow resolver released jobs. |
+| `Progress { queue, id, progress }` | A running job reported its progress through `progress`. |
 | `Stopped` | The client stopped. |
 
 `get_wip_data()` reads the current work-in-progress without waiting for an event.

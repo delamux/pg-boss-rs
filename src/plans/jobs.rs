@@ -9,7 +9,7 @@ use super::{
     },
 };
 use crate::domain::{
-    JobGroup, QueueName, SchemaName, SendOptions, Throttle,
+    JobGroup, PROGRESS_KEY, QueueName, SchemaName, SendOptions, Throttle,
     defaults::{
         DELETION_SECONDS, EXPIRE_SECONDS, RETENTION_SECONDS, RETRY_DELAY_SECONDS, RETRY_LIMIT,
     },
@@ -573,6 +573,26 @@ pub(crate) fn touch_jobs(schema: &SchemaName, table: &str, fenced: bool) -> Stri
         "WITH results AS (
       UPDATE {schema}.{table}
       SET heartbeat_on = {schema}.job_now()
+      WHERE name = $1
+        AND id = ANY($2::uuid[])
+        AND state = {ACTIVE}
+        {fence}
+      RETURNING id
+    )
+    {SETTLED_COUNT_AND_IDS}"
+    )
+}
+
+/// `$1` queue, `$2` ids, `$3` progress, `$4` attempts when `fenced`. Stores the progress of active
+/// jobs under its key of their output, keeping what a failed attempt left there, and refreshes
+/// their heartbeat. Returns `count` and `ids`.
+pub(crate) fn progress_jobs(schema: &SchemaName, table: &str, fenced: bool) -> String {
+    let fence = fence_if(fenced, 4);
+    format!(
+        "WITH results AS (
+      UPDATE {schema}.{table}
+      SET output = COALESCE(output, '{{}}'::jsonb) || jsonb_build_object('{PROGRESS_KEY}', $3::jsonb),
+        heartbeat_on = {schema}.job_now()
       WHERE name = $1
         AND id = ANY($2::uuid[])
         AND state = {ACTIVE}

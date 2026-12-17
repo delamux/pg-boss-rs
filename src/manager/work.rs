@@ -6,8 +6,8 @@ use crate::{
     CommandResponse, Error, PgBoss,
     db::Statement,
     domain::{
-        Job, JobDetails, JobId, JobRefs, JobResult, OffWorkOptions, QueueName, Settlement,
-        WorkOptions, WorkerId,
+        Job, JobDetails, JobId, JobRefs, JobResult, OffWorkOptions, Progress, QueueName,
+        Settlement, WorkOptions, WorkerId,
     },
     plans::jobs::{self as plan, FailMode},
     telemetry::Operation,
@@ -226,6 +226,43 @@ impl PgBoss {
             jobs.fence().is_some(),
         );
         self.settle_command(db, sql, &queue, &jobs, None).await
+    }
+
+    /// Stores how far active jobs have come under the `progress` key of their output, where
+    /// [`JobDetails::progress`] reads it, refreshes their heartbeat like [`PgBoss::touch`] and
+    /// emits [`crate::Event::Progress`] for each. Settling a job replaces its output, progress
+    /// included. Given [`Job`]s or attempts, only jobs still active under that attempt change.
+    pub async fn progress(
+        &self,
+        name: &str,
+        jobs: impl Into<JobRefs>,
+        progress: Progress,
+    ) -> Result<CommandResponse, Error> {
+        let jobs = jobs.into();
+        let queue = self.queue_for(name).await?;
+        let sql = plan::progress_jobs(
+            self.schema(),
+            queue.table(),
+            jobs.fence().is_some(),
+        );
+        let stored = serde_json::to_value(&progress).map_err(Error::Payload)?;
+        let response = self
+            .settle_command(
+                &mut self.pool(),
+                sql,
+                &queue,
+                &jobs,
+                Some(Some(stored)),
+            )
+            .await?;
+        response.settled.iter().flatten().for_each(|id| {
+            self.event_bus().emit(crate::events::Event::Progress {
+                queue: queue.name().clone(),
+                id: *id,
+                progress: progress.clone(),
+            });
+        });
+        Ok(response)
     }
 
     /// How long until the queue's next deferred job is due; `None` when it has none, or when the

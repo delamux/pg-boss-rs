@@ -134,7 +134,8 @@ current API, so none of them needs a breaking release.
 
 ## Phase 6: beyond pg-boss
 
-- [ ] Job progress: `job.progress(0.4, "step 2")`, stored with the job and emitted as an event
+- [x] Job progress: `boss.progress(name, &job, Progress::new(0.4)?.with_message("step 2"))`, stored
+  under the `progress` key of the output (no schema change, Node-compatible) and emitted as an event
 - [ ] Payload codecs: a `PayloadCodec` trait for encryption (AES-GCM) and compression (zstd),
   without a schema change
 - [ ] Rate limits shared by every instance, kept in PostgreSQL, as a per-queue cap

@@ -44,3 +44,35 @@ Outside a worker, touch jobs by hand:
 ```rust
 let response = boss.touch("render", &jobs).await?;
 ```
+
+## Progress
+
+A running job can say how far it has come. `progress` stores a fraction from 0 to 1, with an
+optional message, under the `progress` key of the job's output, and refreshes its heartbeat as
+`touch` does:
+
+```rust
+use pg_boss::Progress;
+
+let boss = boss.clone();
+boss.work("render", WorkOptions::default(), move |jobs| {
+    let boss = boss.clone();
+    async move {
+        for (step, frame) in frames(&jobs[0]).enumerate() {
+            render(frame).await?;
+            let done = (step + 1) as f64 / FRAMES as f64;
+            boss.progress("render", &jobs[0], Progress::new(done)?.with_message(format!("frame {step}")))
+                .await?;
+        }
+        Ok(Value::Null)
+    }
+})
+.await?;
+```
+
+Anyone can read it while the job runs, from any process, with `get_job_by_id(..).progress()`;
+pg-boss on Node sees it in the job's `output`. What a failed attempt left in the output stays
+beside it, and completing or failing the job replaces the output, progress included. Like every
+settle command, it is fenced by the attempt: only a job still active under the attempt it was
+fetched with changes. Each job that changes also emits `Event::Progress` on this client.
+For a `TypedJob` or a lease, pass `job.job()`.

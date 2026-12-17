@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::{
-    domain::{BamId, BamStatus, QueueName, Timestamp, WarningType, WorkerId},
+    domain::{BamId, BamStatus, JobId, Progress, QueueName, Timestamp, WarningType, WorkerId},
     rt::{Broadcast, RecvError, Subscription},
     sync::Locked,
 };
@@ -103,6 +103,15 @@ pub enum Event {
         table: String,
         /// Completed parents processed.
         resolved: u64,
+    },
+    /// A running job reported how far it has come, through [`crate::PgBoss::progress`].
+    Progress {
+        /// Its queue.
+        queue: QueueName,
+        /// The job.
+        id: JobId,
+        /// What it reported.
+        progress: Progress,
     },
     /// The client stopped.
     Stopped,

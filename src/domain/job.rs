@@ -3,7 +3,9 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::JobSignal;
-use super::{Backoff, JobAttempt, JobId, JobState, QueueName, QueuePolicy, Timestamp};
+use super::{
+    Backoff, JobAttempt, JobId, JobState, PROGRESS_KEY, Progress, QueueName, QueuePolicy, Timestamp,
+};
 use crate::Payload;
 
 /// A job fetched by a worker.
@@ -222,6 +224,15 @@ impl JobDetails {
     /// Output written when the job completed or failed.
     pub fn output(&self) -> Option<&Payload> {
         self.output.as_ref()
+    }
+
+    /// How far the job said it has come, while it runs: the `progress` key of its output,
+    /// which settling the job replaces.
+    pub fn progress(&self) -> Option<Progress> {
+        self.output
+            .as_ref()
+            .and_then(|output| output.get(PROGRESS_KEY))
+            .and_then(|stored| serde_json::from_value(stored.clone()).ok())
     }
 
     /// The job this one was moved from, for dead letter jobs.

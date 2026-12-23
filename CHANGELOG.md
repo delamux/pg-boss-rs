@@ -10,6 +10,27 @@ it is compatible with.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+Compatible with pg-boss 12.42.0, schema version 49. No database change: 0.2 and 0.3 clients, and
+pg-boss on Node.js, can share a schema.
+
+This release adds typed queues, leases, permanent errors, job progress, payload codecs and
+CPU-bound handlers, and makes RRULE schedules follow pg-boss across daylight-saving transitions.
+
+### Upgrading from 0.2
+
+- Replace `signal.token()` with `signal.cancelled().await` or `signal.is_cancelled()`.
+- Code that matches the error of `JobId::from_str` (or another id) as `uuid::Error` now gets a
+  `ParseIdError`.
+- Look for RRULE schedules that use `COUNT` without a `DTSTART` line: they are now invalid, and
+  the cron pass skips them with a warning. They never sent a job under 0.2 either; add a
+  `DTSTART` to make them run. `SELECT name, key, cron FROM {schema}.schedule WHERE cron LIKE
+  '%COUNT=%' AND cron NOT LIKE '%DTSTART%'` lists them.
+- RRULE schedules whose wall time falls in a spring-forward gap, and hourly or minutely RRULEs
+  with an `INTERVAL` above 1, may run at different instants around a DST transition (see below).
+  Use `preview_schedule` to check the dates a schedule will run on.
+
 ### Breaking
 
 - `JobSignal::token()` is removed, as announced when it was deprecated in 0.2.0. Use
@@ -18,6 +39,14 @@ it is compatible with.
 - Parsing an id (`JobId`, `WorkerId`, `InstanceId`, `WarningId`, `BamId`) from text fails with
   the new `ParseIdError` instead of `uuid::Error`. Its message names the text it refused. The
   conversions to and from `uuid::Uuid` stay.
+- RRULE schedules behave differently around DST and with `COUNT`, matching RFC 5545 and pg-boss:
+  - An RRULE wall time that a spring-forward gap skips no longer runs an hour late: it does not run
+    that day and does not count toward `COUNT`, as RFC 5545 requires and pg-boss does.
+  - RRULEs that step by the hour or less step in real time across DST, as pg-boss does:
+    `FREQ=HOURLY;INTERVAL=2` runs every two real hours on both sides of a transition instead of
+    keeping even wall-clock hours, with `BYHOUR`, `BYDAY` and the other parts read in local time.
+  - An RRULE with `COUNT` and no `DTSTART` of its own is rejected, as pg-boss does. It counted
+    from the epoch anchor, so it parsed but never sent anything.
 
 ### Added
 
@@ -84,42 +113,9 @@ it is compatible with.
   passes. An RDATE in the overlap still runs once, and an EXDATE can exclude the second pass alone.
 - A frequent RRULE read from a point inside a fall-back overlap returned no occurrences, because
   the start it was re-anchored to fell on a repeated wall time that rrule refuses.
-- An RRULE with `COUNT` and no `DTSTART` of its own is rejected, as pg-boss does. It counted
-  from the epoch anchor, so it parsed but never sent anything.
-- RRULEs that step by the hour or less step in real time across DST, as pg-boss does:
-  `FREQ=HOURLY;INTERVAL=2` runs every two real hours on both sides of a transition instead of
-  keeping even wall-clock hours, with `BYHOUR`, `BYDAY` and the other parts read in local time.
-- An RRULE wall time that a spring-forward gap skips no longer runs an hour late: it does not run
-  that day and does not count toward `COUNT`, as RFC 5545 requires and pg-boss does.
 - A MINUTELY or SECONDLY RRULE with `BYHOUR` (or a SECONDLY one with `BYMINUTE`) kept the phase
   of its INTERVAL only until the first hour it filtered out: rrule skips those hours one at a
   time.
-
-### Changed (internal)
-
-- tokio sits behind a runtime port. The crate spawns, sleeps, times out and waits on channels and
-  locks through its own `rt` module (`Task`, `spawn`, `sleep`, `sleep_until`, `interval_at`,
-  `timeout`, `timeout_at`, `Instant`, `Notify`, `Mutex`, `watch`, `oneshot`, and a `Broadcast`
-  with its own errors under `EventStream`); `src/adapters/rt_tokio.rs` implements it on tokio and
-  tokio-util. `select!` is tokio's, re-exported by the adapter, and pinning uses `std::pin::pin!`.
-  `tests/architecture.rs` now confines `tokio` and `tokio_util` to `src/adapters/` too, except
-  in the CLI's `src/bin/`, which keeps `#[tokio::main]`. No behaviour change, and the public API
-  is the same: `JobSignal::token` (deprecated) still returns tokio-util's `CancellationToken`, and
-  `EventStreamError` still converts from tokio's broadcast `RecvError`. Timers still run on
-  tokio's clock, so `tokio::time::pause` keeps driving a client in tests.
-- Time runs on jiff instead of chrono and chrono-tz: `src/adapters/time_jiff.rs` replaces
-  `time_chrono.rs`, croner works on jiff values directly, and `tests/architecture.rs` confines
-  `jiff` to `src/adapters/`. Timestamp text and serde output are unchanged across the whole range
-  up to `Timestamp::MAX`, and cron and RRULE keep their daylight-saving behaviour, now pinned by
-  tests for both transitions. chrono and chrono-tz stay in the tree only through rrule, and as
-  an optional dependency for the `chrono` feature, which keeps its conversions.
-- SQL statements name job states, queue policies and BAM statuses through `JobState`,
-  `QueuePolicy` and `BamStatus` instead of quoted strings, so renaming a value cannot leave a
-  stale one in a statement. The SQL sent is unchanged. `as_str` on the three enums is now a
-  `const fn`.
-
-### Fixed
-
 - Retrying a queue delete no longer overflows on attempt 0, and its waits, like those between
   start and listener attempts, double through one saturating helper.
 - The jobs a flow job depends on keep the order they were declared in.
@@ -128,13 +124,11 @@ it is compatible with.
   until it expires.
 - Error events document every source they can name: `bam`, `cron`, `fetch`, `flow`, `lease`,
   `notify`, `queue_cache`, `registrar`, `reindex`, `supervise` and `worker`.
-
 - A panic while the client held one of its in-memory locks (workers, wakers, the queue cache,
   drain and spy state, group and rate limits) no longer turns later uses of that state into
   silent no-ops: a drain could report done early, local group concurrency and the rate limit
   could go unenforced, and a new worker could go untracked and never be stopped. The lock is now
   taken back and the state used as it stands.
-
 - Schema drift detection no longer reports pg-boss's own functions as changed on a schema that
   pg-boss on Node.js installed: function bodies laid out on other lines, with or without spaces
   inside parentheses, compare equal.
@@ -143,7 +137,6 @@ it is compatible with.
   frequent rule (`FREQ=MINUTELY`, `SECONDLY`) no longer lists its whole past. A schedule with
   `MissedPolicy::Once` coming back from a long outage could stall the cron pass on it; the fuzzer
   found one taking minutes.
-
 - A transactional worker whose handler settles jobs of its own batch through `boss.on(&mut tx)`
   (`complete`, `fail`, `cancel` or `delete_job`) now recognises them, as pg-boss does: those
   jobs keep the state and output the handler gave them, the rest of the batch completes, and the
@@ -158,6 +151,29 @@ it is compatible with.
   the jobs back: a worker woken by the insert could already hold a job, and its created state
   never showed. While a spy watches the queue, every inserted job gets its id before the insert,
   so the data stays matched to its job when conflicts skip some of them.
+
+### Changed (internal)
+
+- tokio sits behind a runtime port. The crate spawns, sleeps, times out and waits on channels and
+  locks through its own `rt` module (`Task`, `spawn`, `sleep`, `sleep_until`, `interval_at`,
+  `timeout`, `timeout_at`, `Instant`, `Notify`, `Mutex`, `watch`, `oneshot`, and a `Broadcast`
+  with its own errors under `EventStream`); `src/adapters/rt_tokio.rs` implements it on tokio and
+  tokio-util. `select!` is tokio's, re-exported by the adapter, and pinning uses `std::pin::pin!`.
+  `tests/architecture.rs` now confines `tokio` and `tokio_util` to `src/adapters/` too, except
+  in the CLI's `src/bin/`, which keeps `#[tokio::main]`. No behaviour change, and the public API
+  is the same apart from the removal of `JobSignal::token` listed above: `EventStreamError` still
+  converts from tokio's broadcast `RecvError`. Timers still run on
+  tokio's clock, so `tokio::time::pause` keeps driving a client in tests.
+- Time runs on jiff instead of chrono and chrono-tz: `src/adapters/time_jiff.rs` replaces
+  `time_chrono.rs`, croner works on jiff values directly, and `tests/architecture.rs` confines
+  `jiff` to `src/adapters/`. Timestamp text and serde output are unchanged across the whole range
+  up to `Timestamp::MAX`, and cron and RRULE keep their daylight-saving behaviour, now pinned by
+  tests for both transitions. chrono and chrono-tz stay in the tree only through rrule, and as
+  an optional dependency for the `chrono` feature, which keeps its conversions.
+- SQL statements name job states, queue policies and BAM statuses through `JobState`,
+  `QueuePolicy` and `BamStatus` instead of quoted strings, so renaming a value cannot leave a
+  stale one in a statement. The SQL sent is unchanged. `as_str` on the three enums is now a
+  `const fn`.
 
 ## [0.2.1] - 2026-12-14
 

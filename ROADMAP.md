@@ -75,6 +75,8 @@ Telemetry and tests:
 - [x] 0.2.0: own value types (`JobId` and the other ids, `Timestamp`, `TimeZone`, `Payload`,
   `EventStream`) in the public API; chrono, chrono-tz, croner, rrule and OpenTelemetry confined
   to `src/adapters/`, checked by `tests/architecture.rs`
+- [x] 0.3.0: typed queues, leases, permanent errors, job progress, payload codecs, CPU-bound
+  handlers, and RRULE schedules that follow pg-boss across DST
 
 ## Phase 4: optional
 
@@ -127,17 +129,6 @@ current API, so none of them needs a breaking release.
   the job table, against 1.7–1.8 s through the JSON parameter `insert` uses, because the cost is
   in the job table's indexes rather than in the transport. A faithful `COPY` would also have to
   stage rows and repeat every insert rule (queue defaults, singletons, upserts, notify)
-- [ ] Faster `insert`: of the ~2.5 s `boss.insert` takes for those 100,000 jobs, the client
-  spends ~70 ms; the rest is the database: the job table's indexes (~1 s) and its deferred
-  queue foreign keys (~0.4 s at commit), both pg-boss's catalog, then parsing the JSON
-  recordset (~0.4 s, spilled to disk) and sorting by singleton key (~0.1 s, spilled to disk).
-  Ours to trim: skip the sort when no job has a singleton key, and read the recordset
-  more cheaply (column arrays with `unnest`, or chunks that fit `work_mem`)
-- [ ] Settle and fetch in one statement: completing a job and fetching the next share one round
-  trip through a single SQL statement (CTEs) on sqlx, instead of a second adapter on
-  `tokio-postgres` for pipelining, which would mean two drivers, two pools and two type mappings.
-  Only if a benchmark against a remote database shows the round trip is worth the SQL
-- [ ] Bindings for other languages from the same core: Python (PyO3), Ruby (magnus) and a C ABI
 
 ## Phase 6: beyond pg-boss
 
@@ -147,16 +138,27 @@ current API, so none of them needs a breaking release.
   a `PayloadCodec` trait with AES-256-GCM (key rotation by key id) and zstd behind the
   `codec-aes-gcm` and `codec-zstd` features; the payload is stored as a jsonb envelope, so no
   schema change
-- [ ] Rate limits shared by every instance, kept in PostgreSQL, as a per-queue cap
 - [ ] Circuit breaker per queue: pause a queue while its failure rate is over a threshold
 - [x] Permanent errors: a handler returns `Err(Permanent::new(..).into())` to fail without spending
   retries
-- [ ] `pg-boss-server`, one static binary built on axum:
-  - [ ] HTTP API with an OpenAPI spec, method allow and deny lists, basic auth and CORS
-    (upstream's proxy)
-  - [ ] Prometheus `/metrics` endpoint
-- [ ] Database backend profiles: CockroachDB (lock-free fetch, no LISTEN/NOTIFY) and Citus
-- [ ] Embedded PostgreSQL for tests behind a feature, the counterpart of upstream's PGlite
+
+## Not planned
+
+The database does most of the work of a job queue, so a change is only worth it when it is ours
+to make and pays for its code. These were weighed and set aside:
+
+- Faster `insert`: of the ~2.5 s 100,000 jobs take, the client spends ~70 ms; the rest is the
+  job table's indexes and foreign keys, which are pg-boss's catalog. What is left to trim is
+  below the 50 % bar for performance work.
+- Settle and fetch in one statement: saves one round trip, which a local benchmark cannot show
+  is worth the SQL; revisit only with a measured gain against a remote database.
+- Rate limits shared by every instance: one more table and a hot row every worker contends on;
+  the per-worker `WorkOptions::rate_limit` and group concurrency cover the common case.
+- CockroachDB and Citus profiles: out of scope (see `CLAUDE.md`).
+
+Parked until users ask for them: bindings for other languages (PyO3, magnus, C ABI), a
+`pg-boss-server` binary with an HTTP API and a Prometheus endpoint, and an embedded PostgreSQL
+for tests.
 
 ## Last: interoperability with Node pg-boss
 

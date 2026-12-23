@@ -8,6 +8,7 @@ use crate::Error;
 const PROPERTIES: [&str; 4] = [DTSTART, RRULE, "RDATE", "EXDATE"];
 const DTSTART: &str = "DTSTART";
 const RRULE: &str = "RRULE";
+const COUNT: &str = "COUNT";
 
 enum Part {
     Start(String),
@@ -61,6 +62,19 @@ pub(crate) fn is_rule(expression: &str) -> bool {
     })
 }
 
+fn is_rrule(line: &str) -> bool {
+    line.get(..RRULE.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(RRULE))
+}
+
+fn counts(line: &str) -> bool {
+    is_rrule(line)
+        && line.split([':', ';']).skip(1).any(|part| {
+            part.split_once('=')
+                .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(COUNT))
+        })
+}
+
 fn property_of(line: &str) -> Option<&str> {
     let end = line.find([':', ';'])?;
     let name = &line[..end];
@@ -99,11 +113,15 @@ impl RecurrenceRule {
                 Part::Start(_) => None,
             })
             .collect();
-        if !lines.iter().any(|line| {
-            line.get(..RRULE.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(RRULE))
-        }) {
+        if !lines.iter().any(|line| is_rrule(line)) {
             return Err(invalid(&"needs an RRULE"));
+        }
+        // COUNT counts from DTSTART, so on the epoch anchor every count is long spent and the
+        // schedule would never send anything.
+        if dtstart.is_none() && lines.iter().any(|line| counts(line)) {
+            return Err(invalid(
+                &"uses COUNT, which counts occurrences from DTSTART, so it needs a DTSTART of its own",
+            ));
         }
         RuleEngine::new(dtstart, lines, timezone)
             .map(|engine| Self {
@@ -230,6 +248,30 @@ mod tests {
         assert_eq!(
             all,
             vec![at("2026-01-01T09:00:00Z"), at("2026-01-03T09:00:00Z")]
+        );
+    }
+
+    #[test]
+    fn a_count_needs_a_dtstart_of_its_own() {
+        for rule in [
+            "FREQ=DAILY;COUNT=3",
+            "RRULE:FREQ=DAILY;count=3",
+            "RRULE:COUNT=3;FREQ=DAILY",
+        ] {
+            assert!(
+                matches!(
+                    RecurrenceRule::parse(rule, TimeZone::UTC),
+                    Err(Error::InvalidCron(reason)) if reason.ends_with("uses COUNT, which counts occurrences from DTSTART, so it needs a DTSTART of its own")
+                ),
+                "{rule}"
+            );
+        }
+        assert!(
+            RecurrenceRule::parse(
+                "DTSTART:20260101T090000Z\nRRULE:FREQ=DAILY;COUNT=3",
+                TimeZone::UTC
+            )
+            .is_ok()
         );
     }
 

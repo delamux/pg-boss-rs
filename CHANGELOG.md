@@ -76,6 +76,8 @@ it is compatible with.
   passes. An RDATE in the overlap still runs once, and an EXDATE can exclude the second pass alone.
 - A frequent RRULE read from a point inside a fall-back overlap returned no occurrences, because
   the start it was re-anchored to fell on a repeated wall time that rrule refuses.
+- An RRULE with `COUNT` and no `DTSTART` of its own is rejected, as pg-boss does. It counted
+  from the epoch anchor, so it parsed but never sent anything.
 
 ### Changed (internal)
 

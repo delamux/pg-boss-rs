@@ -225,9 +225,7 @@ mod tests {
 
     #[test]
     fn an_encoded_payload_is_an_envelope_naming_its_codec() {
-        let stored = PayloadFormat::encoded(Reverse)
-            .encode(&email())
-            .unwrap();
+        let stored = PayloadFormat::encoded(Reverse).encode(&email()).unwrap();
         assert_eq!(stored[CODEC_KEY], "reverse");
         assert!(stored[PAYLOAD_KEY].is_string());
         assert!(!stored.to_string().contains("ana@example.com"));

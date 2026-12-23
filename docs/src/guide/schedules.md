@@ -37,6 +37,20 @@ A recurrence rule behaves like pg-boss across DST transitions:
   of `FREQ=HOURLY`, so a fleet mixing Node and Rust clients can differ on that one hour.
 - A rule with `COUNT` needs a `DTSTART` of its own, since COUNT counts from it.
 
+## Days a month lacks
+
+By default a rule skips a day its month does not have: `FREQ=MONTHLY;BYMONTHDAY=31` runs seven
+times a year. RFC 7529's `SKIP` moves it instead, in the Gregorian calendar:
+
+```text
+RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=31;SKIP=BACKWARD   # the last day of every month
+RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=31;SKIP=FORWARD    # the 31st, or the 1st after it
+```
+
+It applies to `BYMONTHDAY` and to the day a `DTSTART` on the 29th to the 31st gives, and a moved
+day counts toward `COUNT`. Other calendars, and `SKIP` together with `BYDAY`, `BYSETPOS`,
+`BYYEARDAY` or `BYWEEKNO`, are refused.
+
 ## Options
 
 | Option | Default | Meaning |

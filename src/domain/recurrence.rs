@@ -466,6 +466,166 @@ mod tests {
         );
     }
 
+    fn utc_upcoming(rule: &str, from: &str, count: usize) -> Vec<String> {
+        RecurrenceRule::parse(rule, TimeZone::UTC)
+            .unwrap()
+            .upcoming(TimeZone::UTC, at(from), count)
+            .iter()
+            .map(|occurrence| occurrence.to_string()[..10].to_string())
+            .collect()
+    }
+
+    #[test]
+    fn skip_backward_moves_a_missing_day_to_the_last_day_of_its_month() {
+        assert_eq!(
+            utc_upcoming(
+                "RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=31;SKIP=BACKWARD",
+                "2026-01-01T00:00:00Z",
+                6
+            ),
+            [
+                "2026-01-31",
+                "2026-02-28",
+                "2026-03-31",
+                "2026-04-30",
+                "2026-05-31",
+                "2026-06-30"
+            ]
+        );
+        assert_eq!(
+            utc_upcoming(
+                "RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=30,31;SKIP=BACKWARD",
+                "2026-02-01T00:00:00Z",
+                5
+            ),
+            [
+                "2026-02-28",
+                "2026-03-30",
+                "2026-03-31",
+                "2026-04-30",
+                "2026-05-30"
+            ]
+        );
+        assert_eq!(
+            utc_upcoming(
+                "RSCALE=GREGORIAN;FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;SKIP=BACKWARD",
+                "2026-01-01T00:00:00Z",
+                3
+            ),
+            ["2026-02-28", "2027-02-28", "2028-02-29"]
+        );
+    }
+
+    #[test]
+    fn skip_forward_moves_a_missing_day_to_the_first_day_of_the_next_month() {
+        assert_eq!(
+            utc_upcoming(
+                "RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=31;SKIP=FORWARD",
+                "2026-01-01T00:00:00Z",
+                6
+            ),
+            [
+                "2026-01-31",
+                "2026-03-01",
+                "2026-03-31",
+                "2026-05-01",
+                "2026-05-31",
+                "2026-07-01"
+            ]
+        );
+        assert_eq!(
+            utc_upcoming(
+                "RSCALE=GREGORIAN;FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=31;SKIP=FORWARD",
+                "2026-08-01T00:00:00Z",
+                3
+            ),
+            ["2026-10-01", "2026-12-01", "2027-01-31"]
+        );
+        assert_eq!(
+            utc_upcoming(
+                "RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=-30;SKIP=FORWARD",
+                "2026-01-01T00:00:00Z",
+                4
+            ),
+            ["2026-01-02", "2026-02-01", "2026-03-02", "2026-04-01"]
+        );
+    }
+
+    #[test]
+    fn skip_applies_to_the_day_dtstart_gives_and_counts_what_it_moves() {
+        assert_eq!(
+            utc_upcoming(
+                "DTSTART:20260131T090000Z\nRRULE:RSCALE=GREGORIAN;FREQ=MONTHLY;SKIP=BACKWARD",
+                "2026-01-01T00:00:00Z",
+                4
+            ),
+            ["2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30"]
+        );
+        assert_eq!(
+            utc_upcoming(
+                "DTSTART:20260131T090000Z\nRRULE:RSCALE=GREGORIAN;FREQ=MONTHLY;SKIP=FORWARD;COUNT=4",
+                "2026-01-01T00:00:00Z",
+                5
+            ),
+            ["2026-01-31", "2026-03-01", "2026-03-31", "2026-05-01"]
+        );
+        assert_eq!(
+            utc_upcoming(
+                "DTSTART:20240229T090000Z\nRRULE:RSCALE=GREGORIAN;FREQ=YEARLY;SKIP=FORWARD",
+                "2024-01-01T00:00:00Z",
+                3
+            ),
+            ["2024-02-29", "2025-03-01", "2026-03-01"]
+        );
+    }
+
+    #[test]
+    fn skip_omit_and_a_bare_gregorian_rscale_leave_missing_days_out() {
+        for rule in [
+            "RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=31;SKIP=OMIT",
+            "RSCALE=gregorian;FREQ=MONTHLY;BYMONTHDAY=31",
+        ] {
+            assert_eq!(
+                utc_upcoming(rule, "2026-01-01T00:00:00Z", 3),
+                ["2026-01-31", "2026-03-31", "2026-05-31"],
+                "{rule}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_what_skip_cannot_honour() {
+        let refused = |rule: &str, reason: &str| {
+            assert!(
+                matches!(
+                    RecurrenceRule::parse(rule, TimeZone::UTC),
+                    Err(Error::InvalidCron(text)) if text.contains(reason)
+                ),
+                "{rule}"
+            );
+        };
+        refused(
+            "FREQ=MONTHLY;BYMONTHDAY=31;SKIP=BACKWARD",
+            "SKIP needs RSCALE",
+        );
+        refused(
+            "RSCALE=HEBREW;FREQ=YEARLY;BYMONTHDAY=8",
+            "RSCALE=HEBREW",
+        );
+        refused(
+            "RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=31;SKIP=SIDEWAYS",
+            "SKIP=SIDEWAYS",
+        );
+        refused(
+            "RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=31;BYDAY=MO;SKIP=BACKWARD",
+            "BYDAY",
+        );
+        refused(
+            "RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=31;BYSETPOS=1;SKIP=FORWARD",
+            "BYSETPOS",
+        );
+    }
+
     #[test]
     fn a_rule_whose_steps_never_reach_its_hours_has_no_occurrences() {
         let started = std::time::Instant::now();

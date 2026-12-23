@@ -23,6 +23,8 @@ use rrule::{Frequency, RRuleSet};
 use super::time;
 use crate::domain::{Recurrence, TimeZone, Timestamp};
 
+mod skip;
+
 /// Where a rule with no DTSTART of its own recurs from: midnight of 1970-01-01 in the schedule's
 /// timezone, the same in every process, so INTERVAL keeps its phase across restarts.
 const EPOCH_DTSTART: &str = "19700101T000000";
@@ -83,7 +85,19 @@ impl RruleSchedule {
 
     fn compile(&self, timezone: TimeZone) -> Result<Compiled, String> {
         let dtstart = self.dtstart_line(timezone);
-        let set = format!("{dtstart}\n{}", self.lines.join("\n"))
+        // rrule reads no RFC 7529 part; Rule::of reads each RRULE again with them.
+        let readable: Vec<String> = self
+            .lines
+            .iter()
+            .map(|line| {
+                if is_rrule(line) {
+                    without(line, &skip::CALENDAR_PARTS)
+                } else {
+                    line.clone()
+                }
+            })
+            .collect();
+        let set = format!("{dtstart}\n{}", readable.join("\n"))
             .parse::<RRuleSet>()
             .map_err(|error| error.to_string())?;
         let start = set.get_dt_start();
@@ -237,10 +251,13 @@ struct Rule {
     real_time: bool,
     pins_hour: bool,
     clock: ClockFilter,
+    skip: Option<skip::Skip>,
 }
 
 impl Rule {
     fn of(dtstart: &str, line: &str, anchor: Anchor) -> Result<Self, String> {
+        let rewritten = skip::rewrite(line, anchor.wall)?;
+        let line = rewritten.line.as_str();
         let set = format!("{dtstart}\n{line}")
             .parse::<RRuleSet>()
             .map_err(|error| error.to_string())?;
@@ -266,6 +283,7 @@ impl Rule {
             ),
             pins_hour: parts(line).any(|(name, _)| name.eq_ignore_ascii_case(BYHOUR)),
             clock,
+            skip: rewritten.skip,
         })
     }
 
@@ -397,14 +415,20 @@ fn wall_clock(
 ) -> impl Iterator<Item = Timestamp> {
     let near = zone.to_datetime(time::to_jiff(from));
     let anchor = rule.anchor_near(rule.anchor.wall, near);
-    walls(&rule.text, anchor).filter_map(move |wall| {
-        let placed = match zone.to_ambiguous_timestamp(wall).offset() {
-            AmbiguousOffset::Unambiguous { offset } => offset.to_timestamp(wall),
-            AmbiguousOffset::Fold { before, .. } => before.to_timestamp(wall),
-            AmbiguousOffset::Gap { .. } => return None,
-        };
-        placed.ok().and_then(time::from_jiff)
-    })
+    let skip = rule.skip;
+    walls(&rule.text, anchor)
+        .flat_map(move |wall| {
+            skip.as_ref()
+                .map_or_else(|| vec![wall], |skip| skip.place(wall))
+        })
+        .filter_map(move |wall| {
+            let placed = match zone.to_ambiguous_timestamp(wall).offset() {
+                AmbiguousOffset::Unambiguous { offset } => offset.to_timestamp(wall),
+                AmbiguousOffset::Fold { before, .. } => before.to_timestamp(wall),
+                AmbiguousOffset::Gap { .. } => return None,
+            };
+            placed.ok().and_then(time::from_jiff)
+        })
 }
 
 // The occurrences of a rule that steps by the hour or less: in each UTC-offset period of the zone,
@@ -647,4 +671,3 @@ fn wall_time(micros: i64) -> Option<civil::DateTime> {
                 .datetime()
         })
 }
-

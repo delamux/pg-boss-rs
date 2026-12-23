@@ -96,8 +96,10 @@ Telemetry and tests:
 - [x] RRULEs match pg-boss across DST, found by a rust-anything differential run against
   `rrule.ts`: sub-daily rules step in real time, a wall time in a spring-forward gap is skipped
   (RFC 5545), and COUNT needs a DTSTART of its own
-- [ ] RSCALE and SKIP (RFC 7529): pg-boss supports them through rrule-temporal, the rrule crate
-  refuses them
+- [x] RSCALE and SKIP (RFC 7529) in the Gregorian calendar, which the rrule crate does not read:
+  `SKIP=BACKWARD` and `FORWARD` move a day a month lacks, also where pg-boss's rrule-temporal
+  ignores SKIP (`FREQ=MONTHLY;BYMONTHDAY=31`). Other calendars (`RSCALE=HEBREW`, ...) and SKIP
+  with BYDAY, BYSETPOS, BYYEARDAY or BYWEEKNO are refused
 - [x] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
 - [x] Spy records for `insert` taken from the sent rows, like `send`, instead of a read-back
 

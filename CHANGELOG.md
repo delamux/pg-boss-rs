@@ -21,6 +21,11 @@ it is compatible with.
 
 ### Added
 
+- RRULEs read RSCALE and SKIP (RFC 7529) in the Gregorian calendar: with
+  `RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=31;SKIP=BACKWARD` a schedule runs on the last day of
+  the months without a 31st, and with `SKIP=FORWARD` on the first day of the next month. Other
+  calendars, SKIP without RSCALE, and SKIP with BYDAY, BYSETPOS, BYYEARDAY or BYWEEKNO are
+  refused.
 - Payload codecs: `boss.queue::<T>(name)?.with_codec(codec)` stores the queue's payloads through
   a `PayloadCodec`, as a jsonb envelope `{"$codec": name, "payload": base64}`, so the schema does
   not change. Its `send`, `flow_job`, `fetch`, `lease` and `work` encode and decode on their own;

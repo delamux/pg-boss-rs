@@ -21,6 +21,9 @@ it is compatible with.
 
 ### Added
 
+- Benchmarks comparable with pg-boss on Node.js: `cargo bench --bench compare` mirrors
+  `benches/node/bench.mjs` one for one, and `cargo bench --bench schedule` with
+  `npm run bench:schedule` compares the schedule engines.
 - RRULEs read RSCALE and SKIP (RFC 7529) in the Gregorian calendar: with
   `RSCALE=GREGORIAN;FREQ=MONTHLY;BYMONTHDAY=31;SKIP=BACKWARD` a schedule runs on the last day of
   the months without a 31st, and with `SKIP=FORWARD` on the first day of the next month. Other

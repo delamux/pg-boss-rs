@@ -76,7 +76,18 @@ cargo test --all-features
 
 Set `PGBOSS_TEST_URL` to use another database.
 
-Benchmarks run against the same database with `cargo bench --bench queue`: `send`, `insert_100`, `fetch_and_complete` and a worker draining 1,000 jobs. `benches/node` runs the same operations against pg-boss on Node.js (`npm install && npm run bench`). On the same machine both land in the same range, with pg-boss-rs about 15–40 % faster on single-job round trips and on the worker, and a tie on batch inserts; see the [benchmark results](https://delamux.github.io/pg-boss-rs/project/benchmarks.html).
+### Benchmarks
+
+`cargo bench --bench compare` and `benches/node` (`npm install && npm run bench`) run the same queue operations one for one against the same database, through pg-boss-rs and through pg-boss 12.42.0 on Node.js. Median of three alternating rounds on one machine (12 cores, PostgreSQL 18 in Docker):
+
+| Operation | pg-boss-rs | pg-boss (Node.js) |
+|---|---|---|
+| `send` | **1.27 ms** | 1.55 ms |
+| `insert` of 100 jobs | **3.33 ms** (~30,000 jobs/s) | 3.64 ms (~27,500 jobs/s) |
+| `fetch` + `complete` | **2.57 ms** | 2.95 ms |
+| worker draining 1,000 jobs | **66 ms** (~15,100 jobs/s) | 69 ms (~14,600 jobs/s) |
+
+PostgreSQL does most of the work on both sides, so the two are on par, with pg-boss-rs about 10–20 % ahead on single operations and a few percent on the worker. The schedule engine (`cargo bench --bench schedule`, `npm run bench:schedule`), pure CPU, computes the next occurrences of a cron or RRULE expression 2–170× faster than pg-boss. See the [benchmark results](https://delamux.github.io/pg-boss-rs/project/benchmarks.html) for ranges, method and how to read them.
 
 ## Versioning
 

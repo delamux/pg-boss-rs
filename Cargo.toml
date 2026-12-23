@@ -62,3 +62,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 [[bench]]
 name = "queue"
 harness = false
+
+[[bench]]
+name = "schedule"
+harness = false
+
+[[bench]]
+name = "compare"
+harness = false

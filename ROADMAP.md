@@ -93,6 +93,11 @@ Telemetry and tests:
   trading for them (decided 2026-12-17)
 - [x] Hourly and sub-hourly RRULEs run every real hour through a fall-back transition, like cron:
   the adapter adds the second pass rrule leaves out, since rrule walks wall-clock time
+- [x] RRULEs match pg-boss across DST, found by a rust-anything differential run against
+  `rrule.ts`: sub-daily rules step in real time, a wall time in a spring-forward gap is skipped
+  (RFC 5545), and COUNT needs a DTSTART of its own
+- [ ] RSCALE and SKIP (RFC 7529): pg-boss supports them through rrule-temporal, the rrule crate
+  refuses them
 - [x] Transactional workers recognise jobs the handler settled itself through `boss.on(&mut tx)` (upstream `#handlerSettledJobs`)
 - [x] Spy records for `insert` taken from the sent rows, like `send`, instead of a read-back
 

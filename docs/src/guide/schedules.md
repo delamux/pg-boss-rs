@@ -21,6 +21,22 @@ boss.schedule("billing", "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=6", None,
 
 Scheduling the same queue and key again replaces the schedule.
 
+## Daylight saving time
+
+A recurrence rule behaves like pg-boss across DST transitions:
+
+- A rule stepping by the day or more keeps its wall time. A time a spring-forward gap skips
+  (02:30 on the night clocks go from 02:00 to 03:00) does not run that day and does not count
+  toward `COUNT`, as RFC 5545 requires. A time a fall-back overlap repeats runs once, at its first
+  pass.
+- A rule stepping by the hour or less steps in real time, so `FREQ=HOURLY;INTERVAL=2` runs every
+  two real hours on both sides of a transition. `BYHOUR`, `BYDAY` and the other parts are read in
+  local time.
+- An hourly rule that does not pin its hours with `BYHOUR` runs in both passes of a fall-back
+  overlap, like `MINUTELY;INTERVAL=60` and cron's `0 * * * *`. Node pg-boss skips the second pass
+  of `FREQ=HOURLY`, so a fleet mixing Node and Rust clients can differ on that one hour.
+- A rule with `COUNT` needs a `DTSTART` of its own, since COUNT counts from it.
+
 ## Options
 
 | Option | Default | Meaning |

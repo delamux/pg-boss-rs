@@ -78,6 +78,14 @@ it is compatible with.
   the start it was re-anchored to fell on a repeated wall time that rrule refuses.
 - An RRULE with `COUNT` and no `DTSTART` of its own is rejected, as pg-boss does. It counted
   from the epoch anchor, so it parsed but never sent anything.
+- RRULEs that step by the hour or less step in real time across DST, as pg-boss does:
+  `FREQ=HOURLY;INTERVAL=2` runs every two real hours on both sides of a transition instead of
+  keeping even wall-clock hours, with `BYHOUR`, `BYDAY` and the other parts read in local time.
+- An RRULE wall time that a spring-forward gap skips no longer runs an hour late: it does not run
+  that day and does not count toward `COUNT`, as RFC 5545 requires and pg-boss does.
+- A MINUTELY or SECONDLY RRULE with `BYHOUR` (or a SECONDLY one with `BYMINUTE`) kept the phase
+  of its INTERVAL only until the first hour it filtered out: rrule skips those hours one at a
+  time.
 
 ### Changed (internal)
 

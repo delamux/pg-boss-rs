@@ -342,14 +342,172 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_time_lost_in_the_spring_gap_moves_forward_by_the_gap() {
+    fn a_rule_time_lost_in_the_spring_gap_is_skipped() {
         assert_eq!(
             rule_upcoming(
                 "FREQ=DAILY;BYHOUR=2;BYMINUTE=30;BYSECOND=0",
                 SPRING_EVE,
                 2
             ),
-            vec![at("2026-03-29T01:30:00Z"), at("2026-03-30T00:30:00Z")]
+            vec![at("2026-03-30T00:30:00Z"), at("2026-03-31T00:30:00Z")]
+        );
+        assert_eq!(
+            rule_upcoming(
+                "FREQ=HOURLY;BYHOUR=2",
+                "2026-03-28T00:00:00Z",
+                2
+            ),
+            vec![at("2026-03-28T01:00:00Z"), at("2026-03-30T00:00:00Z")]
+        );
+        assert_eq!(
+            rule_upcoming(
+                "FREQ=DAILY;BYHOUR=2,3;BYMINUTE=30",
+                "2026-03-28T00:00:00Z",
+                4
+            ),
+            vec![
+                at("2026-03-28T01:30:00Z"),
+                at("2026-03-28T02:30:00Z"),
+                at("2026-03-29T01:30:00Z"),
+                at("2026-03-30T00:30:00Z")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_time_lost_in_the_spring_gap_does_not_count() {
+        assert_eq!(
+            rule_upcoming(
+                "DTSTART;TZID=Europe/Madrid:20260327T023000\nRRULE:FREQ=DAILY;COUNT=4",
+                "2026-03-26T00:00:00Z",
+                6
+            ),
+            vec![
+                at("2026-03-27T01:30:00Z"),
+                at("2026-03-28T01:30:00Z"),
+                at("2026-03-30T00:30:00Z"),
+                at("2026-03-31T00:30:00Z")
+            ]
+        );
+    }
+
+    #[test]
+    fn an_hourly_interval_steps_in_real_hours_in_summer_and_winter() {
+        for from in ["2026-01-01T00:00:00Z", "2026-07-01T00:00:00Z"] {
+            assert_eq!(
+                rule_upcoming("FREQ=HOURLY;INTERVAL=2", from, 2),
+                vec![
+                    at(&from.replace("00:00:00", "01:00:00")),
+                    at(&from.replace("00:00:00", "03:00:00"))
+                ],
+                "{from}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_interval_steps_in_real_time_across_both_transitions() {
+        let every_two_hours = |from: &str, day: &str| {
+            assert_eq!(
+                rule_upcoming("FREQ=HOURLY;INTERVAL=2", from, 5),
+                vec![
+                    at(&from.replace("20:00", "21:00")),
+                    at(&from.replace("20:00", "23:00")),
+                    at(&format!("{day}T01:00:00Z")),
+                    at(&format!("{day}T03:00:00Z")),
+                    at(&format!("{day}T05:00:00Z"))
+                ]
+            );
+        };
+        every_two_hours("2026-10-24T20:00:00Z", "2026-10-25");
+        every_two_hours("2026-03-28T20:00:00Z", "2026-03-29");
+        assert_eq!(
+            rule_upcoming(
+                "FREQ=MINUTELY;INTERVAL=90",
+                FALL_EVE.replace("23:00", "22:00").as_str(),
+                4
+            ),
+            vec![
+                at("2026-10-24T23:00:00Z"),
+                at("2026-10-25T00:30:00Z"),
+                at("2026-10-25T02:00:00Z"),
+                at("2026-10-25T03:30:00Z")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_real_time_interval_reads_its_filters_in_local_time() {
+        assert_eq!(
+            rule_upcoming(
+                "FREQ=MINUTELY;INTERVAL=45;BYHOUR=9,10",
+                "2026-07-05T00:00:00Z",
+                4
+            ),
+            vec![
+                at("2026-07-05T07:15:00Z"),
+                at("2026-07-05T08:00:00Z"),
+                at("2026-07-05T08:45:00Z"),
+                at("2026-07-06T07:15:00Z")
+            ]
+        );
+        assert_eq!(
+            rule_upcoming(
+                "FREQ=HOURLY;INTERVAL=2;BYDAY=SU",
+                "2026-10-24T20:00:00Z",
+                4
+            ),
+            vec![
+                at("2026-10-24T23:00:00Z"),
+                at("2026-10-25T01:00:00Z"),
+                at("2026-10-25T03:00:00Z"),
+                at("2026-10-25T05:00:00Z")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rule_whose_steps_never_reach_its_hours_has_no_occurrences() {
+        let started = std::time::Instant::now();
+        assert_eq!(
+            rule_upcoming(
+                "DTSTART:20010203T090000Z\nRRULE:FREQ=MINUTELY;INTERVAL=8;BYHOUR=0;BYMINUTE=0",
+                "2026-03-02T10:00:00Z",
+                1
+            ),
+            vec![]
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_real_time_interval_honours_count_and_until() {
+        assert_eq!(
+            rule_upcoming(
+                "DTSTART;TZID=Europe/Madrid:20260328T220000\nRRULE:FREQ=HOURLY;INTERVAL=2;COUNT=5",
+                "2026-03-28T00:00:00Z",
+                6
+            ),
+            vec![
+                at("2026-03-28T21:00:00Z"),
+                at("2026-03-28T23:00:00Z"),
+                at("2026-03-29T01:00:00Z"),
+                at("2026-03-29T03:00:00Z"),
+                at("2026-03-29T05:00:00Z")
+            ]
+        );
+        assert_eq!(
+            rule_upcoming(
+                "FREQ=HOURLY;INTERVAL=2;UNTIL=20261025T030000Z",
+                "2026-10-24T20:00:00Z",
+                6
+            ),
+            vec![
+                at("2026-10-24T21:00:00Z"),
+                at("2026-10-24T23:00:00Z"),
+                at("2026-10-25T01:00:00Z"),
+                at("2026-10-25T03:00:00Z")
+            ]
         );
     }
 

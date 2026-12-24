@@ -10,7 +10,10 @@ it is compatible with.
 
 ## [Unreleased]
 
-No database change: 0.5 and 0.6 clients, and pg-boss on Node.js, can share a schema.
+## [0.6.0] - 2026-12-24
+
+Compatible with pg-boss 12.42.0, schema version 49. An API cleanup ahead of 1.0: no
+database change, so 0.5 and 0.6 clients, and pg-boss on Node.js, can share a schema.
 
 ### Upgrading from 0.5
 

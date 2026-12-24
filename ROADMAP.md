@@ -82,6 +82,8 @@ Telemetry and tests:
 - [x] 0.5.0: a public API that follows the Rust API Guidelines (no `get_` prefix, `_with`
   variants for options, `Page`, `SchemaSetup`), `#[non_exhaustive]` public enums, and per-job
   postpone
+- [x] 0.6.0: API cleanup ahead of 1.0: `MigrationOutcome`, three-parameter `_with` methods,
+  `OffWorkOptions` setters, and typed workers only through `TypedQueue`
 
 ## Phase 4: optional
 

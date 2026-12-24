@@ -10,6 +10,25 @@ it is compatible with.
 
 ## [Unreleased]
 
+No database change: 0.5 and 0.6 clients, and pg-boss on Node.js, can share a schema.
+
+### Upgrading from 0.5
+
+| 0.5 | 0.6 |
+|---|---|
+| `admin.migrate(v).await?` → `Ok(())` / `Err(FailedBuild)` | `MigrationOutcome::Complete` / `MigrationOutcome::BuildsPending(FailedBuild)` |
+| `schedule_with(name, cron, data, options)` | `schedule_with(name, cron, ScheduleOptions::builder().data(data)…)` |
+| `complete_with(name, jobs, output, CompleteOptions { include_queued: true })` | `complete_with(name, jobs, CompleteOptions::default().output(output).include_queued())` |
+
+### Breaking
+
+- `SchemaAdmin::migrate` returns `MigrationOutcome` instead of a `Result` nested in another: the
+  migration commits before its index builds run, so a failed build is an outcome, not an error.
+- `schedule_with` and `complete_with` take three parameters: the payload moves into
+  `ScheduleOptionsBuilder::data` and `CompleteOptions::output`. `schedule` and `complete` still
+  take it as an argument.
+- `CompleteOptions` has private fields and an `include_queued()` setter instead of a public `bool`.
+
 ## [0.5.0] - 2026-12-24
 
 Compatible with pg-boss 12.42.0, schema version 49.

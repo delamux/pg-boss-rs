@@ -1,7 +1,7 @@
 use crate::{
     Error, PgBoss,
     db::Statement,
-    domain::{QueueName, QueuePolicy, RedriveOptions, RedrivePreview},
+    domain::{Page, QueueName, QueuePolicy, RedriveOptions, RedrivePreview},
     plans::redrive as plan,
 };
 
@@ -52,12 +52,7 @@ impl PgBoss {
     }
 
     /// Singleton keys whose failed job holds back a key_strict_fifo queue, in order.
-    pub async fn blocked_keys(
-        &self,
-        name: &str,
-        after: Option<&str>,
-        limit: Option<u32>,
-    ) -> Result<Vec<String>, Error> {
+    pub async fn blocked_keys(&self, name: &str, page: Page<String>) -> Result<Vec<String>, Error> {
         let queue = self.queue_cache(&QueueName::try_from(name)?).await?;
         if queue.policy() != QueuePolicy::KeyStrictFifo {
             return Err(Error::InvalidOption {
@@ -70,8 +65,8 @@ impl PgBoss {
             queue.table(),
         ))
         .bind(queue.name().as_str())
-        .bind(after)
-        .bind(i64::from(limit.unwrap_or(1000)))
+        .bind(page.cursor().map(String::as_str))
+        .bind(i64::from(page.size_or(1000)))
         .fetch_scalars(&mut self.pool())
         .await
     }

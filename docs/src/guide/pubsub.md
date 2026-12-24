@@ -16,5 +16,5 @@ boss.publish("user.created", json!({ "user": 42 })).await?;
 - Each subscribed queue gets its own job, with its own retries and workers.
 - Queues deleted since they subscribed are skipped. Any other failure is reported once every
   queue was tried.
-- `unsubscribe(event, name)` removes a subscription; `subscriptions(event, after, limit)`
-  lists them.
+- `unsubscribe(event, name)` removes a subscription; `subscriptions(page)` lists them all and
+  `event_subscriptions(event, page)` those of one event (see [pages](flows.md#pages)).

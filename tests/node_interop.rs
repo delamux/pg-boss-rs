@@ -8,7 +8,7 @@ mod common;
 use std::{process::Command, time::Duration};
 
 use pg_boss::{
-    BamStatus, FetchOptions, HandlerError, JobId, JobState, Permanent, PgBoss, QueueOptions,
+    BamStatus, FetchOptions, HandlerError, JobId, JobState, Page, Permanent, PgBoss, QueueOptions,
     SchemaName, Unavailable, WorkOptions, admin::SchemaAdmin,
 };
 use serde_json::{Value, json};
@@ -261,7 +261,7 @@ async fn rust_runs_a_schedule_node_created() {
     )
     .await;
     let boss = common::another_boss(schema, |builder| builder).await;
-    let schedules = boss.schedules(None, None, None).await.unwrap();
+    let schedules = boss.schedules(Page::default()).await.unwrap();
     assert_eq!(schedules.len(), 1);
     assert_eq!(schedules[0].timezone(), "Europe/Madrid");
     rewind_schedules(&boss).await;

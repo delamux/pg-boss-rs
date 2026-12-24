@@ -5,7 +5,9 @@ use crate::{
     adapters::random,
     db::rows::QueueRow,
     db::{Statement, from_row},
-    domain::{JobId, Patch, Queue, QueueName, QueueOptions, UpdateQueueOptions, retry::doubled},
+    domain::{
+        JobId, Page, Patch, Queue, QueueName, QueueOptions, UpdateQueueOptions, retry::doubled,
+    },
     plans::{
         job_table::BASE_JOB_TABLE,
         queue::{self as plan, JobSelection, ZeroedQueues},
@@ -61,10 +63,14 @@ impl PgBoss {
     }
 
     /// Returns the queues with these names that exist, ordered by name.
-    pub async fn get_queues_by_name(&self, names: &[&str]) -> Result<Vec<Queue>, Error> {
+    pub async fn queues_named<I>(&self, names: I) -> Result<Vec<Queue>, Error>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
         let names = names
-            .iter()
-            .map(|name| QueueName::try_from(*name).map(|name| name.to_string()))
+            .into_iter()
+            .map(|name| QueueName::try_from(name.as_ref()).map(|name| name.to_string()))
             .collect::<Result<Vec<_>, _>>()?;
         self.query_queues(QueueFilter {
             names: Some(names),
@@ -73,17 +79,17 @@ impl PgBoss {
         .await
     }
 
-    /// Returns up to `limit` queues whose names sort after `after`, ordered by name.
-    pub async fn get_queues_page(
-        &self,
-        after: Option<&str>,
-        limit: u32,
-    ) -> Result<Vec<Queue>, Error> {
-        let after = after.map(QueueName::try_from).transpose()?;
+    /// Returns a page of queues ordered by name; the cursor is a queue name. With no limit, the
+    /// page holds every queue after the cursor.
+    pub async fn queues_page(&self, page: Page<String>) -> Result<Vec<Queue>, Error> {
+        let after = page
+            .cursor()
+            .map(|name| QueueName::try_from(name.as_str()))
+            .transpose()?;
         self.query_queues(QueueFilter {
             names: None,
             after: after.map(|name| name.to_string()),
-            limit: Some(i64::from(limit)),
+            limit: page.size().map(i64::from),
         })
         .await
     }

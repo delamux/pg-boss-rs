@@ -1,8 +1,8 @@
 mod common;
 
 use pg_boss::{
-    FetchOptions, FindJobs, JobId, JobState, PgBoss, QueueOptions, QueuePolicy, RedriveOptions,
-    SendOptions,
+    FetchOptions, FindJobs, JobId, JobState, Page, PgBoss, QueueOptions, QueuePolicy,
+    RedriveOptions, SendOptions,
 };
 use serde_json::{Value, json};
 
@@ -180,11 +180,16 @@ async fn lists_keys_a_failure_blocks() {
         }
     }
     assert_eq!(
-        boss.blocked_keys("q", None, None).await.unwrap(),
+        boss.blocked_keys("q", Page::default()).await.unwrap(),
         vec!["a", "b"]
     );
     assert_eq!(
-        boss.blocked_keys("q", Some("a"), Some(5)).await.unwrap(),
+        boss.blocked_keys(
+            "q",
+            Page::default().after("a".to_string()).limit(5)
+        )
+        .await
+        .unwrap(),
         vec!["b"]
     );
 
@@ -194,5 +199,5 @@ async fn lists_keys_a_failure_blocks() {
     )
     .await
     .unwrap();
-    assert!(boss.blocked_keys("plain", None, None).await.is_err());
+    assert!(boss.blocked_keys("plain", Page::default()).await.is_err());
 }

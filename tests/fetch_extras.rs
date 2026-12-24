@@ -268,7 +268,7 @@ async fn get_queues_by_name_returns_only_those_named() {
             .unwrap();
     }
     let mut names: Vec<String> = boss
-        .get_queues_by_name(&["a", "q", "missing"])
+        .queues_named(&["a", "q", "missing"])
         .await
         .unwrap()
         .iter()

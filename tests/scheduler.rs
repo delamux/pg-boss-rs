@@ -6,8 +6,8 @@ use std::{
 };
 
 use pg_boss::{
-    Clock, Error, FetchOptions, PgBoss, QueueOptions, ScheduleOptions, SchedulePrecision,
-    SendOptions, Timestamp,
+    Clock, Error, FetchOptions, PgBoss, PreviewOptions, QueueOptions, ScheduleOptions,
+    SchedulePrecision, SendOptions, Timestamp,
 };
 use serde_json::{Value, json};
 use sqlx::AssertSqlSafe;
@@ -262,7 +262,10 @@ async fn previews_start_from_the_configured_clock() {
     })
     .await;
     let next = boss
-        .preview_schedule("* * * * *", None, None, Some(1))
+        .preview_schedule_with(
+            "* * * * *",
+            PreviewOptions::default().count(1),
+        )
         .unwrap();
     assert_eq!(
         next,

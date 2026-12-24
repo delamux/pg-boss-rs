@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use crate::{
     CommandResponse, CompleteOptions, DependencyRef, Error, FetchOptions, FlowJob, Job, JobDetails,
-    JobRefs, JobTarget, JobUpdate, Payload, PgBoss, ScheduleOptions, SendOptions, UpsertResult,
+    JobRefs, JobTarget, JobUpdate, Page, Payload, PgBoss, ScheduleOptions, SendOptions,
+    UpsertResult,
     adapters::sql::PgConnection,
     domain::{JobId, SessionId},
     plans::flow as flow_plan,
@@ -349,8 +350,7 @@ impl Scoped<'_, '_> {
         &mut self,
         name: &str,
         id: JobId,
-        after: Option<&DependencyRef>,
-        limit: Option<u32>,
+        page: Page<DependencyRef>,
     ) -> Result<Vec<DependencyRef>, Error> {
         let sql = flow_plan::get_dependencies(self.boss.schema());
         self.boss
@@ -359,8 +359,7 @@ impl Scoped<'_, '_> {
                 sql,
                 name,
                 id,
-                after,
-                limit,
+                &page,
             )
             .await
     }
@@ -370,8 +369,7 @@ impl Scoped<'_, '_> {
         &mut self,
         name: &str,
         id: JobId,
-        after: Option<&DependencyRef>,
-        limit: Option<u32>,
+        page: Page<DependencyRef>,
     ) -> Result<Vec<DependencyRef>, Error> {
         let sql = flow_plan::get_dependents(self.boss.schema());
         self.boss
@@ -380,8 +378,7 @@ impl Scoped<'_, '_> {
                 sql,
                 name,
                 id,
-                after,
-                limit,
+                &page,
             )
             .await
     }

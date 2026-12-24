@@ -37,12 +37,13 @@ boss.flow(vec![
 .await?;
 
 // in the "ship" handler
-let outputs = boss.dependency_outputs("ship", job.id(), None, None).await?;
+let outputs = boss.dependency_outputs("ship", job.id(), Page::default()).await?;
 let charged: Charged = outputs[0].output_as()?;
 ```
 
-`dependency_outputs(name, id, after, limit)` lists the jobs a job waits for with the output each
-completed with, ordered by queue then id, in one query. `output_as::<T>()` deserializes an
+`dependency_outputs(name, id, page)` lists the jobs a job waits for with the output each
+completed with, ordered by queue then id, in one query. A [`Page`](#pages) holds up to 1000 by
+default. `output_as::<T>()` deserializes an
 output (a job completed without output reads as `null`).
 
 ## How dependencies resolve
@@ -56,8 +57,26 @@ output (a job completed without output reads as `null`).
 
 | Method | Returns |
 |---|---|
-| `dependencies(name, id, after, limit)` | The jobs this job waits for. |
-| `dependents(name, id, after, limit)` | The jobs waiting for this job. |
+| `dependencies(name, id, page)` | The jobs this job waits for. |
+| `dependents(name, id, page)` | The jobs waiting for this job. |
 | `JobDetails::blocked()`, `blocking()`, `pending_dependencies()` | A job's place in its flow. |
 
 Rows of `job_dependency` whose jobs are gone are cleaned up by maintenance.
+
+## Pages
+
+Listings that can grow take a `Page`: where to start and how many to return.
+
+```rust
+use pg_boss::Page;
+
+let first = boss.dependents("charge", id, Page::default().limit(100)).await?;
+if let Some(last) = first.last() {
+    let next = boss
+        .dependents("charge", id, Page::default().after(last.clone()).limit(100))
+        .await?;
+}
+```
+
+The same type pages `queues_page`, `schedules`, `subscriptions` and `blocked_keys`; each says
+what its cursor is.

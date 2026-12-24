@@ -10,7 +10,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use pg_boss::{PgBoss, TimeZone, Timestamp};
+use pg_boss::{PgBoss, PreviewOptions, TimeZone, Timestamp};
 use tokio::runtime::Runtime;
 
 const EXPRESSIONS: [(&str, &str); 9] = [
@@ -60,11 +60,9 @@ fn bench(c: &mut Criterion) {
     for (name, expression) in EXPRESSIONS {
         group.bench_function(name, |b| {
             b.iter(|| {
-                boss.preview_schedule(
+                boss.preview_schedule_with(
                     black_box(expression),
-                    Some(zone),
-                    Some(from),
-                    Some(5),
+                    PreviewOptions::default().timezone(zone).from(from).count(5),
                 )
                 .expect("preview")
             })

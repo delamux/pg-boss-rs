@@ -71,9 +71,9 @@ with Node pg-boss releases older than 12.40.
 
 | Method | Does |
 |---|---|
-| `schedules(name, after, limit)` | Lists schedules, optionally for one queue. |
+| `schedules(page)`, `queue_schedules(name, page)` | Lists schedules, all or one queue's (see [pages](flows.md#pages)). |
 | `find_schedule(name, key)` | Reads one. |
 | `unschedule(name, key)` | Removes one. |
-| `preview_schedule(cron, timezone, from, count)` | The next occurrences, without the database. |
+| `preview_schedule(cron)`, `preview_schedule_with(cron, PreviewOptions)` | The next occurrences, without the database: five from now in UTC, or the time zone, start and count you set. |
 
 A stored schedule that no longer parses raises an `invalid_schedule` warning.

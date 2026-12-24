@@ -6,7 +6,7 @@ use crate::{
     Error, FetchOptions, PgBoss, QueueOptions,
     db::Statement,
     domain::{
-        JobId, QueueName, SEND_IT_QUEUE, SINGLETON_NEXT_SLOT, Schedule, ScheduleExpression,
+        JobId, Page, QueueName, SEND_IT_QUEUE, SINGLETON_NEXT_SLOT, Schedule, ScheduleExpression,
         SchedulePrecision, Sending, Timestamp, WarningType, claim_retry_delay, due_occurrences,
         next_slot_payload, occurrence_key, throttle_slot,
     },
@@ -218,7 +218,7 @@ async fn ensure_send_it_queue(boss: &PgBoss) -> Result<(), Error> {
 
 /// Sends the occurrences every schedule has due at `now`.
 async fn send_due(boss: &PgBoss, now: Timestamp) -> Result<(), Error> {
-    for schedule in boss.query_schedules(None, None, None, None).await? {
+    for schedule in boss.query_schedules(None, None, &Page::default()).await? {
         if let Err(error) = send_schedule(boss, &schedule, now).await {
             warn_invalid(boss, &schedule, &error).await;
         }

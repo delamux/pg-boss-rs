@@ -1,6 +1,6 @@
 mod common;
 
-use pg_boss::{Error, FetchOptions, QueueOptions};
+use pg_boss::{Error, FetchOptions, Page, QueueOptions};
 use serde_json::json;
 
 #[tokio::test]
@@ -66,12 +66,19 @@ async fn lists_subscriptions_by_event_and_page() {
     for (event, name) in [("a", "q1"), ("a", "q2"), ("b", "q1")] {
         boss.subscribe(event, name).await.unwrap();
     }
-    let all = boss.subscriptions(None, None, None).await.unwrap();
+    let all = boss.subscriptions(Page::default()).await.unwrap();
     assert_eq!(all.len(), 3);
-    let only_a = boss.subscriptions(Some("a"), None, None).await.unwrap();
+    let only_a = boss
+        .event_subscriptions("a", Page::default())
+        .await
+        .unwrap();
     assert_eq!(only_a.len(), 2);
     let page = boss
-        .subscriptions(None, Some(("a", "q1")), Some(1))
+        .subscriptions(
+            Page::default()
+                .after(("a".to_string(), "q1".to_string()))
+                .limit(1),
+        )
         .await
         .unwrap();
     assert_eq!(page[0].name().as_str(), "q2");
@@ -108,7 +115,7 @@ async fn deleting_a_queue_drops_its_subscriptions() {
         1
     );
     assert_eq!(
-        boss.subscriptions(Some("e"), None, None)
+        boss.event_subscriptions("e", Page::default())
             .await
             .unwrap()
             .len(),

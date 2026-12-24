@@ -48,7 +48,7 @@ indexes stay small, and `delete_all_jobs` can truncate instead of deleting row b
 
 | Method | Does |
 |---|---|
-| `find_queue(name)`, `queues()`, `get_queues_by_name(&[..])`, `get_queues_page(..)` | Read queues with their cached counts. |
+| `find_queue(name)`, `queues()`, `queues_named(names)`, `queues_page(page)` | Read queues with their cached counts. |
 | `update_queue(name, UpdateQueueOptions)` | Change defaults; `clear_dead_letter()` and `clear_heartbeat()` unset them. |
 | `pause_queue(name)`, `resume_queue(name)` | A paused queue keeps accepting jobs, but workers do not fetch them. |
 | `delete_queued_jobs(name)` | Removes waiting jobs. |

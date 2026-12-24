@@ -5,7 +5,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
-use pg_boss::{Error, FetchOptions, JobId, PgBoss, QueueOptions};
+use pg_boss::{Error, FetchOptions, JobId, Page, PgBoss, QueueOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -85,7 +85,7 @@ async fn a_dependent_reads_the_outputs_of_the_jobs_it_waited_for() {
         .unwrap()
         .remove(0);
     let outputs = boss
-        .dependency_outputs("ship", ship.id(), None, None)
+        .dependency_outputs("ship", ship.id(), Page::default())
         .await
         .unwrap();
     assert_eq!(outputs.len(), 2);
@@ -112,7 +112,11 @@ async fn dependency_outputs_page_after_a_dependency() {
     let boss = boss_with_queues("typed_flow_paging").await;
     let ids = order_flow(&boss).await;
     let first = boss
-        .dependency_outputs("ship", ids["ship"], None, Some(1))
+        .dependency_outputs(
+            "ship",
+            ids["ship"],
+            Page::default().limit(1),
+        )
         .await
         .unwrap();
     assert_eq!(first.len(), 1);
@@ -121,8 +125,7 @@ async fn dependency_outputs_page_after_a_dependency() {
         .dependency_outputs(
             "ship",
             ids["ship"],
-            Some(&first[0].dependency()),
-            None,
+            Page::default().after(first[0].dependency().clone()),
         )
         .await
         .unwrap();

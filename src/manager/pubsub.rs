@@ -3,7 +3,7 @@ use serde_json::Value;
 use crate::{
     Error, Payload, PgBoss,
     db::{Db, Statement},
-    domain::{EventName, QueueName, SendOptions, Subscription, Timestamp},
+    domain::{EventName, Page, QueueName, SendOptions, Subscription, Timestamp},
     plans::pubsub as plan,
     telemetry::{Attempted, Operation},
 };
@@ -33,20 +33,35 @@ impl PgBoss {
         .await
     }
 
-    /// Lists subscriptions ordered by event then queue, optionally for one event and a page after
-    /// an `(event, queue)` pair.
+    /// Lists subscriptions ordered by event then queue. The page cursor is an `(event, queue)`
+    /// pair; with no limit, the page holds every subscription after it.
     pub async fn subscriptions(
         &self,
+        page: Page<(String, String)>,
+    ) -> Result<Vec<Subscription>, Error> {
+        self.query_subscriptions(None, &page).await
+    }
+
+    /// Lists the subscriptions to one event ordered by queue, like [`PgBoss::subscriptions`].
+    pub async fn event_subscriptions(
+        &self,
+        event: &str,
+        page: Page<(String, String)>,
+    ) -> Result<Vec<Subscription>, Error> {
+        self.query_subscriptions(Some(event), &page).await
+    }
+
+    async fn query_subscriptions(
+        &self,
         event: Option<&str>,
-        after: Option<(&str, &str)>,
-        limit: Option<u32>,
+        page: &Page<(String, String)>,
     ) -> Result<Vec<Subscription>, Error> {
         let event = event.map(EventName::try_from).transpose()?;
         let rows: Vec<SubscriptionRow> = Statement::new(plan::get_subscriptions(self.schema()))
             .bind(event.as_ref().map(EventName::as_str))
-            .bind(after.map(|(event, _)| event))
-            .bind(after.map(|(_, name)| name))
-            .bind(limit.map(i64::from))
+            .bind(page.cursor().map(|(event, _)| event.as_str()))
+            .bind(page.cursor().map(|(_, name)| name.as_str()))
+            .bind(page.size().map(i64::from))
             .fetch_all(&mut self.pool())
             .await?;
         rows.into_iter()

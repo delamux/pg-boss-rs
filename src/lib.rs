@@ -94,7 +94,7 @@ pub use domain::{
     InvalidIndex, PartitionDrift, ReindexOptions, ReindexOptionsBuilder, ReindexReport,
     SchemaDriftReport, TableColumnDrift,
 };
-pub use domain::{DrainOptions, StartOptions, StopOptions};
+pub use domain::{DrainOptions, Page, PreviewOptions, StartOptions, StopOptions};
 pub use domain::{
     Instance, InstancesQuery, LatencyPercentile, PersistedWarning, QueueStats, QueueStatsOptions,
     QueueStatsOptionsBuilder, StatsAggregate, StatsBucket, WarningType, WarningsQuery,

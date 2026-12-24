@@ -4,8 +4,8 @@ use crate::{
     Error, Payload, PgBoss,
     db::{Db, Statement},
     domain::{
-        JobId, QueueName, Recurrence, SINGLETON_NEXT_SLOT, Schedule, ScheduleExpression,
-        ScheduleKind, ScheduleOptions, SchedulePrecision, TimeZone, Timestamp,
+        JobId, Page, PreviewOptions, QueueName, Recurrence, SINGLETON_NEXT_SLOT, Schedule,
+        ScheduleExpression, ScheduleKind, ScheduleOptions, SchedulePrecision, Timestamp,
     },
     plans::{jobs::job_payload, schedule as plan},
 };
@@ -125,21 +125,29 @@ impl PgBoss {
             .map(drop)
     }
 
-    /// Lists schedules ordered by queue then key, optionally for one queue and a page after a
-    /// `(queue, key)` pair.
-    pub async fn schedules(
+    /// Lists schedules ordered by queue then key. The page cursor is a `(queue, key)` pair; with
+    /// no limit, the page holds every schedule after it.
+    pub async fn schedules(&self, page: Page<(String, String)>) -> Result<Vec<Schedule>, Error> {
+        self.query_schedules(None, None, &page).await
+    }
+
+    /// Lists one queue's schedules ordered by key, like [`PgBoss::schedules`].
+    pub async fn queue_schedules(
         &self,
-        name: Option<&str>,
-        after: Option<(&str, &str)>,
-        limit: Option<u32>,
+        name: &str,
+        page: Page<(String, String)>,
     ) -> Result<Vec<Schedule>, Error> {
-        self.query_schedules(name, None, after, limit).await
+        self.query_schedules(Some(name), None, &page).await
     }
 
     /// Returns a queue's schedule with this key, if there is one.
     pub async fn find_schedule(&self, name: &str, key: &str) -> Result<Option<Schedule>, Error> {
         Ok(self
-            .query_schedules(Some(name), Some(key), None, Some(1))
+            .query_schedules(
+                Some(name),
+                Some(key),
+                &Page::default().limit(1),
+            )
             .await?
             .pop())
     }
@@ -148,16 +156,15 @@ impl PgBoss {
         &self,
         name: Option<&str>,
         key: Option<&str>,
-        after: Option<(&str, &str)>,
-        limit: Option<u32>,
+        page: &Page<(String, String)>,
     ) -> Result<Vec<Schedule>, Error> {
         let name = name.map(QueueName::try_from).transpose()?;
         let rows: Vec<ScheduleRow> = Statement::new(plan::list(self.schema()))
             .bind(name.as_ref().map(QueueName::as_str))
             .bind(key)
-            .bind(after.map(|(name, _)| name))
-            .bind(after.map(|(_, key)| key))
-            .bind(limit.map(i64::from))
+            .bind(page.cursor().map(|(name, _)| name.as_str()))
+            .bind(page.cursor().map(|(_, key)| key.as_str()))
+            .bind(page.size().map(i64::from))
             .fetch_all(&mut self.pool())
             .await?;
         rows.into_iter().map(schedule_from_row).collect()
@@ -173,34 +180,30 @@ impl PgBoss {
         rows.into_iter().map(schedule_from_row).collect()
     }
 
-    /// The next `count` occurrences of a cron expression or recurrence rule after `from` (now by
-    /// default), read in `timezone` (UTC by default). Between 1 and 1000; a finite rule may have
-    /// fewer.
-    pub fn preview_schedule(
+    /// The next five occurrences of a cron expression or recurrence rule from now, in UTC,
+    /// without scheduling anything. See [`PgBoss::preview_schedule_with`] for another time zone,
+    /// start or count.
+    pub fn preview_schedule(&self, cron: &str) -> Result<Vec<Timestamp>, Error> {
+        self.preview_schedule_with(cron, PreviewOptions::default())
+    }
+
+    /// The occurrences of a cron expression or recurrence rule `options` asks for, without
+    /// scheduling anything. A finite rule may have fewer.
+    pub fn preview_schedule_with(
         &self,
         cron: &str,
-        timezone: Option<TimeZone>,
-        from: Option<Timestamp>,
-        count: Option<usize>,
+        options: PreviewOptions,
     ) -> Result<Vec<Timestamp>, Error> {
-        let timezone = timezone.unwrap_or_default();
+        let timezone = options.zone();
         let recurrence = ScheduleExpression::parse(cron, timezone)?;
-        let count = Some(count.unwrap_or(PREVIEW_DEFAULT_COUNT))
-            .filter(|count| (1..=PREVIEW_MAX_COUNT).contains(count))
-            .ok_or(Error::InvalidOption {
-                option: "count",
-                rule: "must be between 1 and 1000",
-            })?;
+        let count = options.occurrences()?;
         Ok(recurrence.upcoming(
             timezone,
-            from.unwrap_or_else(|| self.clock().now()),
+            options.start().unwrap_or_else(|| self.clock().now()),
             count,
         ))
     }
 }
-
-const PREVIEW_DEFAULT_COUNT: usize = 5;
-const PREVIEW_MAX_COUNT: usize = 1000;
 
 fn schedule_from_row(row: ScheduleRow) -> Result<Schedule, Error> {
     let (

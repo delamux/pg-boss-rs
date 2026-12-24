@@ -6,8 +6,8 @@ mod common;
 use std::time::Duration;
 
 use pg_boss::{
-    FetchOptions, FindJobs, FlowJob, JobAttempt, JobState, JobTarget, JobUpdate, QueueOptions,
-    SendOptions,
+    FetchOptions, FindJobs, FlowJob, JobAttempt, JobState, JobTarget, JobUpdate, Page,
+    QueueOptions, SendOptions,
 };
 use serde_json::json;
 
@@ -55,7 +55,7 @@ async fn a_rollback_undoes_send_complete_and_schedule() {
     assert!(boss.find_job("q", sent).await.unwrap().is_none());
     let job = boss.find_job("q", existing).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Active);
-    assert!(boss.schedules(None, None, None).await.unwrap().is_empty());
+    assert!(boss.schedules(Page::default()).await.unwrap().is_empty());
     boss.stop().await.unwrap();
 }
 
@@ -82,7 +82,7 @@ async fn a_commit_keeps_send_complete_and_schedule() {
     let job = boss.find_job("q", existing).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Completed);
     assert_eq!(
-        boss.schedules(None, None, None).await.unwrap().len(),
+        boss.schedules(Page::default()).await.unwrap().len(),
         1
     );
     boss.stop().await.unwrap();
@@ -220,13 +220,13 @@ async fn the_other_commands_join_the_transaction() {
         .await
         .unwrap();
     let dependencies = scoped
-        .dependencies("other", flow["b"], None, None)
+        .dependencies("other", flow["b"], Page::default())
         .await
         .unwrap();
     assert_eq!(dependencies.len(), 1);
     assert_eq!(dependencies[0].id, flow["a"]);
     let dependents = scoped
-        .dependents("other", flow["a"], None, None)
+        .dependents("other", flow["a"], Page::default())
         .await
         .unwrap();
     assert_eq!(dependents[0].id, flow["b"]);

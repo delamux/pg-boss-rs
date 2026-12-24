@@ -24,7 +24,7 @@ them.
 
 ## Drain
 
-`drain(name, timeout)` waits until the workers find nothing left: send, drain, assert.
+`drain()` waits until the workers find nothing left: send, drain, assert. `drain_with(DrainOptions::queue("q")?.timeout(..))` waits for one queue, up to a time limit.
 
 ## Clock
 

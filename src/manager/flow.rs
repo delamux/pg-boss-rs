@@ -6,7 +6,7 @@ use crate::{
     Error, PgBoss,
     adapters::sql::PgConnection,
     db::{Db, Statement},
-    domain::{DependencyOutput, DependencyRef, Flow, FlowJob, JobId, QueueName},
+    domain::{DependencyOutput, DependencyRef, Flow, FlowJob, JobId, Page, QueueName},
     maintenance::claim_timer::Anchor,
     plans::{
         flow::{self as plan, FLOW_BATCH_SIZE, MAX_BATCHES_PER_PASS},
@@ -163,28 +163,25 @@ impl PgBoss {
         &self,
         name: &str,
         id: JobId,
-        after: Option<&DependencyRef>,
-        limit: Option<u32>,
+        page: Page<DependencyRef>,
     ) -> Result<Vec<DependencyRef>, Error> {
         self.dependency_refs(
             &mut self.pool(),
             plan::get_dependencies(self.schema()),
             name,
             id,
-            after,
-            limit,
+            &page,
         )
         .await
     }
 
     /// The jobs a job waits for, with the output each completed with, ordered by queue then id:
-    /// at most `limit` (1000 by default), after `after`. Jobs already deleted are left out.
+    /// a page of at most 1000 by default. Jobs already deleted are left out.
     pub async fn dependency_outputs(
         &self,
         name: &str,
         id: JobId,
-        after: Option<&DependencyRef>,
-        limit: Option<u32>,
+        page: Page<DependencyRef>,
     ) -> Result<Vec<DependencyOutput>, Error> {
         let name = QueueName::try_from(name)?;
         let rows: Vec<(String, JobId, Option<Value>)> = Statement::new(
@@ -192,9 +189,9 @@ impl PgBoss {
         )
         .bind(name.as_str())
         .bind(id)
-        .bind(after.map(|reference| reference.name.as_str()))
-        .bind(after.map(|reference| reference.id))
-        .bind(i64::from(limit.unwrap_or(1000)))
+        .bind(page.cursor().map(|reference| reference.name.as_str()))
+        .bind(page.cursor().map(|reference| reference.id))
+        .bind(i64::from(page.size_or(1000)))
         .fetch_all(&mut self.pool())
         .await?;
         rows.into_iter()
@@ -212,16 +209,14 @@ impl PgBoss {
         &self,
         name: &str,
         id: JobId,
-        after: Option<&DependencyRef>,
-        limit: Option<u32>,
+        page: Page<DependencyRef>,
     ) -> Result<Vec<DependencyRef>, Error> {
         self.dependency_refs(
             &mut self.pool(),
             plan::get_dependents(self.schema()),
             name,
             id,
-            after,
-            limit,
+            &page,
         )
         .await
     }
@@ -289,16 +284,15 @@ impl PgBoss {
         sql: String,
         name: &str,
         id: JobId,
-        after: Option<&DependencyRef>,
-        limit: Option<u32>,
+        page: &Page<DependencyRef>,
     ) -> Result<Vec<DependencyRef>, Error> {
         let name = QueueName::try_from(name)?;
         let rows: Vec<(String, JobId)> = Statement::new(sql)
             .bind(name.as_str())
             .bind(id)
-            .bind(after.map(|reference| reference.name.as_str()))
-            .bind(after.map(|reference| reference.id))
-            .bind(i64::from(limit.unwrap_or(1000)))
+            .bind(page.cursor().map(|reference| reference.name.as_str()))
+            .bind(page.cursor().map(|reference| reference.id))
+            .bind(i64::from(page.size_or(1000)))
             .fetch_all(db)
             .await?;
         rows.into_iter()

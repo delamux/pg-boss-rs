@@ -1,6 +1,6 @@
 mod common;
 
-use pg_boss::{DependencyRef, FetchOptions, FlowJob, PgBoss, QueueOptions};
+use pg_boss::{DependencyRef, FetchOptions, FlowJob, Page, PgBoss, QueueOptions};
 use serde_json::json;
 
 async fn boss_with_queues(schema: &str) -> PgBoss {
@@ -65,7 +65,7 @@ async fn lists_dependencies_both_ways() {
     let ids = boss.flow(diamond()).await.unwrap();
 
     let parents = boss
-        .dependencies("render", ids["out"], None, None)
+        .dependencies("render", ids["out"], Page::default())
         .await
         .unwrap();
     let mut expected = vec![ids["a"], ids["b"]];
@@ -79,15 +79,14 @@ async fn lists_dependencies_both_ways() {
         .dependencies(
             "render",
             ids["out"],
-            Some(&parents[0]),
-            Some(10),
+            Page::default().after(parents[0].clone()).limit(10),
         )
         .await
         .unwrap();
     assert_eq!(page, parents[1..].to_vec());
 
     let children = boss
-        .dependents("extract", ids["a"], None, None)
+        .dependents("extract", ids["a"], Page::default())
         .await
         .unwrap();
     assert_eq!(children.len(), 1);

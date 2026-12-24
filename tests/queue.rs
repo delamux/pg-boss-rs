@@ -2,7 +2,7 @@ mod common;
 
 use std::time::Duration;
 
-use pg_boss::{Backoff, Error, QueueOptions, QueuePolicy, UpdateQueueOptions};
+use pg_boss::{Backoff, Error, Page, QueueOptions, QueuePolicy, UpdateQueueOptions};
 
 fn defaults() -> QueueOptions {
     QueueOptions::builder().build().unwrap()
@@ -82,7 +82,10 @@ async fn lists_queues_sorted_by_name_and_pages_them() {
         .map(|queue| queue.name().to_string())
         .collect();
     assert_eq!(names, ["a", "b", "c"]);
-    let page = boss.get_queues_page(Some("a"), 1).await.unwrap();
+    let page = boss
+        .queues_page(Page::default().after("a".to_string()).limit(1))
+        .await
+        .unwrap();
     assert_eq!(page.len(), 1);
     assert_eq!(page[0].name().as_str(), "b");
 }

@@ -1,8 +1,8 @@
 mod common;
 
 use pg_boss::{
-    Error, FetchOptions, MissedPolicy, PgBoss, QueueOptions, ScheduleOptions, SendOptions,
-    Timestamp,
+    Error, FetchOptions, MissedPolicy, Page, PgBoss, PreviewOptions, QueueOptions, ScheduleOptions,
+    SendOptions, Timestamp,
 };
 use serde_json::json;
 
@@ -52,7 +52,7 @@ async fn stores_and_replaces_a_schedule() {
     );
 
     boss.schedule("q", "*/5 * * * *", None).await.unwrap();
-    let replaced = boss.schedules(Some("q"), None, None).await.unwrap();
+    let replaced = boss.queue_schedules("q", Page::default()).await.unwrap();
     assert_eq!(replaced.len(), 1);
     assert_eq!(replaced[0].cron(), "*/5 * * * *");
     assert_eq!(replaced[0].timezone(), "UTC");
@@ -68,11 +68,11 @@ async fn keys_tell_schedules_apart_and_unschedule_removes_one() {
             .unwrap();
     }
     assert_eq!(
-        boss.schedules(None, None, None).await.unwrap().len(),
+        boss.schedules(Page::default()).await.unwrap().len(),
         2
     );
     boss.unschedule("q", "a").await.unwrap();
-    let left = boss.schedules(None, None, None).await.unwrap();
+    let left = boss.schedules(Page::default()).await.unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].key(), "b");
 }
@@ -183,7 +183,7 @@ async fn deleting_the_queue_drops_its_schedules() {
     let boss = common::boss_with_queue("schedule_cascade").await;
     boss.schedule("q", "* * * * *", None).await.unwrap();
     boss.delete_queue("q").await.unwrap();
-    assert!(boss.schedules(None, None, None).await.unwrap().is_empty());
+    assert!(boss.schedules(Page::default()).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -233,11 +233,12 @@ async fn previews_upcoming_occurrences() {
     let boss = common::boss_with_queue("schedule_preview").await;
     let from: Timestamp = "2026-03-02T10:00:00Z".parse().unwrap();
     let next = boss
-        .preview_schedule(
+        .preview_schedule_with(
             "0 9 * * *",
-            Some("Europe/Madrid".parse().unwrap()),
-            Some(from),
-            Some(2),
+            PreviewOptions::default()
+                .timezone("Europe/Madrid".parse().unwrap())
+                .from(from)
+                .count(2),
         )
         .unwrap();
     let expected: Vec<_> = ["2026-03-03T08:00:00Z", "2026-03-04T08:00:00Z"]
@@ -246,11 +247,14 @@ async fn previews_upcoming_occurrences() {
         .collect();
     assert_eq!(next, expected);
     assert!(
-        boss.preview_schedule("0 9 * * *", None, None, Some(0))
-            .is_err()
+        boss.preview_schedule_with(
+            "0 9 * * *",
+            PreviewOptions::default().count(0)
+        )
+        .is_err()
     );
     assert!(matches!(
-        boss.preview_schedule("nope", None, None, None),
+        boss.preview_schedule("nope"),
         Err(Error::InvalidCron(_))
     ));
 }
@@ -275,11 +279,11 @@ async fn sends_a_recurrence_rule() {
         Err(Error::InvalidCron(_))
     ));
     let preview = boss
-        .preview_schedule(
+        .preview_schedule_with(
             "FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0",
-            Some("Europe/Madrid".parse().unwrap()),
-            None,
-            Some(3),
+            PreviewOptions::default()
+                .timezone("Europe/Madrid".parse().unwrap())
+                .count(3),
         )
         .unwrap();
     assert_eq!(preview.len(), 3);

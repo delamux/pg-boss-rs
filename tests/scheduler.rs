@@ -55,14 +55,7 @@ async fn bridges(
 #[tokio::test]
 async fn a_minute_occurrence_files_a_completed_bridge_row() {
     let boss = common::boss_with_queue("sch_bridge").await;
-    boss.schedule(
-        "q",
-        "* * * * *",
-        None,
-        ScheduleOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.schedule("q", "* * * * *", None).await.unwrap();
     rewind(&boss, "90 seconds").await;
     boss.run_cron().await.unwrap();
 
@@ -89,14 +82,7 @@ async fn an_occurrence_an_older_release_filed_is_not_sent_again() {
     )
     .await
     .unwrap();
-    boss.schedule(
-        "q",
-        "* * * * *",
-        None,
-        ScheduleOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.schedule("q", "* * * * *", None).await.unwrap();
     let schema = boss.schema();
     common::execute(
         boss.pool(),
@@ -119,7 +105,7 @@ async fn an_occurrence_an_older_release_filed_is_not_sent_again() {
 #[tokio::test]
 async fn the_pass_forwards_what_an_older_release_left_on_send_it() {
     let boss = common::boss_with_queue("sch_drain").await;
-    boss.schedule(
+    boss.schedule_with(
         "q",
         "0 0 1 1 *",
         None,
@@ -140,11 +126,7 @@ async fn the_pass_forwards_what_an_older_release_left_on_send_it() {
         "key": "yearly",
         "slot": "2026-01-01 00:00:00",
     });
-    let filed = boss
-        .send(SEND_IT, request, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let filed = boss.send(SEND_IT, request).await.unwrap().unwrap();
     boss.run_cron().await.unwrap();
 
     let batch = FetchOptions::builder().batch_size(10).build().unwrap();
@@ -171,7 +153,7 @@ async fn a_throttled_occurrence_moves_to_the_next_slot() {
         .singleton(Duration::from_secs(60))
         .build()
         .unwrap();
-    boss.send("q", None, throttled).await.unwrap().unwrap();
+    boss.send_with("q", None, throttled).await.unwrap().unwrap();
     let options = ScheduleOptions::builder()
         .send_options(
             SendOptions::builder()
@@ -181,7 +163,7 @@ async fn a_throttled_occurrence_moves_to_the_next_slot() {
         )
         .build()
         .unwrap();
-    boss.schedule("q", "* * * * *", None, options)
+    boss.schedule_with("q", "* * * * *", None, options)
         .await
         .unwrap();
     rewind(&boss, "90 seconds").await;
@@ -239,7 +221,7 @@ async fn only_the_claim_holder_sends_every_second() {
         .build()
         .unwrap();
     setup
-        .schedule("q", "* * * * * *", None, options)
+        .schedule_with("q", "* * * * * *", None, options)
         .await
         .unwrap();
     let first = common::another_boss("sch_lease", configure).await;

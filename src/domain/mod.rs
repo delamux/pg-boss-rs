@@ -3,6 +3,7 @@ mod circuit_breaker;
 mod claim;
 mod codec;
 pub(crate) mod defaults;
+mod drain_options;
 mod drift;
 mod engines;
 mod failure;
@@ -54,6 +55,7 @@ pub(crate) use circuit_breaker::{Allowance, Change, Circuit};
 pub(crate) use claim::claim_retry_delay;
 pub(crate) use codec::PayloadFormat;
 pub use codec::{Chain, CodecError, PayloadCodec};
+pub use drain_options::DrainOptions;
 pub(crate) use drift::{
     Catalog, ColumnShape, IndexShape, JOB_STATE_ENUM, compare as compare_catalogs,
 };

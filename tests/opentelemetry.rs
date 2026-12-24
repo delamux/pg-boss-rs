@@ -105,12 +105,7 @@ async fn a_processed_job_continues_the_trace_its_send_started() {
         })
         .await
         .unwrap();
-    let id = traced
-        .boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = traced.boss.send("q", None).await.unwrap().unwrap();
     wait_for_span(&traced.spans, "complete q").await;
     traced.boss.stop().await.unwrap();
 
@@ -214,11 +209,7 @@ async fn a_fetch_is_a_receive_span_linked_to_each_send() {
 #[tokio::test]
 async fn without_propagation_a_job_starts_a_trace_of_its_own() {
     let traced = traced("otel_unlinked", false).await;
-    traced
-        .boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap();
+    traced.boss.send("q", None).await.unwrap();
     let jobs = traced
         .boss
         .fetch("q", FetchOptions::default())
@@ -232,11 +223,7 @@ async fn without_propagation_a_job_starts_a_trace_of_its_own() {
 #[tokio::test]
 async fn operations_are_measured() {
     let traced = traced("otel_metrics", false).await;
-    traced
-        .boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap();
+    traced.boss.send("q", None).await.unwrap();
     let jobs = traced
         .boss
         .fetch("q", FetchOptions::default())
@@ -275,7 +262,7 @@ async fn a_scheduled_job_is_sent_in_a_send_span_without_destination() {
     let traced = traced("sch_otel_cron", true).await;
     traced
         .boss
-        .schedule(
+        .schedule_with(
             "q",
             "* * * * *",
             None,
@@ -312,21 +299,13 @@ async fn per_job_results_settle_in_spans_of_their_own() {
     let traced = traced("sch_otel_per_job", true).await;
     let completed = traced
         .boss
-        .send(
-            "q",
-            serde_json::json!({"ok": true}),
-            SendOptions::default(),
-        )
+        .send("q", serde_json::json!({"ok": true}))
         .await
         .unwrap()
         .unwrap();
     let failed = traced
         .boss
-        .send(
-            "q",
-            serde_json::json!({"ok": false}),
-            SendOptions::default(),
-        )
+        .send("q", serde_json::json!({"ok": false}))
         .await
         .unwrap()
         .unwrap();

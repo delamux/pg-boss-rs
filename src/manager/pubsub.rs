@@ -69,6 +69,15 @@ impl PgBoss {
         &self,
         event: &str,
         data: impl Into<Option<Payload>>,
+    ) -> Result<(), Error> {
+        self.publish_with(event, data, SendOptions::default()).await
+    }
+
+    /// Like [`PgBoss::publish`], sending every job with `options`.
+    pub async fn publish_with(
+        &self,
+        event: &str,
+        data: impl Into<Option<Payload>>,
         options: SendOptions,
     ) -> Result<(), Error> {
         self.publish_on(

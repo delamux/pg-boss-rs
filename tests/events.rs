@@ -2,7 +2,7 @@ mod common;
 
 use std::time::Duration;
 
-use pg_boss::{Event, FlowJob, QueueOptions, SendOptions, WorkOptions, WorkerState};
+use pg_boss::{Event, FlowJob, QueueOptions, WorkOptions, WorkerState};
 use serde_json::Value;
 
 #[tokio::test]
@@ -22,7 +22,7 @@ async fn reports_work_in_progress_and_the_stop() {
         })
         .await
         .unwrap();
-    boss.send("q", None, SendOptions::default()).await.unwrap();
+    boss.send("q", None).await.unwrap();
 
     let Event::Wip(wip) = common::next_matching(&mut events, |event| {
         matches!(event, Event::Wip(_))

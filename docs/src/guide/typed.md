@@ -13,7 +13,7 @@ example under [Per call](#per-call):
 ```rust
 let invoices = boss.queue::<Invoice>("invoices")?;
 
-invoices.send(&Invoice { customer: "acme".into(), cents: 4_200 }, SendOptions::default())
+invoices.send(&Invoice { customer: "acme".into(), cents: 4_200 })
     .await?;
 
 invoices.work(WorkOptions::default(), |jobs| async move {
@@ -49,8 +49,7 @@ struct Invoice { customer: String, cents: u64 }
 #[derive(Serialize)]
 struct Charged { receipt: String }
 
-boss.send_typed("invoices", &Invoice { customer: "acme".into(), cents: 4_200 },
-    SendOptions::default()).await?;
+boss.send_typed("invoices", &Invoice { customer: "acme".into(), cents: 4_200 }).await?;
 
 boss.work_typed("invoices", WorkOptions::default(),
     |jobs: Vec<TypedJob<Invoice>>| async move {

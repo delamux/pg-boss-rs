@@ -4,7 +4,7 @@ mod common;
 
 use std::time::Duration;
 
-use pg_boss::{Event, FetchOptions, Job, JobAttempt, PgBoss, Progress, QueueOptions, SendOptions};
+use pg_boss::{Event, FetchOptions, Job, JobAttempt, PgBoss, Progress, QueueOptions};
 use serde_json::json;
 
 fn halfway() -> Progress {
@@ -12,13 +12,7 @@ fn halfway() -> Progress {
 }
 
 async fn running(boss: &PgBoss) -> Job {
-    boss.send(
-        "q",
-        json!({"to": "ada"}),
-        SendOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.send("q", json!({"to": "ada"})).await.unwrap();
     boss.fetch("q", FetchOptions::default())
         .await
         .unwrap()
@@ -102,11 +96,7 @@ async fn only_a_job_still_active_under_its_attempt_takes_progress() {
         boss.progress("q", stale, halfway()).await.unwrap().affected,
         0
     );
-    let waiting = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let waiting = boss.send("q", None).await.unwrap().unwrap();
     assert_eq!(
         boss.progress("q", vec![waiting], halfway())
             .await

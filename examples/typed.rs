@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use pg_boss::{
-    HandlerError, PgBoss, QueueOptions, SendOptions, TypedJob, WorkOptions,
+    DrainOptions, HandlerError, PgBoss, QueueOptions, TypedJob, WorkOptions,
     middleware::{Stack, Tracing, from_fn},
 };
 use serde::{Deserialize, Serialize};
@@ -40,12 +40,7 @@ async fn main() -> Result<(), pg_boss::Error> {
         customer: "acme".into(),
         cents: 4_200,
     };
-    boss.send_typed(
-        "invoices",
-        &invoice,
-        SendOptions::default(),
-    )
-    .await?;
+    boss.send_typed("invoices", &invoice).await?;
 
     // Typed handler: payloads arrive as `Invoice`, the output is serialized from `Charged`.
     boss.work_typed(
@@ -73,8 +68,9 @@ async fn main() -> Result<(), pg_boss::Error> {
         }))
         .handler(|_jobs| async { Ok::<Value, HandlerError>(Value::Null) });
     boss.work("audit", WorkOptions::default(), handler).await?;
-    boss.send("audit", None, SendOptions::default()).await?;
+    boss.send("audit", None).await?;
 
-    boss.drain(None, Some(Duration::from_secs(10))).await?;
+    boss.drain_with(DrainOptions::default().timeout(Duration::from_secs(10)))
+        .await?;
     boss.stop().await
 }

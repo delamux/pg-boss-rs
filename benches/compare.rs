@@ -16,7 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pg_boss::{FetchOptions, HandlerError, PgBoss, QueueOptions, SendOptions, WorkOptions};
+use pg_boss::{
+    DrainOptions, FetchOptions, HandlerError, PgBoss, QueueOptions, SendOptions, WorkOptions,
+};
 use serde_json::{Value, json};
 
 const SCHEMA: &str = "bench_rust";
@@ -81,13 +83,7 @@ async fn main() {
         .await
         .expect("bench queue");
     measure("queue/send", 300, 1, || async {
-        boss.send(
-            QUEUE,
-            json!({"n": 1}),
-            SendOptions::default(),
-        )
-        .await
-        .expect("send");
+        boss.send(QUEUE, json!({"n": 1})).await.expect("send");
     })
     .await;
     measure(
@@ -134,9 +130,10 @@ async fn main() {
                 })
                 .await
                 .expect("work");
-            boss.drain(
-                Some(QUEUE),
-                Some(Duration::from_secs(120)),
+            boss.drain_with(
+                DrainOptions::queue(QUEUE)
+                    .expect("queue name")
+                    .timeout(Duration::from_secs(120)),
             )
             .await
             .expect("drain");

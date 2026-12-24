@@ -24,11 +24,7 @@ async fn fails_jobs_that_ran_past_their_expiration() {
     let boss = common::fresh_boss_with("supervise_expire", quick_monitor).await;
     let options = QueueOptions::builder().retry_limit(0).build().unwrap();
     boss.create_queue("q", options).await.unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.fetch("q", FetchOptions::default()).await.unwrap();
     execute(
         &boss,
@@ -53,11 +49,7 @@ async fn retries_jobs_whose_heartbeat_stopped() {
         .build()
         .unwrap();
     boss.create_queue("q", options).await.unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.fetch("q", FetchOptions::default()).await.unwrap();
     execute(
         &boss,
@@ -82,11 +74,7 @@ async fn leaves_running_jobs_alone() {
     )
     .await
     .unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.fetch("q", FetchOptions::default()).await.unwrap();
     boss.supervise().await.unwrap();
     assert_eq!(
@@ -105,7 +93,7 @@ async fn counts_the_jobs_of_each_queue() {
     .await
     .unwrap();
     for _ in 0..3 {
-        boss.send("q", None, SendOptions::default()).await.unwrap();
+        boss.send("q", None).await.unwrap();
     }
     boss.send_after(
         "q",
@@ -133,16 +121,8 @@ async fn deletes_finished_jobs_after_their_deletion_time() {
         .build()
         .unwrap();
     boss.create_queue("q", options).await.unwrap();
-    let old = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
-    let recent = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let old = boss.send("q", None).await.unwrap().unwrap();
+    let recent = boss.send("q", None).await.unwrap().unwrap();
     boss.fetch(
         "q",
         FetchOptions::builder().batch_size(2).build().unwrap(),
@@ -172,16 +152,8 @@ async fn deletes_waiting_jobs_past_their_retention() {
     )
     .await
     .unwrap();
-    let stale = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
-    let fresh = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let stale = boss.send("q", None).await.unwrap().unwrap();
+    let fresh = boss.send("q", None).await.unwrap().unwrap();
     execute(
         &boss,
         format!("UPDATE supervise_retention.job SET keep_until = now() - interval '1 second' WHERE id = '{stale}'"),
@@ -209,11 +181,7 @@ async fn the_background_supervisor_runs_on_start() {
     )
     .await
     .unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.fetch("q", FetchOptions::default()).await.unwrap();
     execute(
         &boss,

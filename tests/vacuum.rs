@@ -1,6 +1,6 @@
 mod common;
 
-use pg_boss::{QueueOptions, SendOptions, WarningType, WarningsQuery};
+use pg_boss::{QueueOptions, WarningType, WarningsQuery};
 
 /// A queue on a job table autovacuum skips, Postgres asking to vacuum it at the first dead row.
 async fn unvacuumed(schema: &str, monitor: bool) -> pg_boss::PgBoss {
@@ -27,7 +27,7 @@ async fn unvacuumed(schema: &str, monitor: bool) -> pg_boss::PgBoss {
 /// Sends and deletes jobs, then flushes this backend's table statistics so the next read sees them.
 async fn make_garbage(boss: &pg_boss::PgBoss, schema: &str, count: usize) {
     for _ in 0..count {
-        boss.send("q", None, SendOptions::default()).await.unwrap();
+        boss.send("q", None).await.unwrap();
     }
     let mut connection = boss.pool().acquire().await.unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(

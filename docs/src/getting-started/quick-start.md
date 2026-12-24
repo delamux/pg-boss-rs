@@ -19,7 +19,7 @@ async fn main() -> Result<(), pg_boss::Error> {
 
     // 3. Send a job. The payload is any JSON value.
     let id = boss
-        .send("greetings", json!({ "name": "Ana" }), SendOptions::default())
+        .send("greetings", json!({ "name": "Ana" }))
         .await?;
     println!("sent {id:?}");
 
@@ -33,7 +33,7 @@ async fn main() -> Result<(), pg_boss::Error> {
     .await?;
 
     // 5. Wait until the queue is empty, then stop gracefully.
-    boss.drain(Some("greetings"), Some(Duration::from_secs(10))).await?;
+    boss.drain_with(DrainOptions::queue("greetings")?.timeout(Duration::from_secs(10))).await?;
     boss.stop().await
 }
 ```

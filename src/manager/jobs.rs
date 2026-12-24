@@ -19,8 +19,19 @@ const DEAD_LETTER_FOREIGN_KEY: &str = "dlq_fkey";
 const UNDEFINED_TABLE: &str = "42P01";
 
 impl PgBoss {
-    /// Sends a job. Returns its id, or `None` when the queue policy or a throttle deduplicated it.
+    /// Sends a job with the queue's defaults. Returns its id, or `None` when the queue policy
+    /// deduplicated it. See [`PgBoss::send_with`] to set options.
     pub async fn send(
+        &self,
+        name: &str,
+        data: impl Into<Option<Payload>>,
+    ) -> Result<Option<JobId>, Error> {
+        self.send_with(name, data, SendOptions::default()).await
+    }
+
+    /// Sends a job with options. Returns its id, or `None` when the queue policy or a throttle
+    /// deduplicated it.
+    pub async fn send_with(
         &self,
         name: &str,
         data: impl Into<Option<Payload>>,
@@ -133,7 +144,7 @@ impl PgBoss {
             start_after: Some(start_after),
             ..options
         };
-        self.send(name, data, options).await
+        self.send_with(name, data, options).await
     }
 
     /// Sends a job unless one was already accepted in the current slot of `slot` length.
@@ -146,7 +157,7 @@ impl PgBoss {
         key: Option<&str>,
     ) -> Result<Option<JobId>, Error> {
         let options = options.throttled(slot, key.map(str::to_string), false)?;
-        self.send(name, data, options).await
+        self.send_with(name, data, options).await
     }
 
     /// Like [`PgBoss::send_throttled`], but a job refused for the current slot is queued for the next one.
@@ -159,7 +170,7 @@ impl PgBoss {
         key: Option<&str>,
     ) -> Result<Option<JobId>, Error> {
         let options = options.throttled(slot, key.map(str::to_string), true)?;
-        self.send(name, data, options).await
+        self.send_with(name, data, options).await
     }
 
     /// Sends several jobs in one statement. Returns the ids of the jobs that were created.

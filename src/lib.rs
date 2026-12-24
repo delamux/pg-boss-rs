@@ -15,7 +15,7 @@
 //! boss.start().await?; // installs or migrates the schema, then starts maintenance
 //!
 //! boss.create_queue("emails", QueueOptions::default()).await?;
-//! boss.send("emails", json!({"to": "ana@example.com"}), SendOptions::default()).await?;
+//! boss.send("emails", json!({"to": "ana@example.com"})).await?;
 //!
 //! boss.work("emails", WorkOptions::default(), |jobs| async move {
 //!     for job in &jobs {
@@ -94,13 +94,13 @@ pub use domain::{
     InvalidIndex, PartitionDrift, ReindexOptions, ReindexOptionsBuilder, ReindexReport,
     SchemaDriftReport, TableColumnDrift,
 };
+pub use domain::{DrainOptions, StartOptions, StopOptions};
 pub use domain::{
     Instance, InstancesQuery, LatencyPercentile, PersistedWarning, QueueStats, QueueStatsOptions,
     QueueStatsOptionsBuilder, StatsAggregate, StatsBucket, WarningType, WarningsQuery,
     WarningsQueryBuilder, add_bins, percentile,
 };
 pub use domain::{ParseTimestampError, TimeZone, Timestamp};
-pub use domain::{StartOptions, StopOptions};
 pub use domain::{SuperviseOptions, SuperviseOptionsBuilder};
 pub use error::Error;
 pub use work::drain::DrainResult;

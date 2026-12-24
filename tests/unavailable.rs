@@ -12,8 +12,8 @@ use std::{
 };
 
 use pg_boss::{
-    HandlerError, JobDetails, JobId, JobResult, JobState, PgBoss, QueueOptions, SendOptions,
-    Timestamp, TypedJob, Unavailable, WorkOptions,
+    HandlerError, JobDetails, JobId, JobResult, JobState, PgBoss, QueueOptions, Timestamp,
+    TypedJob, Unavailable, WorkOptions,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -41,14 +41,7 @@ fn quick_polling() -> WorkOptions {
 }
 
 async fn send(boss: &PgBoss) -> JobId {
-    boss.send(
-        "q",
-        json!({"n": 1}),
-        SendOptions::default(),
-    )
-    .await
-    .unwrap()
-    .unwrap()
+    boss.send("q", json!({"n": 1})).await.unwrap().unwrap()
 }
 
 async fn details(boss: &PgBoss, id: JobId) -> JobDetails {
@@ -250,10 +243,7 @@ fn batches_of_two() -> WorkOptions {
 }
 
 async fn send_data(boss: &PgBoss, data: Value) -> JobId {
-    boss.send("q", data, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap()
+    boss.send("q", data).await.unwrap().unwrap()
 }
 
 #[tokio::test]

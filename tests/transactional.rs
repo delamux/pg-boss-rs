@@ -2,7 +2,7 @@ mod common;
 
 use std::time::Duration;
 
-use pg_boss::{JobState, PgBoss, QueueOptions, SendOptions, WorkOptions};
+use pg_boss::{DrainOptions, JobState, PgBoss, QueueOptions, SendOptions, WorkOptions};
 use serde_json::{Value, json};
 
 async fn boss_with_queue(schema: &str) -> PgBoss {
@@ -30,11 +30,7 @@ async fn commits_the_handler_writes_with_the_completion() {
     let schema = "tx_commit";
     let boss = boss_with_queue(schema).await;
     let id = boss
-        .send(
-            "q",
-            json!({"note": "paid"}),
-            SendOptions::default(),
-        )
+        .send("q", json!({"note": "paid"}))
         .await
         .unwrap()
         .unwrap();
@@ -58,9 +54,13 @@ async fn commits_the_handler_writes_with_the_completion() {
     .await
     .unwrap();
 
-    boss.drain(Some("q"), Some(Duration::from_secs(10)))
-        .await
-        .unwrap();
+    boss.drain_with(
+        DrainOptions::queue("q")
+            .unwrap()
+            .timeout(Duration::from_secs(10)),
+    )
+    .await
+    .unwrap();
     boss.stop().await.unwrap();
     assert_eq!(ledger(schema).await, vec!["paid"]);
     let job = boss.find_job("q", id).await.unwrap().unwrap();
@@ -75,11 +75,7 @@ async fn commits_the_handler_writes_with_the_completion() {
 async fn an_error_rolls_the_writes_back_and_fails_the_job() {
     let schema = "tx_rollback";
     let boss = boss_with_queue(schema).await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.work_transactional(
         "q",
         WorkOptions::default(),
@@ -96,7 +92,11 @@ async fn an_error_rolls_the_writes_back_and_fails_the_job() {
     .unwrap();
 
     let result = boss
-        .drain(Some("q"), Some(Duration::from_secs(10)))
+        .drain_with(
+            DrainOptions::queue("q")
+                .unwrap()
+                .timeout(Duration::from_secs(10)),
+        )
         .await
         .unwrap();
     boss.stop().await.unwrap();
@@ -114,11 +114,7 @@ async fn an_error_rolls_the_writes_back_and_fails_the_job() {
 async fn a_claim_lost_before_completion_rolls_the_writes_back() {
     let schema = "tx_claim_lost";
     let boss = boss_with_queue(schema).await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let canceller = boss.clone();
     boss.work_transactional(
         "q",
@@ -166,11 +162,7 @@ async fn insert_ledger(schema: &str, note: &str, tx: &mut pg_boss::JobTransactio
 async fn a_job_the_handler_completes_itself_keeps_its_output() {
     let schema = "tx_self_complete";
     let boss = boss_with_queue(schema).await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let handle = boss.clone();
     boss.work_transactional(
         "q",
@@ -196,7 +188,11 @@ async fn a_job_the_handler_completes_itself_keeps_its_output() {
     .unwrap();
 
     let result = boss
-        .drain(Some("q"), Some(Duration::from_secs(10)))
+        .drain_with(
+            DrainOptions::queue("q")
+                .unwrap()
+                .timeout(Duration::from_secs(10)),
+        )
         .await
         .unwrap();
     boss.stop().await.unwrap();
@@ -214,11 +210,7 @@ async fn a_job_the_handler_completes_itself_keeps_its_output() {
 async fn a_job_the_handler_fails_itself_stays_failed_and_the_writes_commit() {
     let schema = "tx_self_fail";
     let boss = boss_with_queue(schema).await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let handle = boss.clone();
     boss.work_transactional(
         "q",
@@ -241,9 +233,13 @@ async fn a_job_the_handler_fails_itself_stays_failed_and_the_writes_commit() {
     .await
     .unwrap();
 
-    boss.drain(Some("q"), Some(Duration::from_secs(10)))
-        .await
-        .unwrap();
+    boss.drain_with(
+        DrainOptions::queue("q")
+            .unwrap()
+            .timeout(Duration::from_secs(10)),
+    )
+    .await
+    .unwrap();
     boss.stop().await.unwrap();
     assert_eq!(ledger(schema).await, vec!["failed"]);
     let job = boss.find_job("q", id).await.unwrap().unwrap();
@@ -278,7 +274,11 @@ async fn a_job_the_handler_cancels_or_deletes_itself_is_left_alone() {
     .unwrap();
 
     let result = boss
-        .drain(Some("q"), Some(Duration::from_secs(10)))
+        .drain_with(
+            DrainOptions::queue("q")
+                .unwrap()
+                .timeout(Duration::from_secs(10)),
+        )
         .await
         .unwrap();
     boss.stop().await.unwrap();
@@ -332,9 +332,13 @@ async fn a_handler_settling_part_of_its_batch_first_still_commits() {
     .await
     .unwrap();
 
-    boss.drain(Some("q"), Some(Duration::from_secs(10)))
-        .await
-        .unwrap();
+    boss.drain_with(
+        DrainOptions::queue("q")
+            .unwrap()
+            .timeout(Duration::from_secs(10)),
+    )
+    .await
+    .unwrap();
     boss.stop().await.unwrap();
     assert_eq!(ledger(schema).await, vec!["partial"]);
     let mut states = Vec::new();
@@ -352,11 +356,7 @@ async fn a_handler_settling_part_of_its_batch_first_still_commits() {
 async fn a_handler_settling_with_its_own_sql_is_rolled_back() {
     let schema = "tx_self_sql";
     let boss = boss_with_queue(schema).await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.work_transactional(
         "q",
         WorkOptions::default(),
@@ -375,7 +375,11 @@ async fn a_handler_settling_with_its_own_sql_is_rolled_back() {
     .unwrap();
 
     let result = boss
-        .drain(Some("q"), Some(Duration::from_secs(10)))
+        .drain_with(
+            DrainOptions::queue("q")
+                .unwrap()
+                .timeout(Duration::from_secs(10)),
+        )
         .await
         .unwrap();
     boss.stop().await.unwrap();
@@ -400,7 +404,7 @@ async fn a_stale_handler_settling_its_job_by_id_leaves_the_newer_attempt_alone()
         .retry_delay(Duration::ZERO)
         .build()
         .unwrap();
-    let id = boss.send("q", None, options).await.unwrap().unwrap();
+    let id = boss.send_with("q", None, options).await.unwrap().unwrap();
     let entered = std::sync::Arc::new(tokio::sync::Notify::new());
     let release = std::sync::Arc::new(tokio::sync::Notify::new());
     let settled = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(
@@ -488,16 +492,7 @@ async fn a_stale_handler_settling_its_job_by_id_leaves_the_newer_attempt_alone()
 async fn send_jobs(boss: &PgBoss, count: usize) -> Vec<pg_boss::JobId> {
     let mut ids = Vec::new();
     for seq in 0..count {
-        ids.push(
-            boss.send(
-                "q",
-                json!({"seq": seq}),
-                SendOptions::default(),
-            )
-            .await
-            .unwrap()
-            .unwrap(),
-        );
+        ids.push(boss.send("q", json!({"seq": seq})).await.unwrap().unwrap());
     }
     ids
 }

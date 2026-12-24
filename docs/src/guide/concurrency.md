@@ -13,8 +13,7 @@ Jobs can belong to a group, such as a tenant or a customer:
 ```rust
 use pg_boss::{GroupConcurrency, JobGroup};
 
-boss.send("exports", data,
-    SendOptions::builder().group(JobGroup::with_tier("tenant-7", "free")).build()?).await?;
+boss.send_with("exports", data, SendOptions::builder().group(JobGroup::with_tier("tenant-7", "free")).build()?).await?;
 ```
 
 Workers can then cap how many jobs of one group are active:

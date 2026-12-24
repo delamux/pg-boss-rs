@@ -5,8 +5,8 @@ mod common;
 use std::time::Duration;
 
 use pg_boss::{
-    FetchOptions, HandlerError, JobId, JobState, Permanent, PgBoss, QueueOptions, SendOptions,
-    TypedJob, WorkOptions,
+    FetchOptions, HandlerError, JobId, JobState, Permanent, PgBoss, QueueOptions, TypedJob,
+    WorkOptions,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -28,14 +28,7 @@ async fn boss_with_retrying_queue(schema: &str) -> PgBoss {
 }
 
 async fn send(boss: &PgBoss) -> JobId {
-    boss.send(
-        "q",
-        json!({"n": 1}),
-        SendOptions::default(),
-    )
-    .await
-    .unwrap()
-    .unwrap()
+    boss.send("q", json!({"n": 1})).await.unwrap().unwrap()
 }
 
 async fn failed(boss: &PgBoss, id: JobId) -> bool {

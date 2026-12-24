@@ -1,6 +1,6 @@
 mod common;
 
-use pg_boss::{Error, FetchOptions, QueueOptions, SendOptions};
+use pg_boss::{Error, FetchOptions, QueueOptions};
 use serde_json::json;
 
 #[tokio::test]
@@ -17,13 +17,9 @@ async fn publishes_to_every_subscribed_queue() {
     boss.subscribe("user.created", "mail").await.unwrap();
     boss.subscribe("user.created", "audit").await.unwrap();
     boss.subscribe("user.created", "audit").await.unwrap();
-    boss.publish(
-        "user.created",
-        json!({"id": 7}),
-        SendOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.publish("user.created", json!({"id": 7}))
+        .await
+        .unwrap();
     for name in ["mail", "audit"] {
         let jobs = boss.fetch(name, FetchOptions::default()).await.unwrap();
         assert_eq!(jobs[0].data(), &json!({"id": 7}));
@@ -47,9 +43,7 @@ async fn unsubscribed_queues_stop_receiving() {
     .unwrap();
     boss.subscribe("e", "mail").await.unwrap();
     boss.unsubscribe("e", "mail").await.unwrap();
-    boss.publish("e", None, SendOptions::default())
-        .await
-        .unwrap();
+    boss.publish("e", None).await.unwrap();
     assert!(
         boss.fetch("mail", FetchOptions::default())
             .await
@@ -105,9 +99,7 @@ async fn deleting_a_queue_drops_its_subscriptions() {
         boss.subscribe("e", name).await.unwrap();
     }
     boss.delete_queue("gone").await.unwrap();
-    boss.publish("e", None, SendOptions::default())
-        .await
-        .unwrap();
+    boss.publish("e", None).await.unwrap();
     assert_eq!(
         boss.fetch("mail", FetchOptions::default())
             .await
@@ -128,7 +120,7 @@ async fn deleting_a_queue_drops_its_subscriptions() {
 async fn rejects_a_blank_event() {
     let boss = common::fresh_boss("pubsub_blank").await;
     assert!(matches!(
-        boss.publish("", None, SendOptions::default()).await,
+        boss.publish("", None).await,
         Err(Error::InvalidOption {
             option: "event",
             ..

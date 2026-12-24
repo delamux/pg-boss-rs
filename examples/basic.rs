@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use pg_boss::{HandlerError, PgBoss, QueueOptions, SendOptions, WorkOptions};
+use pg_boss::{DrainOptions, HandlerError, PgBoss, QueueOptions, WorkOptions};
 use serde_json::{Value, json};
 
 const DATABASE_URL: &str = "postgres://postgres:postgres@127.0.0.1:54329/pgboss";
@@ -20,13 +20,7 @@ async fn main() -> Result<(), pg_boss::Error> {
 
     boss.create_queue("greetings", QueueOptions::default())
         .await?;
-    let id = boss
-        .send(
-            "greetings",
-            json!({"name": "Ana"}),
-            SendOptions::default(),
-        )
-        .await?;
+    let id = boss.send("greetings", json!({"name": "Ana"})).await?;
     println!("sent {id:?}");
 
     boss.work(
@@ -41,10 +35,7 @@ async fn main() -> Result<(), pg_boss::Error> {
     )
     .await?;
 
-    boss.drain(
-        Some("greetings"),
-        Some(Duration::from_secs(10)),
-    )
-    .await?;
+    boss.drain_with(DrainOptions::queue("greetings")?.timeout(Duration::from_secs(10)))
+        .await?;
     boss.stop().await
 }

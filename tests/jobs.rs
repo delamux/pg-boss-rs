@@ -19,11 +19,7 @@ fn one() -> FetchOptions {
 async fn sends_fetches_and_completes_a_job() {
     let boss = common::boss_with_queue_options("jobs_lifecycle", standard()).await;
     let id = boss
-        .send(
-            "q",
-            json!({"to": "a@b.c"}),
-            SendOptions::default(),
-        )
+        .send("q", json!({"to": "a@b.c"}))
         .await
         .unwrap()
         .unwrap();
@@ -54,7 +50,7 @@ async fn sends_fetches_and_completes_a_job() {
 async fn sending_to_a_missing_queue_fails() {
     let boss = common::fresh_boss("jobs_missing_queue").await;
     assert!(matches!(
-        boss.send("nope", None, SendOptions::default()).await,
+        boss.send("nope", None).await,
         Err(Error::QueueNotFound(name)) if name == "nope"
     ));
 }
@@ -64,7 +60,7 @@ async fn sending_with_a_missing_dead_letter_queue_names_it() {
     let boss = common::boss_with_queue_options("jobs_missing_dlq", standard()).await;
     let options = SendOptions::builder().dead_letter("ghost").build().unwrap();
     assert!(matches!(
-        boss.send("q", None, options).await,
+        boss.send_with("q", None, options).await,
         Err(Error::QueueNotFound(name)) if name == "ghost"
     ));
 }
@@ -77,11 +73,7 @@ async fn jobs_take_their_defaults_from_the_queue() {
         .build()
         .unwrap();
     let boss = common::boss_with_queue_options("jobs_inherit", options).await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.retry_limit(), 5);
     assert_eq!(
@@ -103,7 +95,7 @@ async fn fetches_by_priority_and_batch_size() {
     let boss = common::boss_with_queue_options("jobs_priority", standard()).await;
     for priority in [1, 5, 3] {
         let options = SendOptions::builder().priority(priority).build().unwrap();
-        boss.send("q", json!({"p": priority}), options)
+        boss.send_with("q", json!({"p": priority}), options)
             .await
             .unwrap();
     }
@@ -162,11 +154,7 @@ async fn start_after_accepts_an_instant() {
 async fn failing_retries_then_fails_and_wraps_the_output() {
     let options = QueueOptions::builder().retry_limit(1).build().unwrap();
     let boss = common::boss_with_queue_options("jobs_fail", options).await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
 
     boss.fetch("q", one()).await.unwrap();
     boss.fail("q", &[id], json!("boom")).await.unwrap();
@@ -194,15 +182,7 @@ async fn a_failed_job_moves_to_its_dead_letter_queue() {
         .build()
         .unwrap();
     boss.create_queue("q", options).await.unwrap();
-    let id = boss
-        .send(
-            "q",
-            json!({"n": 1}),
-            SendOptions::default(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", json!({"n": 1})).await.unwrap().unwrap();
     boss.fetch("q", one()).await.unwrap();
     boss.fail("q", &[id], None).await.unwrap();
 
@@ -217,11 +197,7 @@ async fn a_failed_job_moves_to_its_dead_letter_queue() {
 #[tokio::test]
 async fn cancels_and_resumes_a_job() {
     let boss = common::boss_with_queue_options("jobs_cancel", standard()).await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     assert_eq!(
         boss.cancel("q", &[id]).await.unwrap().affected,
         1
@@ -241,11 +217,7 @@ async fn cancels_and_resumes_a_job() {
 async fn retries_a_failed_job() {
     let options = QueueOptions::builder().retry_limit(0).build().unwrap();
     let boss = common::boss_with_queue_options("jobs_retry", options).await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.fetch("q", one()).await.unwrap();
     boss.fail("q", &[id], None).await.unwrap();
     assert_eq!(
@@ -260,11 +232,7 @@ async fn retries_a_failed_job() {
 #[tokio::test]
 async fn deletes_a_job() {
     let boss = common::boss_with_queue_options("jobs_delete", standard()).await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let response = boss.delete_job("q", &[id]).await.unwrap();
     assert_eq!(
         (response.requested, response.affected),
@@ -281,8 +249,8 @@ async fn short_policy_keeps_one_queued_job_per_key() {
         .unwrap();
     let boss = common::boss_with_queue_options("jobs_short", options).await;
     let keyed = || SendOptions::builder().singleton_key("k").build().unwrap();
-    assert!(boss.send("q", None, keyed()).await.unwrap().is_some());
-    assert!(boss.send("q", None, keyed()).await.unwrap().is_none());
+    assert!(boss.send_with("q", None, keyed()).await.unwrap().is_some());
+    assert!(boss.send_with("q", None, keyed()).await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -293,8 +261,8 @@ async fn singleton_policy_runs_one_job_per_key_at_a_time() {
         .unwrap();
     let boss = common::boss_with_queue_options("jobs_singleton", options).await;
     let keyed = || SendOptions::builder().singleton_key("k").build().unwrap();
-    boss.send("q", None, keyed()).await.unwrap();
-    boss.send("q", None, keyed()).await.unwrap();
+    boss.send_with("q", None, keyed()).await.unwrap();
+    boss.send_with("q", None, keyed()).await.unwrap();
     let batch = FetchOptions::builder().batch_size(5).build().unwrap();
     assert_eq!(
         boss.fetch("q", batch.clone()).await.unwrap().len(),
@@ -311,7 +279,7 @@ async fn key_strict_fifo_requires_a_singleton_key() {
         .unwrap();
     let boss = common::boss_with_queue_options("jobs_fifo_key", options).await;
     assert!(matches!(
-        boss.send("q", None, SendOptions::default()).await,
+        boss.send("q", None).await,
         Err(Error::InvalidOption {
             option: "singleton_key",
             ..
@@ -410,7 +378,7 @@ async fn inserts_many_jobs_at_once() {
 #[tokio::test]
 async fn a_paused_queue_hands_out_no_jobs() {
     let boss = common::boss_with_queue_options("jobs_paused", standard()).await;
-    boss.send("q", None, SendOptions::default()).await.unwrap();
+    boss.send("q", None).await.unwrap();
     boss.pause_queue("q").await.unwrap();
     assert!(boss.fetch("q", one()).await.unwrap().is_empty());
     boss.resume_queue("q").await.unwrap();
@@ -424,11 +392,7 @@ async fn a_paused_queue_hands_out_no_jobs() {
 async fn partitioned_queues_work_the_same() {
     let options = QueueOptions::builder().partition(true).build().unwrap();
     let boss = common::boss_with_queue_options("jobs_partitioned", options).await;
-    let id = boss
-        .send("q", json!(1), SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", json!(1)).await.unwrap().unwrap();
     assert_eq!(
         boss.fetch("q", one()).await.unwrap()[0].id(),
         id
@@ -439,7 +403,7 @@ async fn partitioned_queues_work_the_same() {
     );
     boss.delete_queue("q").await.unwrap();
     assert!(matches!(
-        boss.send("q", None, SendOptions::default()).await,
+        boss.send("q", None).await,
         Err(Error::QueueNotFound(_))
     ));
 }

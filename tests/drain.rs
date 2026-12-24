@@ -2,7 +2,7 @@ mod common;
 
 use std::time::Duration;
 
-use pg_boss::{FlowJob, PgBoss, QueueOptions, SendOptions, WorkOptions};
+use pg_boss::{DrainOptions, FlowJob, PgBoss, QueueOptions, WorkOptions};
 use serde_json::{Value, json};
 
 async fn boss_with_queue(schema: &str) -> PgBoss {
@@ -36,18 +36,19 @@ async fn waits_for_workers_to_empty_the_queue() {
     .await
     .unwrap();
     for n in 0..5 {
-        boss.send(
-            "q",
-            json!({"fail": n == 0}),
-            SendOptions::default(),
-        )
-        .await
-        .unwrap();
+        boss.send("q", json!({"fail": n == 0})).await.unwrap();
     }
 
     let draining = {
         let boss = boss.clone();
-        tokio::spawn(async move { boss.drain(Some("q"), Some(Duration::from_secs(10))).await })
+        tokio::spawn(async move {
+            boss.drain_with(
+                DrainOptions::queue("q")
+                    .unwrap()
+                    .timeout(Duration::from_secs(10)),
+            )
+            .await
+        })
     };
     tokio::time::sleep(Duration::from_millis(100)).await;
     gate.add_permits(10);
@@ -88,7 +89,7 @@ async fn follows_a_flow_to_its_end() {
     .unwrap();
 
     let result = boss
-        .drain(None, Some(Duration::from_secs(10)))
+        .drain_with(DrainOptions::default().timeout(Duration::from_secs(10)))
         .await
         .unwrap();
     assert_eq!(result.processed, 2);
@@ -105,12 +106,13 @@ async fn reports_a_timeout() {
     .await
     .unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
-    boss.send("q", None, SendOptions::default()).await.unwrap();
+    boss.send("q", None).await.unwrap();
 
     let result = boss
-        .drain(
-            Some("q"),
-            Some(Duration::from_millis(500)),
+        .drain_with(
+            DrainOptions::queue("q")
+                .unwrap()
+                .timeout(Duration::from_millis(500)),
         )
         .await
         .unwrap();
@@ -121,6 +123,9 @@ async fn reports_a_timeout() {
 #[tokio::test]
 async fn with_no_workers_returns_at_once() {
     let boss = boss_with_queue("drain_none").await;
-    let result = boss.drain(Some("q"), None).await.unwrap();
+    let result = boss
+        .drain_with(DrainOptions::queue("q").unwrap())
+        .await
+        .unwrap();
     assert_eq!(result, pg_boss::DrainResult::default());
 }

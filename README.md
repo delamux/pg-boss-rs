@@ -43,7 +43,7 @@ async fn main() -> Result<(), pg_boss::Error> {
     boss.start().await?;
 
     boss.create_queue("emails", QueueOptions::default()).await?;
-    boss.send("emails", json!({"to": "ana@example.com"}), SendOptions::default()).await?;
+    boss.send("emails", json!({"to": "ana@example.com"})).await?;
 
     boss.work("emails", WorkOptions::default(), |jobs| async move {
         println!("sending to {}", jobs[0].data()["to"]);

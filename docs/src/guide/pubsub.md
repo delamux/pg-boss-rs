@@ -9,7 +9,7 @@ boss.create_queue("crm-sync", QueueOptions::default()).await?;
 boss.subscribe("user.created", "email-welcome").await?;
 boss.subscribe("user.created", "crm-sync").await?;
 
-boss.publish("user.created", json!({ "user": 42 }), SendOptions::default()).await?;
+boss.publish("user.created", json!({ "user": 42 })).await?;
 // one job in email-welcome, one in crm-sync
 ```
 

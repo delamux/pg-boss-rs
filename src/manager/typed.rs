@@ -75,10 +75,20 @@ impl PgBoss {
         &self,
         name: &str,
         data: &T,
+    ) -> Result<Option<JobId>, Error> {
+        self.send_typed_with(name, data, SendOptions::default())
+            .await
+    }
+
+    /// Like [`PgBoss::send_typed`], with options. See [`PgBoss::send_with`].
+    pub async fn send_typed_with<T: Serialize + ?Sized>(
+        &self,
+        name: &str,
+        data: &T,
         options: SendOptions,
     ) -> Result<Option<JobId>, Error> {
         let data = serde_json::to_value(data).map_err(Error::Payload)?;
-        self.send(name, data, options).await
+        self.send_with(name, data, options).await
     }
 
     /// Like [`PgBoss::work`], with payloads deserialized into `T` and the handler's output
@@ -113,7 +123,7 @@ impl PgBoss {
 /// struct Email { to: String }
 ///
 /// let emails = boss.queue::<Email>("emails")?;
-/// emails.send(&Email { to: "ana@example.com".into() }, Default::default()).await?;
+/// emails.send(&Email { to: "ana@example.com".into() }).await?;
 /// # Ok(()) }
 /// ```
 ///
@@ -125,7 +135,7 @@ impl PgBoss {
 /// struct Sms { to: String }
 ///
 /// let emails = boss.queue::<Email>("emails")?;
-/// emails.send(&Sms { to: "+34600000000".into() }, Default::default()).await?;
+/// emails.send(&Sms { to: "+34600000000".into() }).await?;
 /// # Ok(()) }
 /// ```
 pub struct TypedQueue<T> {
@@ -160,10 +170,15 @@ impl<T: Serialize> TypedQueue<T> {
         Ok(FlowJob::new(reference, self.name.as_str()).data(data))
     }
 
-    /// Sends a job carrying `data`. See [`PgBoss::send`].
-    pub async fn send(&self, data: &T, options: SendOptions) -> Result<Option<JobId>, Error> {
+    /// Sends a job carrying `data`, with the queue's defaults. See [`PgBoss::send`].
+    pub async fn send(&self, data: &T) -> Result<Option<JobId>, Error> {
+        self.send_with(data, SendOptions::default()).await
+    }
+
+    /// Sends a job carrying `data`, with options. See [`PgBoss::send_with`].
+    pub async fn send_with(&self, data: &T, options: SendOptions) -> Result<Option<JobId>, Error> {
         let data = self.format.encode(data)?;
-        self.boss.send(self.name.as_str(), data, options).await
+        self.boss.send_with(self.name.as_str(), data, options).await
     }
 }
 

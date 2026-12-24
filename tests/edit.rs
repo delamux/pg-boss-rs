@@ -14,15 +14,7 @@ fn keyed(key: &str) -> SendOptions {
 #[tokio::test]
 async fn updates_a_waiting_job_by_id() {
     let boss = common::boss_with_queue("edit_by_id").await;
-    let id = boss
-        .send(
-            "q",
-            json!({"v": 1}),
-            SendOptions::default(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", json!({"v": 1})).await.unwrap().unwrap();
     let changes = JobUpdate::builder()
         .data(json!({"v": 2}))
         .priority(9)
@@ -42,11 +34,7 @@ async fn updates_a_waiting_job_by_id() {
 #[tokio::test]
 async fn leaves_started_jobs_alone() {
     let boss = common::boss_with_queue("edit_started").await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.fetch("q", FetchOptions::default()).await.unwrap();
     let changes = JobUpdate::builder().priority(1).build().unwrap();
     assert!(
@@ -60,8 +48,16 @@ async fn leaves_started_jobs_alone() {
 #[tokio::test]
 async fn targets_the_newest_oldest_or_all_jobs_of_a_key() {
     let boss = common::boss_with_queue("edit_by_key").await;
-    let first = boss.send("q", None, keyed("k")).await.unwrap().unwrap();
-    let second = boss.send("q", None, keyed("k")).await.unwrap().unwrap();
+    let first = boss
+        .send_with("q", None, keyed("k"))
+        .await
+        .unwrap()
+        .unwrap();
+    let second = boss
+        .send_with("q", None, keyed("k"))
+        .await
+        .unwrap()
+        .unwrap();
     let bump = || JobUpdate::builder().priority(3).build().unwrap();
     assert_eq!(
         boss.update("q", JobTarget::key("k"), bump()).await.unwrap(),
@@ -82,11 +78,7 @@ async fn targets_the_newest_oldest_or_all_jobs_of_a_key() {
 #[tokio::test]
 async fn moving_the_start_moves_the_retention_window() {
     let boss = common::boss_with_queue("edit_start").await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let before = boss.find_job("q", id).await.unwrap().unwrap();
     let window = before.keep_until().duration_since(before.start_after());
     let changes = JobUpdate::builder()
@@ -129,11 +121,7 @@ async fn upsert_inserts_then_updates() {
 #[tokio::test]
 async fn restore_returns_a_fetched_job_to_the_queue() {
     let boss = common::boss_with_queue("edit_restore").await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.fetch("q", FetchOptions::default()).await.unwrap();
     boss.restore("q", &[id]).await.unwrap();
     let job = boss.find_job("q", id).await.unwrap().unwrap();
@@ -147,7 +135,7 @@ async fn restore_returns_a_fetched_job_to_the_queue() {
 async fn finds_jobs_by_key_data_and_page() {
     let boss = common::boss_with_queue("edit_find").await;
     let a = boss
-        .send(
+        .send_with(
             "q",
             json!({"tenant": "a", "n": 1}),
             keyed("x"),
@@ -156,21 +144,13 @@ async fn finds_jobs_by_key_data_and_page() {
         .unwrap()
         .unwrap();
     let b = boss
-        .send(
-            "q",
-            json!({"tenant": "b"}),
-            SendOptions::default(),
-        )
+        .send("q", json!({"tenant": "b"}))
         .await
         .unwrap()
         .unwrap();
-    boss.send(
-        "q",
-        json!({"tenant": "a", "n": 2}),
-        SendOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.send("q", json!({"tenant": "a", "n": 2}))
+        .await
+        .unwrap();
 
     let by_key = boss
         .find_jobs(

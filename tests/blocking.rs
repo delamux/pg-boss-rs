@@ -4,7 +4,7 @@ mod common;
 
 use std::{sync::mpsc, time::Duration};
 
-use pg_boss::{HandlerError, JobId, JobState, PgBoss, QueueOptions, SendOptions, WorkOptions};
+use pg_boss::{HandlerError, JobId, JobState, PgBoss, QueueOptions, WorkOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -23,15 +23,7 @@ async fn boss_with_job(schema: &str) -> (PgBoss, JobId) {
         .build()
         .unwrap();
     boss.create_queue("q", options).await.unwrap();
-    let id = boss
-        .send(
-            "q",
-            json!({"n": 10}),
-            SendOptions::default(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", json!({"n": 10})).await.unwrap().unwrap();
     (boss, id)
 }
 

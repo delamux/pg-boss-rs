@@ -29,15 +29,7 @@ fn slow_polling() -> WorkOptions {
 async fn completes_a_job_and_keeps_the_handler_output() {
     let boss = common::fresh_boss("work_complete").await;
     boss.create_queue("q", queue(0)).await.unwrap();
-    let id = boss
-        .send(
-            "q",
-            json!({"n": 2}),
-            SendOptions::default(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", json!({"n": 2})).await.unwrap().unwrap();
     boss.work(
         "q",
         WorkOptions::default(),
@@ -62,11 +54,7 @@ async fn completes_a_job_and_keeps_the_handler_output() {
 async fn fails_a_job_with_the_handler_error() {
     let boss = common::fresh_boss("work_error").await;
     boss.create_queue("q", queue(0)).await.unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.work("q", WorkOptions::default(), |_| async {
         Err::<Value, HandlerError>("smtp down".into())
     })
@@ -85,11 +73,7 @@ async fn fails_a_job_with_the_handler_error() {
 async fn a_panicking_handler_fails_its_job_and_the_worker_keeps_going() {
     let boss = common::fresh_boss("work_panic").await;
     boss.create_queue("q", queue(0)).await.unwrap();
-    let first = boss
-        .send("q", json!(1), SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let first = boss.send("q", json!(1)).await.unwrap().unwrap();
     boss.work(
         "q",
         WorkOptions::default(),
@@ -103,11 +87,7 @@ async fn a_panicking_handler_fails_its_job_and_the_worker_keeps_going() {
     .await
     .unwrap();
     assert!(common::reaches(&boss, first, JobState::Failed).await);
-    let second = boss
-        .send("q", json!(2), SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let second = boss.send("q", json!(2)).await.unwrap().unwrap();
     assert!(common::reaches(&boss, second, JobState::Completed).await);
     boss.stop().await.unwrap();
 }
@@ -121,11 +101,7 @@ async fn a_handler_past_the_expiration_is_cancelled_and_failed() {
         .build()
         .unwrap();
     boss.create_queue("q", options).await.unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.work("q", WorkOptions::default(), |_| async {
         tokio::time::sleep(Duration::from_secs(10)).await;
         Ok::<Value, HandlerError>(Value::Null)
@@ -175,11 +151,7 @@ async fn a_send_wakes_local_workers_without_waiting_for_the_poll() {
     .await
     .unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     assert!(common::reaches(&boss, id, JobState::Completed).await);
     boss.stop().await.unwrap();
 }
@@ -205,11 +177,7 @@ async fn notify_wakes_workers_of_another_client() {
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     let sender = common::another_boss("work_notify", |builder| builder).await;
-    let id = sender
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = sender.send("q", None).await.unwrap().unwrap();
     assert!(common::reaches(&worker, id, JobState::Completed).await);
     worker.stop().await.unwrap();
 }
@@ -224,11 +192,7 @@ async fn off_work_stops_the_queue_workers() {
     .await
     .unwrap();
     boss.off_work("q").await.unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(
         common::state_of(&boss, id).await,
@@ -257,11 +221,7 @@ async fn heartbeats_keep_a_long_job_alive() {
         .build()
         .unwrap();
     boss.create_queue("q", options).await.unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let refresh = WorkOptions::builder()
         .heartbeat_refresh(Duration::from_millis(200))
         .build()
@@ -324,7 +284,7 @@ async fn a_stop_past_its_timeout_fails_the_jobs_still_held() {
     .await
     .unwrap();
     let id = boss
-        .send(
+        .send_with(
             "q",
             None,
             pg_boss::SendOptions::default(),

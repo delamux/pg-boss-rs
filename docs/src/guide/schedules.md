@@ -12,11 +12,10 @@ let options = ScheduleOptions::builder()
     .key("weekday-report")          // several schedules per queue, one per key
     .missed(MissedPolicy::Once)     // after downtime, send one job for the missed runs
     .build()?;
-boss.schedule("reports", "0 9 * * 1-5", json!({ "kind": "daily" }), options).await?;
+boss.schedule_with("reports", "0 9 * * 1-5", json!({ "kind": "daily" }), options).await?;
 
 // RRULE, with optional DTSTART, RDATE and EXDATE lines.
-boss.schedule("billing", "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=6", None,
-    ScheduleOptions::default()).await?;
+boss.schedule("billing", "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=6", None).await?;
 ```
 
 Scheduling the same queue and key again replaces the schedule.

@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use pg_boss::{PgBoss, QueueOptions, SendOptions, WorkOptions};
+use pg_boss::{DrainOptions, PgBoss, QueueOptions, WorkOptions};
 use serde_json::json;
 
 const DATABASE_URL: &str = "postgres://postgres:postgres@127.0.0.1:54329/pgboss";
@@ -22,12 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     boss.create_queue("payments", QueueOptions::default())
         .await?;
-    boss.send(
-        "payments",
-        json!({"order": 1}),
-        SendOptions::default(),
-    )
-    .await?;
+    boss.send("payments", json!({"order": 1})).await?;
 
     boss.work_transactional(
         "payments",
@@ -45,11 +40,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?;
 
-    boss.drain(
-        Some("payments"),
-        Some(Duration::from_secs(10)),
-    )
-    .await?;
+    boss.drain_with(DrainOptions::queue("payments")?.timeout(Duration::from_secs(10)))
+        .await?;
     boss.stop().await?;
     Ok(())
 }

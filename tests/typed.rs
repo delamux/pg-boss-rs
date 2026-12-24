@@ -2,9 +2,7 @@ mod common;
 
 use std::time::Duration;
 
-use pg_boss::{
-    Error, FetchOptions, HandlerError, JobState, QueueOptions, SendOptions, TypedJob, WorkOptions,
-};
+use pg_boss::{Error, FetchOptions, HandlerError, JobState, QueueOptions, TypedJob, WorkOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -31,11 +29,7 @@ async fn round_trips_typed_payloads_and_outputs() {
         to: "ana@example.com".into(),
         subject: "hola".into(),
     };
-    let id = boss
-        .send_typed("q", &email, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send_typed("q", &email).await.unwrap().unwrap();
     let sent = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         sent.job().data_as::<Email>().unwrap(),
@@ -78,11 +72,7 @@ async fn an_invalid_payload_fails_without_reaching_the_handler() {
     .await
     .unwrap();
     let id = boss
-        .send(
-            "q",
-            json!({"unexpected": true}),
-            SendOptions::default(),
-        )
+        .send("q", json!({"unexpected": true}))
         .await
         .unwrap()
         .unwrap();
@@ -128,11 +118,7 @@ async fn a_typed_queue_sends_and_fetches_its_payload_type() {
         .unwrap();
     let emails = boss.queue::<Email>("emails").unwrap();
     assert_eq!(emails.name().as_str(), "emails");
-    let id = emails
-        .send(&email(), SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = emails.send(&email()).await.unwrap().unwrap();
     let fetched = emails.fetch(FetchOptions::default()).await.unwrap();
     assert_eq!(fetched.len(), 1);
     assert_eq!(fetched[0].id(), id);
@@ -146,11 +132,7 @@ async fn a_typed_queue_works_jobs_of_its_payload_type() {
         .await
         .unwrap();
     let emails = boss.queue::<Email>("emails").unwrap();
-    let id = emails
-        .send(&email(), SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = emails.send(&email()).await.unwrap().unwrap();
     emails
         .work(
             WorkOptions::default(),
@@ -182,11 +164,7 @@ async fn fetching_a_typed_queue_fails_jobs_whose_payload_does_not_match() {
     .await
     .unwrap();
     let id = boss
-        .send(
-            "emails",
-            json!({"unexpected": true}),
-            SendOptions::default(),
-        )
+        .send("emails", json!({"unexpected": true}))
         .await
         .unwrap()
         .unwrap();

@@ -13,7 +13,7 @@ use std::{
 
 use pg_boss::{
     CircuitBreaker, Event, HandlerError, JobId, JobState, PgBoss, QueueName, QueueOptions,
-    SendOptions, Unavailable, WorkOptions,
+    Unavailable, WorkOptions,
 };
 use serde_json::{Value, json};
 
@@ -31,15 +31,7 @@ async fn boss_with_queue(schema: &str) -> PgBoss {
 async fn send(boss: &PgBoss, count: usize) -> Vec<JobId> {
     let mut ids = Vec::new();
     for n in 0..count {
-        let id = boss
-            .send(
-                "q",
-                json!({"n": n}),
-                SendOptions::default(),
-            )
-            .await
-            .unwrap()
-            .unwrap();
+        let id = boss.send("q", json!({"n": n})).await.unwrap().unwrap();
         ids.push(id);
     }
     ids

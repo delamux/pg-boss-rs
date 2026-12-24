@@ -20,10 +20,7 @@ async fn queue(boss: &PgBoss, name: &str, options: QueueOptions) {
 }
 
 async fn send(boss: &PgBoss, name: &str) -> JobId {
-    boss.send(name, None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap()
+    boss.send(name, None).await.unwrap().unwrap()
 }
 
 async fn scalar(boss: &PgBoss, sql: String) -> i64 {
@@ -284,7 +281,7 @@ async fn queues_report_their_singletons_and_throughput() {
     assert_eq!(fresh.deltas().seconds, None);
     assert_eq!(fresh.table(), "job_common");
 
-    boss.send(
+    boss.send_with(
         "q",
         None,
         SendOptions::builder().singleton_key("k").build().unwrap(),

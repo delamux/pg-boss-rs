@@ -1,6 +1,6 @@
 mod common;
 
-use pg_boss::{QueueOptions, SendOptions, WarningType, WarningsQuery};
+use pg_boss::{QueueOptions, WarningType, WarningsQuery};
 
 async fn backlog(schema: &str, persist: bool) -> pg_boss::PgBoss {
     let boss = common::fresh_boss_with(schema, |builder| {
@@ -14,7 +14,7 @@ async fn backlog(schema: &str, persist: bool) -> pg_boss::PgBoss {
     .await
     .unwrap();
     for _ in 0..3 {
-        boss.send("q", None, SendOptions::default()).await.unwrap();
+        boss.send("q", None).await.unwrap();
     }
     boss.supervise().await.unwrap();
     boss
@@ -102,7 +102,7 @@ async fn a_backlog_at_its_threshold_is_not_a_warning() {
     .await
     .unwrap();
     for _ in 0..3 {
-        boss.send("q", None, SendOptions::default()).await.unwrap();
+        boss.send("q", None).await.unwrap();
     }
     boss.supervise().await.unwrap();
     assert!(
@@ -125,7 +125,7 @@ async fn a_paused_queue_with_jobs_is_a_warning_once_per_pause() {
     )
     .await
     .unwrap();
-    boss.send("q", None, SendOptions::default()).await.unwrap();
+    boss.send("q", None).await.unwrap();
     boss.pause_queue("q").await.unwrap();
     boss.supervise().await.unwrap();
     common::execute(
@@ -164,7 +164,7 @@ async fn an_unsendable_schedule_is_a_warning() {
     )
     .await
     .unwrap();
-    boss.schedule(
+    boss.schedule_with(
         "q",
         "* * * * *",
         None,
@@ -216,7 +216,7 @@ async fn a_handler_past_its_expiry_is_a_warning() {
     )
     .await
     .unwrap();
-    boss.send("q", None, SendOptions::default()).await.unwrap();
+    boss.send("q", None).await.unwrap();
 
     let overrun = WarningsQuery::builder()
         .kind(WarningType::HandlerOverrun)

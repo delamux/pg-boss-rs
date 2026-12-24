@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use pg_boss::{FlowJob, HandlerError, PgBoss, QueueOptions, WorkOptions};
+use pg_boss::{DrainOptions, FlowJob, HandlerError, PgBoss, QueueOptions, WorkOptions};
 use serde_json::{Value, json};
 
 const DATABASE_URL: &str = "postgres://postgres:postgres@127.0.0.1:54329/pgboss";
@@ -42,6 +42,7 @@ async fn main() -> Result<(), pg_boss::Error> {
         .await?;
     println!("flow sent: {ids:?}");
 
-    boss.drain(None, Some(Duration::from_secs(30))).await?;
+    boss.drain_with(DrainOptions::default().timeout(Duration::from_secs(30)))
+        .await?;
     boss.stop().await
 }

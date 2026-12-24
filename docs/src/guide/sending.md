@@ -3,11 +3,11 @@
 ## `send`
 
 ```rust
-use pg_boss::{JobId, SendOptions};
+use pg_boss::JobId;
 use serde_json::json;
 
 let id: Option<JobId> = boss
-    .send("emails", json!({ "to": "ana@example.com" }), SendOptions::default())
+    .send("emails", json!({ "to": "ana@example.com" }))
     .await?;
 ```
 
@@ -19,7 +19,9 @@ For serde types use [`send_typed`](typed.md).
 
 ## Send options
 
-Every option overrides the queue default for this job only.
+`send` uses the queue's defaults; `send_with` takes `SendOptions`, and every option overrides
+the queue default for this job only. The same pair exists for `publish` / `publish_with`,
+`schedule` / `schedule_with` and `send_typed` / `send_typed_with`.
 
 ```rust
 use std::time::Duration;
@@ -39,6 +41,7 @@ let options = SendOptions::builder()
     .dead_letter("emails_dlq")
     .group(JobGroup::with_tier("tenant-7", "free")) // see group concurrency
     .build()?;
+boss.send_with("emails", json!({ "to": "ana@example.com" }), options).await?;
 ```
 
 `id(JobId)` sets the job id yourself, which makes sends idempotent: a second send with the same
@@ -87,7 +90,7 @@ exists only if your transaction commits:
 let mut tx = pool.begin().await?;
 sqlx::query("INSERT INTO orders (id) VALUES ($1)").bind(order_id).execute(&mut *tx).await?;
 boss.on(&mut tx)
-    .send("emails", json!({ "order": order_id }), SendOptions::default())
+    .send("emails", json!({ "order": order_id }))
     .await?;
 tx.commit().await?; // the order and its email job land together, or neither does
 ```

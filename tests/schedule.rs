@@ -31,7 +31,7 @@ async fn stores_and_replaces_a_schedule() {
         .timezone("Europe/Madrid".parse().unwrap())
         .build()
         .unwrap();
-    boss.schedule(
+    boss.schedule_with(
         "q",
         "0 9 * * *",
         json!({"report": "daily"}),
@@ -51,14 +51,7 @@ async fn stores_and_replaces_a_schedule() {
         json!("Europe/Madrid")
     );
 
-    boss.schedule(
-        "q",
-        "*/5 * * * *",
-        None,
-        ScheduleOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.schedule("q", "*/5 * * * *", None).await.unwrap();
     let replaced = boss.schedules(Some("q"), None, None).await.unwrap();
     assert_eq!(replaced.len(), 1);
     assert_eq!(replaced[0].cron(), "*/5 * * * *");
@@ -70,7 +63,7 @@ async fn keys_tell_schedules_apart_and_unschedule_removes_one() {
     let boss = common::boss_with_queue("schedule_keys").await;
     for key in ["a", "b"] {
         let options = ScheduleOptions::builder().key(key).build().unwrap();
-        boss.schedule("q", "* * * * *", None, options)
+        boss.schedule_with("q", "* * * * *", None, options)
             .await
             .unwrap();
     }
@@ -88,17 +81,11 @@ async fn keys_tell_schedules_apart_and_unschedule_removes_one() {
 async fn refuses_bad_input() {
     let boss = common::boss_with_queue("schedule_bad").await;
     assert!(matches!(
-        boss.schedule(
-            "q",
-            "every day",
-            None,
-            ScheduleOptions::default()
-        )
-        .await,
+        boss.schedule("q", "every day", None).await,
         Err(Error::InvalidCron(_))
     ));
     assert!(matches!(
-        boss.schedule("ghost", "* * * * *", None, ScheduleOptions::default()).await,
+        boss.schedule("ghost", "* * * * *", None).await,
         Err(Error::QueueNotFound(name)) if name == "ghost"
     ));
 }
@@ -110,7 +97,7 @@ async fn a_cron_pass_sends_the_due_occurrence_once() {
         .send_options(SendOptions::builder().retry_limit(7).build().unwrap())
         .build()
         .unwrap();
-    boss.schedule(
+    boss.schedule_with(
         "q",
         "* * * * *",
         json!({"tick": true}),
@@ -147,14 +134,7 @@ async fn a_cron_pass_sends_the_due_occurrence_once() {
 #[tokio::test]
 async fn a_recent_pass_blocks_another_one() {
     let boss = common::boss_with_queue("schedule_claim").await;
-    boss.schedule(
-        "q",
-        "* * * * *",
-        None,
-        ScheduleOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.schedule("q", "* * * * *", None).await.unwrap();
     rewind(&boss, "90 seconds").await;
     common::execute(
         boss.pool(),
@@ -177,19 +157,14 @@ async fn missed_occurrences_follow_the_policy() {
         .unwrap();
     }
     let yearly = "0 0 1 1 *";
-    boss.schedule(
-        "skip",
-        yearly,
-        None,
-        ScheduleOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.schedule("skip", yearly, None).await.unwrap();
     let once = ScheduleOptions::builder()
         .missed(MissedPolicy::Once)
         .build()
         .unwrap();
-    boss.schedule("once", yearly, None, once).await.unwrap();
+    boss.schedule_with("once", yearly, None, once)
+        .await
+        .unwrap();
     rewind(&boss, "2 years").await;
     boss.run_cron().await.unwrap();
     let all = FetchOptions::builder().batch_size(10).build().unwrap();
@@ -206,14 +181,7 @@ async fn missed_occurrences_follow_the_policy() {
 #[tokio::test]
 async fn deleting_the_queue_drops_its_schedules() {
     let boss = common::boss_with_queue("schedule_cascade").await;
-    boss.schedule(
-        "q",
-        "* * * * *",
-        None,
-        ScheduleOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.schedule("q", "* * * * *", None).await.unwrap();
     boss.delete_queue("q").await.unwrap();
     assert!(boss.schedules(None, None, None).await.unwrap().is_empty());
 }
@@ -236,7 +204,7 @@ async fn second_precision_sends_every_occurrence_from_the_tick() {
         .precision(pg_boss::SchedulePrecision::Second)
         .build()
         .unwrap();
-    boss.schedule("q", "* * * * * *", None, options)
+    boss.schedule_with("q", "* * * * * *", None, options)
         .await
         .unwrap();
     assert_eq!(
@@ -290,14 +258,7 @@ async fn previews_upcoming_occurrences() {
 #[tokio::test]
 async fn sends_a_recurrence_rule() {
     let boss = common::boss_with_queue("schedule_rrule").await;
-    boss.schedule(
-        "q",
-        "FREQ=MINUTELY",
-        None,
-        ScheduleOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.schedule("q", "FREQ=MINUTELY", None).await.unwrap();
     let stored = boss.find_schedule("q", "").await.unwrap().unwrap();
     assert_eq!(
         stored.kind(),
@@ -310,13 +271,7 @@ async fn sends_a_recurrence_rule() {
 
     let past = "DTSTART:20200101T000000Z\nRRULE:FREQ=DAILY;COUNT=2";
     assert!(matches!(
-        boss.schedule(
-            "q",
-            past,
-            None,
-            ScheduleOptions::default()
-        )
-        .await,
+        boss.schedule("q", past, None).await,
         Err(Error::InvalidCron(_))
     ));
     let preview = boss

@@ -40,7 +40,7 @@ async fn backlog_then_other_group(boss: &PgBoss) {
     )
     .await
     .unwrap();
-    boss.send(
+    boss.send_with(
         "q",
         json!({ "group": "b" }),
         in_group("b"),
@@ -82,7 +82,7 @@ async fn a_full_group_past_the_window_does_not_hide_other_groups() {
     assert_eq!(second.len(), 1);
     assert_eq!(second[0].group_id(), Some("b"));
     // The full scan ran a moment ago and claimed a grouped job, so this one hops.
-    boss.send(
+    boss.send_with(
         "q",
         json!({ "group": "c" }),
         in_group("c"),
@@ -142,7 +142,9 @@ async fn futures_sum(tasks: impl Iterator<Item = tokio::task::JoinHandle<usize>>
 async fn a_detailed_worker_gets_every_stored_field() {
     let boss = common::boss_with_queue("fx_detailed").await;
     let options = SendOptions::builder().priority(7).build().unwrap();
-    boss.send("q", json!({ "x": 1 }), options).await.unwrap();
+    boss.send_with("q", json!({ "x": 1 }), options)
+        .await
+        .unwrap();
     let seen = Arc::new(std::sync::Mutex::new(None));
     let sink = seen.clone();
     boss.work_detailed(
@@ -182,7 +184,7 @@ async fn a_detailed_worker_gets_every_stored_field() {
 #[tokio::test]
 async fn off_work_without_waiting_returns_while_the_handler_runs() {
     let boss = common::boss_with_queue("fx_off_nowait").await;
-    boss.send("q", None, SendOptions::default()).await.unwrap();
+    boss.send("q", None).await.unwrap();
     let started = Arc::new(AtomicBool::new(false));
     let flag = started.clone();
     boss.work(
@@ -246,7 +248,7 @@ async fn notify_worker_by_id_wakes_that_worker() {
         .unwrap();
     // Let the first, empty fetch pass, so the worker sleeps out its long poll.
     tokio::time::sleep(Duration::from_millis(300)).await;
-    boss.send("q", None, SendOptions::default()).await.unwrap();
+    boss.send("q", None).await.unwrap();
     boss.notify_worker_by_id(id);
     assert!(
         common::eventually(PATIENCE, || async {

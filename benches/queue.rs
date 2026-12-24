@@ -10,7 +10,9 @@
 use std::time::{Duration, Instant};
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use pg_boss::{FetchOptions, HandlerError, PgBoss, QueueOptions, SendOptions, WorkOptions};
+use pg_boss::{
+    DrainOptions, FetchOptions, HandlerError, PgBoss, QueueOptions, SendOptions, WorkOptions,
+};
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
@@ -71,15 +73,8 @@ fn bench(c: &mut Criterion) {
 
     group.throughput(Throughput::Elements(1));
     group.bench_function("send", |b| {
-        b.to_async(&runtime).iter(|| async {
-            boss.send(
-                QUEUE,
-                json!({"n": 1}),
-                SendOptions::default(),
-            )
-            .await
-            .expect("send")
-        })
+        b.to_async(&runtime)
+            .iter(|| async { boss.send(QUEUE, json!({"n": 1})).await.expect("send") })
     });
 
     group.throughput(Throughput::Elements(BATCH as u64));
@@ -137,9 +132,10 @@ fn bench(c: &mut Criterion) {
                         })
                         .await
                         .expect("work");
-                    boss.drain(
-                        Some(QUEUE),
-                        Some(Duration::from_secs(120)),
+                    boss.drain_with(
+                        DrainOptions::queue(QUEUE)
+                            .expect("queue name")
+                            .timeout(Duration::from_secs(120)),
                     )
                     .await
                     .expect("drain");

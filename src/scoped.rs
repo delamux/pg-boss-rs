@@ -28,7 +28,7 @@ use crate::{
 /// # async fn example(boss: pg_boss::PgBoss) -> Result<(), pg_boss::Error> {
 /// let mut tx = boss.pool().begin().await?;
 /// // ... the caller's own writes on `&mut *tx` ...
-/// boss.on(&mut tx).send("emails", None, Default::default()).await?;
+/// boss.on(&mut tx).send("emails", None).await?;
 /// tx.commit().await?;
 /// # Ok(())
 /// # }
@@ -72,6 +72,15 @@ impl Scoped<'_, '_> {
         &mut self,
         name: &str,
         data: impl Into<Option<Payload>>,
+    ) -> Result<Option<JobId>, Error> {
+        self.send_with(name, data, SendOptions::default()).await
+    }
+
+    /// [`PgBoss::send_with`] on the caller's connection.
+    pub async fn send_with(
+        &mut self,
+        name: &str,
+        data: impl Into<Option<Payload>>,
         options: SendOptions,
     ) -> Result<Option<JobId>, Error> {
         self.boss
@@ -101,6 +110,15 @@ impl Scoped<'_, '_> {
 
     /// [`PgBoss::publish`] on the caller's connection.
     pub async fn publish(
+        &mut self,
+        event: &str,
+        data: impl Into<Option<Payload>>,
+    ) -> Result<(), Error> {
+        self.publish_with(event, data, SendOptions::default()).await
+    }
+
+    /// [`PgBoss::publish_with`] on the caller's connection.
+    pub async fn publish_with(
         &mut self,
         event: &str,
         data: impl Into<Option<Payload>>,
@@ -280,6 +298,22 @@ impl Scoped<'_, '_> {
 
     /// [`PgBoss::schedule`] on the caller's connection.
     pub async fn schedule(
+        &mut self,
+        name: &str,
+        cron: &str,
+        data: impl Into<Option<Payload>>,
+    ) -> Result<(), Error> {
+        self.schedule_with(
+            name,
+            cron,
+            data,
+            ScheduleOptions::default(),
+        )
+        .await
+    }
+
+    /// [`PgBoss::schedule_with`] on the caller's connection.
+    pub async fn schedule_with(
         &mut self,
         name: &str,
         cron: &str,

@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 
 use pg_boss::{
     CancelReason, CompleteOptions, FetchOptions, HandlerError, JobAttempt, JobState, QueueOptions,
-    SendOptions, WorkOptions,
+    WorkOptions,
 };
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -25,11 +25,7 @@ fn retrying() -> QueueOptions {
 async fn a_stale_attempt_leaves_the_retried_job_alone() {
     let boss = common::fresh_boss("fence_stale").await;
     boss.create_queue("q", retrying()).await.unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let first = boss.fetch("q", FetchOptions::default()).await.unwrap();
     boss.fail("q", &first, None).await.unwrap();
     let second = boss.fetch("q", FetchOptions::default()).await.unwrap();
@@ -48,7 +44,7 @@ async fn a_stale_attempt_leaves_the_retried_job_alone() {
 async fn every_settle_command_honours_the_fence() {
     let boss = common::fresh_boss("fence_commands").await;
     boss.create_queue("q", retrying()).await.unwrap();
-    boss.send("q", None, SendOptions::default()).await.unwrap();
+    boss.send("q", None).await.unwrap();
     let jobs = boss.fetch("q", FetchOptions::default()).await.unwrap();
     let stale = JobAttempt {
         id: jobs[0].id(),
@@ -86,11 +82,7 @@ async fn every_settle_command_honours_the_fence() {
 async fn plain_ids_are_not_fenced() {
     let boss = common::fresh_boss("fence_ids").await;
     boss.create_queue("q", retrying()).await.unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.fetch("q", FetchOptions::default()).await.unwrap();
     let completed = boss.complete("q", &[id], None).await.unwrap();
     assert_eq!(completed.affected, 1);
@@ -103,11 +95,7 @@ async fn include_queued_completes_jobs_not_started() {
     boss.create_queue("q", QueueOptions::default())
         .await
         .unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let plain = boss.complete("q", &[id], None).await.unwrap();
     assert_eq!(plain.affected, 0);
     let queued = CompleteOptions {
@@ -129,11 +117,7 @@ async fn the_heartbeat_trips_the_signal_of_a_job_whose_claim_is_gone() {
         .build()
         .unwrap();
     boss.create_queue("q", options).await.unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let reason = Arc::new(Mutex::new(None));
     let seen = reason.clone();
     let refresh = WorkOptions::builder()
@@ -185,7 +169,7 @@ async fn a_timeout_trips_the_batch_signal() {
         .build()
         .unwrap();
     boss.create_queue("q", options).await.unwrap();
-    boss.send("q", None, SendOptions::default()).await.unwrap();
+    boss.send("q", None).await.unwrap();
     let signals = Arc::new(Mutex::new(Vec::new()));
     let kept = signals.clone();
     boss.work(

@@ -33,8 +33,25 @@ type ScheduleRow = (
 impl PgBoss {
     /// Sends a job to a queue at every occurrence of a cron expression or an iCalendar recurrence
     /// rule (`FREQ=DAILY;BYHOUR=9`, with optional DTSTART, RDATE and EXDATE lines). Scheduling the
-    /// same queue and key again replaces the schedule.
+    /// same queue and key again replaces the schedule. See [`PgBoss::schedule_with`] to set a
+    /// key, a time zone or send options.
     pub async fn schedule(
+        &self,
+        name: &str,
+        cron: &str,
+        data: impl Into<Option<Payload>>,
+    ) -> Result<(), Error> {
+        self.schedule_with(
+            name,
+            cron,
+            data,
+            ScheduleOptions::default(),
+        )
+        .await
+    }
+
+    /// Like [`PgBoss::schedule`], with options.
+    pub async fn schedule_with(
         &self,
         name: &str,
         cron: &str,

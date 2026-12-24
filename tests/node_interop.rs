@@ -9,7 +9,7 @@ use std::{process::Command, time::Duration};
 
 use pg_boss::{
     BamStatus, FetchOptions, HandlerError, JobId, JobState, Permanent, PgBoss, QueueOptions,
-    ScheduleOptions, SchemaName, SendOptions, Unavailable, WorkOptions, admin::SchemaAdmin,
+    SchemaName, Unavailable, WorkOptions, admin::SchemaAdmin,
 };
 use serde_json::{Value, json};
 
@@ -79,10 +79,7 @@ async fn installed_by_rust(schema: &str, options: QueueOptions) -> PgBoss {
 }
 
 async fn send(boss: &PgBoss, data: Value) -> JobId {
-    boss.send("q", data, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap()
+    boss.send("q", data).await.unwrap().unwrap()
 }
 
 fn quick_polling() -> WorkOptions {
@@ -237,7 +234,6 @@ async fn node_runs_a_schedule_rust_created() {
         "q",
         "* * * * *",
         Some(json!({"from": "rust"})),
-        ScheduleOptions::default(),
     )
     .await
     .unwrap();

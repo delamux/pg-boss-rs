@@ -32,15 +32,7 @@ async fn a_spy_follows_a_job_from_send_to_completion() {
     })
     .await
     .unwrap();
-    let id = boss
-        .send(
-            "q",
-            json!({"n": 7}),
-            SendOptions::default(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", json!({"n": 7})).await.unwrap().unwrap();
 
     let created = spy
         .wait_for_job(|data| data["n"] == 7, SpyState::Created)
@@ -74,7 +66,7 @@ async fn a_spy_sees_failure_only_once_retries_are_spent() {
         .retry_delay(std::time::Duration::ZERO)
         .build()
         .unwrap();
-    let id = boss.send("q", None, options).await.unwrap().unwrap();
+    let id = boss.send_with("q", None, options).await.unwrap().unwrap();
 
     let failed = spy
         .wait_for_job_with_id(id, SpyState::Failed)
@@ -94,7 +86,7 @@ async fn a_spy_records_inserted_jobs_as_created_from_what_was_sent() {
     let boss = spied("spy_insert").await;
     let spy = boss.spy("q").unwrap();
     let taken = pg_boss::JobId::random();
-    boss.send(
+    boss.send_with(
         "q",
         json!({"n": "first"}),
         SendOptions::builder().id(taken).build().unwrap(),

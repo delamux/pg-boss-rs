@@ -1,15 +1,10 @@
 mod common;
 
-use pg_boss::{
-    FetchOptions, PgBoss, QueueOptions, QueueStatsOptions, SendOptions, StatsBucket, Timestamp,
-};
+use pg_boss::{FetchOptions, PgBoss, QueueOptions, QueueStatsOptions, StatsBucket, Timestamp};
 
 async fn send(boss: &PgBoss, count: usize) {
     for _ in 0..count {
-        boss.send("q", None, SendOptions::default())
-            .await
-            .unwrap()
-            .unwrap();
+        boss.send("q", None).await.unwrap().unwrap();
     }
 }
 
@@ -228,11 +223,7 @@ async fn a_late_commit_is_trued_up_onto_the_window_that_missed_it() {
     boss.supervise().await.unwrap();
 
     // Committed after the pass that counted its window, as a long transaction would.
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     sql(
         &boss,
         format!(

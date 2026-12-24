@@ -53,8 +53,8 @@ boss.stop_with(StopOptions::default().timeout(GRACE)).await?;
 scripts and batch jobs:
 
 ```rust
-let result = boss.drain(Some("emails"), Some(Duration::from_secs(30))).await?;
-// or every queue: boss.drain(None, None)
+let result = boss.drain_with(DrainOptions::queue("emails")?.timeout(Duration::from_secs(30))).await?;
+// or every queue: boss.drain()
 ```
 
 It releases flow jobs as their dependencies finish and counts what was settled.

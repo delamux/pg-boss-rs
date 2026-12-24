@@ -29,7 +29,7 @@ async fn fetch_respects_a_priority_range() {
     let boss = common::boss_with_queue("groups_priority").await;
     for priority in [1, 5, 10] {
         let options = SendOptions::builder().priority(priority).build().unwrap();
-        boss.send("q", json!({"p": priority}), options)
+        boss.send_with("q", json!({"p": priority}), options)
             .await
             .unwrap();
     }
@@ -60,11 +60,11 @@ async fn fetch_respects_a_priority_range() {
 async fn global_group_limit_counts_running_jobs() {
     let boss = common::boss_with_queue("groups_global").await;
     for _ in 0..3 {
-        boss.send("q", None, in_group("tenant-a", None))
+        boss.send_with("q", None, in_group("tenant-a", None))
             .await
             .unwrap();
     }
-    boss.send("q", None, in_group("tenant-b", None))
+    boss.send_with("q", None, in_group("tenant-b", None))
         .await
         .unwrap();
     let limit = || {
@@ -100,10 +100,12 @@ async fn global_group_limit_counts_running_jobs() {
 async fn tiers_raise_the_limit_for_their_groups() {
     let boss = common::boss_with_queue("groups_tiers").await;
     for _ in 0..3 {
-        boss.send("q", None, in_group("big", Some("gold")))
+        boss.send_with("q", None, in_group("big", Some("gold")))
             .await
             .unwrap();
-        boss.send("q", None, in_group("small", None)).await.unwrap();
+        boss.send_with("q", None, in_group("small", None))
+            .await
+            .unwrap();
     }
     let limits = GroupConcurrency::with_tiers(
         1,
@@ -134,8 +136,12 @@ async fn tiers_raise_the_limit_for_their_groups() {
 #[tokio::test]
 async fn ignore_groups_skips_them() {
     let boss = common::boss_with_queue("groups_ignore").await;
-    boss.send("q", None, in_group("skip", None)).await.unwrap();
-    boss.send("q", None, in_group("keep", None)).await.unwrap();
+    boss.send_with("q", None, in_group("skip", None))
+        .await
+        .unwrap();
+    boss.send_with("q", None, in_group("keep", None))
+        .await
+        .unwrap();
     let jobs = boss
         .fetch(
             "q",
@@ -151,7 +157,7 @@ async fn ignore_groups_skips_them() {
 async fn local_group_limit_caps_concurrent_handlers() {
     let boss = common::boss_with_queue("groups_local").await;
     for _ in 0..6 {
-        boss.send("q", None, in_group("tenant", None))
+        boss.send_with("q", None, in_group("tenant", None))
             .await
             .unwrap();
     }

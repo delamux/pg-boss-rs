@@ -12,7 +12,7 @@ let invoices = boss
     .queue::<Invoice>("invoices")?
     .with_codec(Zstd::default().then(AesGcm::new("2026-12", &key)?));
 
-invoices.send(&invoice, SendOptions::default()).await?;
+invoices.send(&invoice).await?;
 ```
 
 The `data` column stays `jsonb`, so nothing in the schema changes. What it holds is an envelope

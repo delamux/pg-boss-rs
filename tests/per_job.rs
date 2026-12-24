@@ -3,7 +3,7 @@ mod common;
 use std::time::Duration;
 
 use pg_boss::{
-    FetchOptions, JobId, JobResult, JobState, PgBoss, QueueOptions, SendOptions, WorkOptions,
+    DrainOptions, FetchOptions, JobId, JobResult, JobState, PgBoss, QueueOptions, WorkOptions,
 };
 use serde_json::json;
 
@@ -30,16 +30,7 @@ async fn settles_each_job_on_its_own() {
     let boss = boss_with_queues("per_job_settle").await;
     let mut ids = Vec::new();
     for n in 0..4 {
-        ids.push(
-            boss.send(
-                "q",
-                json!({"n": n}),
-                SendOptions::default(),
-            )
-            .await
-            .unwrap()
-            .unwrap(),
-        );
+        ids.push(boss.send("q", json!({"n": n})).await.unwrap().unwrap());
     }
     let options = WorkOptions::builder().batch_size(4).build().unwrap();
     boss.work_per_job("q", options, |jobs| async move {
@@ -66,7 +57,11 @@ async fn settles_each_job_on_its_own() {
     .unwrap();
 
     let result = boss
-        .drain(Some("q"), Some(Duration::from_secs(10)))
+        .drain_with(
+            DrainOptions::queue("q")
+                .unwrap()
+                .timeout(Duration::from_secs(10)),
+        )
         .await
         .unwrap();
     assert_eq!(

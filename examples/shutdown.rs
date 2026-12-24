@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use pg_boss::{HandlerError, PgBoss, QueueOptions, SendOptions, StopOptions, WorkOptions};
+use pg_boss::{HandlerError, PgBoss, QueueOptions, StopOptions, WorkOptions};
 use serde_json::Value;
 
 const DATABASE_URL: &str = "postgres://postgres:postgres@127.0.0.1:54329/pgboss";
@@ -20,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let boss = PgBoss::builder().connection_string(url).build()?;
     boss.start().await?;
     boss.create_queue("slow", QueueOptions::default()).await?;
-    boss.send("slow", None, SendOptions::default()).await?;
+    boss.send("slow", None).await?;
 
     boss.work(
         "slow",

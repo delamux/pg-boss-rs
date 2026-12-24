@@ -6,7 +6,7 @@ mod common;
 use std::{collections::HashMap, time::Duration};
 
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
-use pg_boss::{HandlerError, JobState, QueueOptions, SendOptions, WorkOptions};
+use pg_boss::{HandlerError, JobState, QueueOptions, WorkOptions};
 use serde_json::Value;
 
 fn recorder() -> Snapshotter {
@@ -38,11 +38,7 @@ async fn records_sends_consumption_processing_and_settles() {
     boss.create_queue("q", QueueOptions::default())
         .await
         .unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     boss.work("q", WorkOptions::default(), |_| async {
         Ok::<Value, HandlerError>(Value::Null)
     })

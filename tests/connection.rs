@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use pg_boss::{
     FetchOptions, FindJobs, FlowJob, JobAttempt, JobState, JobTarget, JobUpdate, QueueOptions,
-    ScheduleOptions, SendOptions,
+    SendOptions,
 };
 use serde_json::json;
 
@@ -25,21 +25,13 @@ async fn a_rollback_undoes_send_complete_and_schedule() {
     boss.create_queue("q", QueueOptions::default())
         .await
         .unwrap();
-    let existing = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let existing = boss.send("q", None).await.unwrap().unwrap();
     let fetched = boss.fetch("q", FetchOptions::default()).await.unwrap();
 
     let mut tx = boss.pool().begin().await.unwrap();
     let sent = boss
         .on(&mut tx)
-        .send(
-            "q",
-            json!({"n": 1}),
-            SendOptions::default(),
-        )
+        .send("q", json!({"n": 1}))
         .await
         .unwrap()
         .unwrap();
@@ -50,12 +42,7 @@ async fn a_rollback_undoes_send_complete_and_schedule() {
         .unwrap();
     assert_eq!(completed.affected, 1);
     boss.on(&mut tx)
-        .schedule(
-            "q",
-            "0 9 * * *",
-            None,
-            ScheduleOptions::default(),
-        )
+        .schedule("q", "0 9 * * *", None)
         .await
         .unwrap();
     let seen = boss.on(&mut tx).find_job("q", sent).await.unwrap();
@@ -78,37 +65,17 @@ async fn a_commit_keeps_send_complete_and_schedule() {
     boss.create_queue("q", QueueOptions::default())
         .await
         .unwrap();
-    let existing = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let existing = boss.send("q", None).await.unwrap().unwrap();
     let fetched = boss.fetch("q", FetchOptions::default()).await.unwrap();
 
     let mut tx = boss.pool().begin().await.unwrap();
     let mut scoped = boss.on(&mut tx);
-    let sent = scoped
-        .send(
-            "q",
-            json!({"n": 1}),
-            SendOptions::default(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    let sent = scoped.send("q", json!({"n": 1})).await.unwrap().unwrap();
     scoped
         .complete("q", &fetched, json!({"ok": true}))
         .await
         .unwrap();
-    scoped
-        .schedule(
-            "q",
-            "0 9 * * *",
-            None,
-            ScheduleOptions::default(),
-        )
-        .await
-        .unwrap();
+    scoped.schedule("q", "0 9 * * *", None).await.unwrap();
     tx.commit().await.unwrap();
 
     assert!(boss.find_job("q", sent).await.unwrap().is_some());
@@ -125,11 +92,7 @@ async fn a_commit_keeps_send_complete_and_schedule() {
 async fn a_fenced_complete_in_a_caller_transaction_skips_a_stale_attempt() {
     let boss = common::fresh_boss("cn_fenced").await;
     boss.create_queue("q", retrying()).await.unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let first = boss.fetch("q", FetchOptions::default()).await.unwrap();
     boss.fail("q", &first, None).await.unwrap();
     let second = boss.fetch("q", FetchOptions::default()).await.unwrap();
@@ -164,11 +127,7 @@ async fn fetch_claims_commit_with_the_caller() {
     boss.create_queue("q", QueueOptions::default())
         .await
         .unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
 
     let mut tx = boss.pool().begin().await.unwrap();
     let claimed = boss
@@ -294,19 +253,12 @@ async fn publish_and_settles_join_the_transaction() {
     let boss = common::fresh_boss("cn_publish").await;
     boss.create_queue("q", retrying()).await.unwrap();
     boss.subscribe("event", "q").await.unwrap();
-    boss.send("q", None, SendOptions::default()).await.unwrap();
+    boss.send("q", None).await.unwrap();
     let fetched = boss.fetch("q", FetchOptions::default()).await.unwrap();
 
     let mut tx = boss.pool().begin().await.unwrap();
     let mut scoped = boss.on(&mut tx);
-    scoped
-        .publish(
-            "event",
-            json!({"x": 1}),
-            SendOptions::default(),
-        )
-        .await
-        .unwrap();
+    scoped.publish("event", json!({"x": 1})).await.unwrap();
     assert_eq!(
         scoped.touch("q", &fetched).await.unwrap().affected,
         1
@@ -339,11 +291,7 @@ async fn retry_and_restore_join_the_transaction() {
     )
     .await
     .unwrap();
-    let id = boss
-        .send("q", None, SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = boss.send("q", None).await.unwrap().unwrap();
     let fetched = boss.fetch("q", FetchOptions::default()).await.unwrap();
     boss.fail("q", &fetched, None).await.unwrap();
 

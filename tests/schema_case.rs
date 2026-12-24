@@ -3,10 +3,7 @@
 
 mod common;
 
-use pg_boss::{
-    FetchOptions, PgBoss, QueueOptions, ScheduleOptions, SchemaName, SendOptions,
-    admin::SchemaAdmin,
-};
+use pg_boss::{FetchOptions, PgBoss, QueueOptions, SchemaName, admin::SchemaAdmin};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -22,13 +19,7 @@ async fn namespaces_like(pool: &PgPool, pattern: &str) -> Vec<String> {
 
 async fn sends_works_and_completes(boss: &PgBoss, queue: &str, options: QueueOptions) {
     boss.create_queue(queue, options).await.unwrap();
-    boss.send(
-        queue,
-        json!({"n": 1}),
-        SendOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.send(queue, json!({"n": 1})).await.unwrap();
     let jobs = boss.fetch(queue, FetchOptions::default()).await.unwrap();
     assert_eq!(jobs.len(), 1);
     boss.complete(queue, jobs[0].id(), None).await.unwrap();
@@ -52,7 +43,6 @@ async fn a_quoted_mixed_case_schema_runs_every_operation() {
         "plain",
         "* * * * *",
         json!({"tick": true}),
-        ScheduleOptions::default(),
     )
     .await
     .unwrap();
@@ -103,13 +93,7 @@ async fn a_bare_mixed_case_schema_is_the_lower_case_schema() {
     boss.create_queue("q", QueueOptions::default())
         .await
         .unwrap();
-    boss.send(
-        "q",
-        json!({"n": 1}),
-        SendOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.send("q", json!({"n": 1})).await.unwrap();
     let lower = common::another_boss("pgboss_bare", |builder| builder).await;
     let jobs = lower.fetch("q", FetchOptions::default()).await.unwrap();
     assert_eq!(jobs.len(), 1);

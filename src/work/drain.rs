@@ -1,10 +1,10 @@
 //! Waiting for local workers to empty their queues.
 
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{collections::HashMap, sync::Mutex};
 
 use crate::{
     Error, PgBoss,
-    domain::{QueueName, WorkerId},
+    domain::{DrainOptions, QueueName, WorkerId},
     rt::{self, Instant, Notify},
     sync::Locked,
 };
@@ -145,22 +145,19 @@ impl DrainBoard {
 }
 
 impl PgBoss {
-    /// Waits until this client's workers find nothing left to fetch in `name`, or in every queue
-    /// when `name` is None, releasing flow jobs as their parents finish. Counts what they settled.
-    pub async fn drain(
-        &self,
-        name: Option<&str>,
-        timeout: Option<Duration>,
-    ) -> Result<DrainResult, Error> {
-        let name = name.map(QueueName::try_from).transpose()?;
-        if timeout.is_some_and(|timeout| timeout.is_zero()) {
-            return Err(Error::InvalidOption {
-                option: "timeout",
-                rule: "must be more than 0",
-            });
-        }
-        let covers = |queue: &QueueName| name.as_ref().is_none_or(|name| name == queue);
-        let deadline = timeout.map(|timeout| Instant::now() + timeout);
+    /// Waits until this client's workers find nothing left to fetch in any queue, releasing flow
+    /// jobs as their parents finish. Counts what they settled. See [`PgBoss::drain_with`] to
+    /// wait for one queue or set a time limit.
+    pub async fn drain(&self) -> Result<DrainResult, Error> {
+        self.drain_with(DrainOptions::default()).await
+    }
+
+    /// Like [`PgBoss::drain`], for the queue and time limit in `options`.
+    pub async fn drain_with(&self, options: DrainOptions) -> Result<DrainResult, Error> {
+        let deadline = options
+            .time_limit()?
+            .map(|timeout| Instant::now() + timeout);
+        let covers = |queue: &QueueName| options.covers(queue);
         let board = self.drains();
         let mut result = DrainResult::default();
         loop {

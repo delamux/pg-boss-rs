@@ -86,7 +86,7 @@ async fn updating_a_deferred_job_to_now_wakes_a_listening_worker() {
     .await;
     let sender = common::another_boss("lc_update_notify", |builder| builder).await;
     let id = sender
-        .send(
+        .send_with(
             "q",
             None,
             SendOptions::builder()
@@ -298,7 +298,7 @@ async fn warning_events_carry_the_data_a_persisted_warning_keeps() {
     .await
     .unwrap();
     for _ in 0..3 {
-        boss.send("q", None, SendOptions::default()).await.unwrap();
+        boss.send("q", None).await.unwrap();
     }
     let mut events = boss.events();
 

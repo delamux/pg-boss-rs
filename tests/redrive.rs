@@ -25,7 +25,7 @@ async fn boss_with_dead_letters(schema: &str, policy: QueuePolicy) -> PgBoss {
 }
 
 async fn dead_letter(boss: &PgBoss, data: Value, options: SendOptions) -> JobId {
-    let id = boss.send("q", data, options).await.unwrap().unwrap();
+    let id = boss.send_with("q", data, options).await.unwrap().unwrap();
     let fetched = boss
         .fetch(
             "q",
@@ -94,13 +94,7 @@ async fn jobs_without_a_source_need_a_destination() {
     )
     .await
     .unwrap();
-    boss.send(
-        "dlq",
-        json!({"direct": true}),
-        SendOptions::default(),
-    )
-    .await
-    .unwrap();
+    boss.send("dlq", json!({"direct": true})).await.unwrap();
 
     let preview = boss
         .preview_redrive("dlq", RedriveOptions::default())
@@ -139,7 +133,7 @@ async fn a_conflicting_redrive_fails_the_job_in_place() {
     let boss = boss_with_dead_letters("redrive_conflict", QueuePolicy::Short).await;
     let keyed = || SendOptions::builder().singleton_key("k").build().unwrap();
     dead_letter(&boss, json!({}), keyed()).await;
-    boss.send("q", None, keyed()).await.unwrap().unwrap();
+    boss.send_with("q", None, keyed()).await.unwrap().unwrap();
 
     assert_eq!(
         boss.redrive("dlq", RedriveOptions::default())
@@ -167,7 +161,7 @@ async fn lists_keys_a_failure_blocks() {
     boss.create_queue("q", options).await.unwrap();
     for key in ["b", "a", "c"] {
         let id = boss
-            .send(
+            .send_with(
                 "q",
                 None,
                 SendOptions::builder().singleton_key(key).build().unwrap(),

@@ -6,8 +6,8 @@ mod common;
 use std::time::Duration;
 
 use pg_boss::{
-    CodecError, FetchOptions, HandlerError, JobState, PayloadCodec, PgBoss, QueueOptions,
-    SendOptions, TypedJob, TypedQueue, WorkOptions,
+    CodecError, FetchOptions, HandlerError, JobState, PayloadCodec, PgBoss, QueueOptions, TypedJob,
+    TypedQueue, WorkOptions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -76,11 +76,7 @@ async fn settles_as(boss: &PgBoss, id: pg_boss::JobId, state: JobState) -> bool 
 #[tokio::test]
 async fn a_queue_with_a_codec_stores_an_envelope_instead_of_the_payload() {
     let (boss, queue) = boss_with_queue("codec_envelope").await;
-    let id = queue
-        .send(&email(), SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = queue.send(&email()).await.unwrap().unwrap();
     let stored = stored_data(&boss, id).await;
     assert_eq!(stored["$codec"], "flip");
     assert!(stored["payload"].is_string());
@@ -91,7 +87,7 @@ async fn a_queue_with_a_codec_stores_an_envelope_instead_of_the_payload() {
 #[tokio::test]
 async fn fetch_reads_the_payload_back_through_the_codec() {
     let (boss, queue) = boss_with_queue("codec_fetch").await;
-    queue.send(&email(), SendOptions::default()).await.unwrap();
+    queue.send(&email()).await.unwrap();
     let jobs = queue.fetch(FetchOptions::default()).await.unwrap();
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].data(), &email());
@@ -101,7 +97,7 @@ async fn fetch_reads_the_payload_back_through_the_codec() {
 #[tokio::test]
 async fn lease_reads_the_payload_back_through_the_codec() {
     let (boss, queue) = boss_with_queue("codec_lease").await;
-    queue.send(&email(), SendOptions::default()).await.unwrap();
+    queue.send(&email()).await.unwrap();
     let leases = queue.lease(FetchOptions::default()).await.unwrap();
     assert_eq!(leases.len(), 1);
     assert_eq!(leases[0].data(), &email());
@@ -114,11 +110,7 @@ async fn lease_reads_the_payload_back_through_the_codec() {
 #[tokio::test]
 async fn a_worker_receives_the_decoded_payload() {
     let (boss, queue) = boss_with_queue("codec_work").await;
-    let id = queue
-        .send(&email(), SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = queue.send(&email()).await.unwrap().unwrap();
     queue
         .work(
             WorkOptions::default(),
@@ -137,11 +129,7 @@ async fn a_worker_receives_the_decoded_payload() {
 async fn a_plain_payload_on_a_queue_with_a_codec_fails_without_reaching_the_handler() {
     let (boss, queue) = boss_with_queue("codec_plain").await;
     let id = boss
-        .send(
-            "q",
-            json!({"to": SECRET}),
-            SendOptions::default(),
-        )
+        .send("q", json!({"to": SECRET}))
         .await
         .unwrap()
         .unwrap();
@@ -167,11 +155,7 @@ async fn a_plain_payload_on_a_queue_with_a_codec_fails_without_reaching_the_hand
 async fn a_payload_from_another_codec_is_failed_by_fetch() {
     let (boss, queue) = boss_with_queue("codec_other").await;
     let other = boss.queue::<Email>("q").unwrap().with_codec(Flip("other"));
-    let id = other
-        .send(&email(), SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = other.send(&email()).await.unwrap().unwrap();
     assert!(
         queue
             .fetch(FetchOptions::default())
@@ -220,11 +204,7 @@ async fn compressed_then_encrypted_payloads_round_trip_through_the_database() {
     let key = [42; 32];
     let sealed = || Zstd::default().then(AesGcm::new("2026-12", &key).unwrap());
     let sender = boss.queue::<Email>("q").unwrap().with_codec(sealed());
-    let id = sender
-        .send(&email(), SendOptions::default())
-        .await
-        .unwrap()
-        .unwrap();
+    let id = sender.send(&email()).await.unwrap().unwrap();
     let stored = stored_data(&boss, id).await;
     assert_eq!(stored["$codec"], "zstd+aes-256-gcm");
     assert!(!stored.to_string().contains(SECRET));

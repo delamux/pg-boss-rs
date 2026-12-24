@@ -300,10 +300,11 @@ impl FromStr for SchedulePrecision {
     }
 }
 
-/// How a schedule is sent: its timezone, key, catch-up policy, precision and the options of its
-/// jobs.
+/// How a schedule is sent: the payload, timezone, key, catch-up policy and precision, and the
+/// options of its jobs.
 #[derive(Debug, Clone, Default)]
 pub struct ScheduleOptions {
+    pub(crate) data: Option<Value>,
     pub(crate) timezone: Option<TimeZone>,
     pub(crate) key: String,
     pub(crate) missed: MissedPolicy,
@@ -327,6 +328,7 @@ impl ScheduleOptions {
 /// Builder for [`ScheduleOptions`].
 #[derive(Debug, Clone, Default)]
 pub struct ScheduleOptionsBuilder {
+    data: Option<Value>,
     timezone: Option<TimeZone>,
     key: Option<String>,
     missed: MissedPolicy,
@@ -335,6 +337,12 @@ pub struct ScheduleOptionsBuilder {
 }
 
 impl ScheduleOptionsBuilder {
+    /// Payload of every job the schedule sends. Defaults to none.
+    pub fn data(mut self, data: impl Into<crate::Payload>) -> Self {
+        self.data = Some(data.into());
+        self
+    }
+
     /// Timezone the expression is read in, such as `"Europe/Madrid".parse()?`. Defaults to UTC.
     pub fn timezone(mut self, timezone: TimeZone) -> Self {
         self.timezone = Some(timezone);
@@ -387,6 +395,7 @@ impl ScheduleOptionsBuilder {
             });
         }
         Ok(ScheduleOptions {
+            data: self.data,
             timezone: self.timezone,
             key: self.key.unwrap_or_default(),
             missed: self.missed,
@@ -570,6 +579,19 @@ pub(crate) fn schedule_default_timezone() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schedule_options_carry_the_data_of_the_jobs_they_send() {
+        let options = ScheduleOptions::builder()
+            .data(serde_json::json!({"report": "daily"}))
+            .build()
+            .unwrap();
+        assert_eq!(
+            options.data,
+            Some(serde_json::json!({"report": "daily"}))
+        );
+        assert_eq!(ScheduleOptions::default().data, None);
+    }
 
     #[test]
     fn a_throttle_slot_is_the_start_of_its_minute() {

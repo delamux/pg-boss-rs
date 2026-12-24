@@ -98,10 +98,8 @@ async fn include_queued_completes_jobs_not_started() {
     let id = boss.send("q", None).await.unwrap().unwrap();
     let plain = boss.complete("q", &[id], None).await.unwrap();
     assert_eq!(plain.affected, 0);
-    let queued = CompleteOptions {
-        include_queued: true,
-    };
-    let completed = boss.complete_with("q", &[id], None, queued).await.unwrap();
+    let queued = CompleteOptions::default().include_queued();
+    let completed = boss.complete_with("q", &[id], queued).await.unwrap();
     assert_eq!(completed.affected, 1);
     let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Completed);

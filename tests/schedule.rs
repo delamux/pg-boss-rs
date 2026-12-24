@@ -28,17 +28,11 @@ async fn queued(boss: &PgBoss) -> usize {
 async fn stores_and_replaces_a_schedule() {
     let boss = common::boss_with_queue("schedule_store").await;
     let options = ScheduleOptions::builder()
+        .data(json!({"report": "daily"}))
         .timezone("Europe/Madrid".parse().unwrap())
         .build()
         .unwrap();
-    boss.schedule_with(
-        "q",
-        "0 9 * * *",
-        json!({"report": "daily"}),
-        options,
-    )
-    .await
-    .unwrap();
+    boss.schedule_with("q", "0 9 * * *", options).await.unwrap();
     let stored = boss.find_schedule("q", "").await.unwrap().unwrap();
     assert_eq!(stored.cron(), "0 9 * * *");
     assert_eq!(stored.timezone(), "Europe/Madrid");
@@ -63,9 +57,7 @@ async fn keys_tell_schedules_apart_and_unschedule_removes_one() {
     let boss = common::boss_with_queue("schedule_keys").await;
     for key in ["a", "b"] {
         let options = ScheduleOptions::builder().key(key).build().unwrap();
-        boss.schedule_with("q", "* * * * *", None, options)
-            .await
-            .unwrap();
+        boss.schedule_with("q", "* * * * *", options).await.unwrap();
     }
     assert_eq!(
         boss.schedules(Page::default()).await.unwrap().len(),
@@ -94,17 +86,11 @@ async fn refuses_bad_input() {
 async fn a_cron_pass_sends_the_due_occurrence_once() {
     let boss = common::boss_with_queue("schedule_send").await;
     let options = ScheduleOptions::builder()
+        .data(json!({"tick": true}))
         .send_options(SendOptions::builder().retry_limit(7).build().unwrap())
         .build()
         .unwrap();
-    boss.schedule_with(
-        "q",
-        "* * * * *",
-        json!({"tick": true}),
-        options,
-    )
-    .await
-    .unwrap();
+    boss.schedule_with("q", "* * * * *", options).await.unwrap();
     rewind(&boss, "90 seconds").await;
     boss.run_cron().await.unwrap();
 
@@ -162,9 +148,7 @@ async fn missed_occurrences_follow_the_policy() {
         .missed(MissedPolicy::Once)
         .build()
         .unwrap();
-    boss.schedule_with("once", yearly, None, once)
-        .await
-        .unwrap();
+    boss.schedule_with("once", yearly, once).await.unwrap();
     rewind(&boss, "2 years").await;
     boss.run_cron().await.unwrap();
     let all = FetchOptions::builder().batch_size(10).build().unwrap();
@@ -204,7 +188,7 @@ async fn second_precision_sends_every_occurrence_from_the_tick() {
         .precision(pg_boss::SchedulePrecision::Second)
         .build()
         .unwrap();
-    boss.schedule_with("q", "* * * * * *", None, options)
+    boss.schedule_with("q", "* * * * * *", options)
         .await
         .unwrap();
     assert_eq!(

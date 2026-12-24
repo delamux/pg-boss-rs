@@ -149,13 +149,11 @@ impl Scoped<'_, '_> {
         jobs: impl Into<JobRefs>,
         output: impl Into<Option<Payload>>,
     ) -> Result<CommandResponse, Error> {
-        self.complete_with(
-            name,
-            jobs,
-            output,
-            CompleteOptions::default(),
-        )
-        .await
+        let options = CompleteOptions {
+            output: output.into(),
+            ..CompleteOptions::default()
+        };
+        self.complete_with(name, jobs, options).await
     }
 
     /// [`PgBoss::complete_with`] on the caller's connection.
@@ -163,7 +161,6 @@ impl Scoped<'_, '_> {
         &mut self,
         name: &str,
         jobs: impl Into<JobRefs>,
-        output: impl Into<Option<Payload>>,
         options: CompleteOptions,
     ) -> Result<CommandResponse, Error> {
         let (session, jobs) = self.handler_settle(jobs.into()).await?;
@@ -173,7 +170,6 @@ impl Scoped<'_, '_> {
                 &mut self.connection,
                 name,
                 jobs,
-                output.into(),
                 options,
             )
             .await?;
@@ -304,13 +300,11 @@ impl Scoped<'_, '_> {
         cron: &str,
         data: impl Into<Option<Payload>>,
     ) -> Result<(), Error> {
-        self.schedule_with(
-            name,
-            cron,
-            data,
-            ScheduleOptions::default(),
-        )
-        .await
+        let options = ScheduleOptions {
+            data: data.into(),
+            ..ScheduleOptions::default()
+        };
+        self.schedule_with(name, cron, options).await
     }
 
     /// [`PgBoss::schedule_with`] on the caller's connection.
@@ -318,7 +312,6 @@ impl Scoped<'_, '_> {
         &mut self,
         name: &str,
         cron: &str,
-        data: impl Into<Option<Payload>>,
         options: ScheduleOptions,
     ) -> Result<(), Error> {
         self.boss
@@ -326,7 +319,6 @@ impl Scoped<'_, '_> {
                 &mut self.connection,
                 name,
                 cron,
-                data.into(),
                 options,
             )
             .await

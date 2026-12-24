@@ -108,7 +108,6 @@ async fn the_pass_forwards_what_an_older_release_left_on_send_it() {
     boss.schedule_with(
         "q",
         "0 0 1 1 *",
-        None,
         ScheduleOptions::builder().key("yearly").build().unwrap(),
     )
     .await
@@ -163,9 +162,7 @@ async fn a_throttled_occurrence_moves_to_the_next_slot() {
         )
         .build()
         .unwrap();
-    boss.schedule_with("q", "* * * * *", None, options)
-        .await
-        .unwrap();
+    boss.schedule_with("q", "* * * * *", options).await.unwrap();
     rewind(&boss, "90 seconds").await;
     boss.run_cron().await.unwrap();
 
@@ -221,7 +218,7 @@ async fn only_the_claim_holder_sends_every_second() {
         .build()
         .unwrap();
     setup
-        .schedule_with("q", "* * * * * *", None, options)
+        .schedule_with("q", "* * * * * *", options)
         .await
         .unwrap();
     let first = common::another_boss("sch_lease", configure).await;

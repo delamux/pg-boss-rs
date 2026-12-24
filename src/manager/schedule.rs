@@ -41,31 +41,22 @@ impl PgBoss {
         cron: &str,
         data: impl Into<Option<Payload>>,
     ) -> Result<(), Error> {
-        self.schedule_with(
-            name,
-            cron,
-            data,
-            ScheduleOptions::default(),
-        )
-        .await
+        let options = ScheduleOptions {
+            data: data.into(),
+            ..ScheduleOptions::default()
+        };
+        self.schedule_with(name, cron, options).await
     }
 
-    /// Like [`PgBoss::schedule`], with options.
+    /// Like [`PgBoss::schedule`], with the payload and the rest in `options`.
     pub async fn schedule_with(
         &self,
         name: &str,
         cron: &str,
-        data: impl Into<Option<Payload>>,
         options: ScheduleOptions,
     ) -> Result<(), Error> {
-        self.schedule_on(
-            &mut self.pool(),
-            name,
-            cron,
-            data.into(),
-            options,
-        )
-        .await
+        self.schedule_on(&mut self.pool(), name, cron, options)
+            .await
     }
 
     pub(crate) async fn schedule_on(
@@ -73,7 +64,6 @@ impl PgBoss {
         db: &mut impl Db,
         name: &str,
         cron: &str,
-        data: Option<Value>,
         options: ScheduleOptions,
     ) -> Result<(), Error> {
         let name = QueueName::try_from(name)?;
@@ -93,7 +83,7 @@ impl PgBoss {
             .bind(&options.key)
             .bind(recurrence.as_str())
             .bind(options.timezone_name())
-            .bind(data.filter(|value| !value.is_null()))
+            .bind(options.data.clone().filter(|value| !value.is_null()))
             .bind(stored_options(&options))
             .bind(recurrence.kind().as_str())
             .execute(db)

@@ -265,7 +265,6 @@ async fn a_scheduled_job_is_sent_in_a_send_span_without_destination() {
         .schedule_with(
             "q",
             "* * * * *",
-            None,
             pg_boss::ScheduleOptions::default(),
         )
         .await

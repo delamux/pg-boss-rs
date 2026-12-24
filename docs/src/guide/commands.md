@@ -6,7 +6,7 @@ jobs fetched by hand, external callbacks.
 | Command | Does |
 |---|---|
 | `complete(name, jobs, output)` | Completes active jobs, storing an optional output. |
-| `complete_with(name, jobs, output, CompleteOptions { include_queued: true })` | Also completes jobs that are still waiting. |
+| `complete_with(name, jobs, CompleteOptions::default().output(json).include_queued())` | Also completes jobs that are still waiting. |
 | `fail(name, jobs, output)` | Fails jobs; they retry while they have retries left, then go to their dead letter queue. |
 | `cancel(name, jobs)` | Cancels jobs that have not finished. |
 | `resume(name, &ids)` | Puts cancelled jobs back in the queue. |

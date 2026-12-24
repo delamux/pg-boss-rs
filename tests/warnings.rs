@@ -164,14 +164,9 @@ async fn an_unsendable_schedule_is_a_warning() {
     )
     .await
     .unwrap();
-    boss.schedule_with(
-        "q",
-        "* * * * *",
-        None,
-        Default::default(),
-    )
-    .await
-    .unwrap();
+    boss.schedule_with("q", "* * * * *", Default::default())
+        .await
+        .unwrap();
     common::execute(
         boss.pool(),
         "UPDATE obs_warn_schedule.schedule SET cron = 'not a cron'".into(),

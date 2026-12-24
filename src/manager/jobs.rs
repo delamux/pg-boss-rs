@@ -224,29 +224,25 @@ impl PgBoss {
         jobs: impl Into<JobRefs>,
         output: impl Into<Option<Payload>>,
     ) -> Result<CommandResponse, Error> {
-        self.complete_with(
-            name,
-            jobs,
-            output,
-            CompleteOptions::default(),
-        )
-        .await
+        let options = CompleteOptions {
+            output: output.into(),
+            ..CompleteOptions::default()
+        };
+        self.complete_with(name, jobs, options).await
     }
 
-    /// Like [`PgBoss::complete`], with options: `include_queued` completes jobs that have not
-    /// started yet too.
+    /// Like [`PgBoss::complete`], with the output and the rest in `options`:
+    /// [`CompleteOptions::include_queued`] completes jobs that have not started yet too.
     pub async fn complete_with(
         &self,
         name: &str,
         jobs: impl Into<JobRefs>,
-        output: impl Into<Option<Payload>>,
         options: CompleteOptions,
     ) -> Result<CommandResponse, Error> {
         self.complete_on(
             &mut self.pool(),
             name,
             jobs.into(),
-            output.into(),
             options,
         )
         .await
@@ -257,11 +253,10 @@ impl PgBoss {
         db: &mut impl Db,
         name: &str,
         jobs: JobRefs,
-        output: Option<Value>,
         options: CompleteOptions,
     ) -> Result<CommandResponse, Error> {
         let queue = self.queue_for(name).await?;
-        let output = output_value(output);
+        let output = output_value(options.output);
         let ids = jobs.ids();
         self.telemetry()
             .settle(

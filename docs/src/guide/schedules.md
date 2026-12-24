@@ -8,11 +8,12 @@ use pg_boss::{MissedPolicy, ScheduleOptions, SchedulePrecision};
 
 // Every weekday at 09:00, Madrid time.
 let options = ScheduleOptions::builder()
+    .data(json!({ "kind": "daily" }))   // the payload of every job it sends
     .timezone("Europe/Madrid".parse()?)
     .key("weekday-report")          // several schedules per queue, one per key
     .missed(MissedPolicy::Once)     // after downtime, send one job for the missed runs
     .build()?;
-boss.schedule_with("reports", "0 9 * * 1-5", json!({ "kind": "daily" }), options).await?;
+boss.schedule_with("reports", "0 9 * * 1-5", options).await?;
 
 // RRULE, with optional DTSTART, RDATE and EXDATE lines.
 boss.schedule("billing", "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=6", None).await?;

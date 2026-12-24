@@ -256,11 +256,28 @@ impl JobDetails {
     }
 }
 
-/// Options of [`crate::PgBoss::complete_with`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Options of [`crate::PgBoss::complete_with`]: the output to store, and whether jobs that have
+/// not started yet complete too.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CompleteOptions {
-    /// Complete jobs that have not started yet too, releasing any dependency they wait on.
-    pub include_queued: bool,
+    pub(crate) output: Option<Payload>,
+    pub(crate) include_queued: bool,
+}
+
+impl CompleteOptions {
+    /// Stores `output` on the completed jobs. Defaults to none.
+    #[must_use]
+    pub fn output(mut self, output: impl Into<Payload>) -> Self {
+        self.output = Some(output.into());
+        self
+    }
+
+    /// Completes jobs that have not started yet too, releasing any dependency they wait on.
+    #[must_use]
+    pub fn include_queued(mut self) -> Self {
+        self.include_queued = true;
+        self
+    }
 }
 
 /// Outcome of a command on a set of jobs.
@@ -321,6 +338,18 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn complete_options_carry_the_output_and_leave_queued_jobs_by_default() {
+        let options = CompleteOptions::default().output(json!({"sent": 3}));
+        assert_eq!(options.output, Some(json!({"sent": 3})));
+        assert!(!options.include_queued);
+    }
+
+    #[test]
+    fn complete_options_can_include_queued_jobs() {
+        assert!(CompleteOptions::default().include_queued().include_queued);
+    }
 
     #[test]
     fn output_keeps_objects_and_wraps_everything_else() {

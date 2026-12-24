@@ -83,7 +83,10 @@ async fn a_failed_build_leaves_it_and_the_rest_pending_after_the_migration_commi
         "{:?}",
         failed.remaining
     );
-    assert_eq!(failed.remaining.len(), PENDING_BUILDS_FROM_V43);
+    assert_eq!(
+        failed.remaining.len(),
+        PENDING_BUILDS_FROM_V43
+    );
     assert_eq!(
         admin.installed_version().await.unwrap(),
         Some(pg_boss::admin::LATEST_VERSION)

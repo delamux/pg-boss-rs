@@ -19,15 +19,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     let options = ScheduleOptions::builder()
+        .data(json!({"kind": "minutely"}))
         .timezone("Europe/Madrid".parse()?)
         .build()?;
-    boss.schedule_with(
-        "reports",
-        "* * * * *",
-        json!({"kind": "minutely"}),
-        options,
-    )
-    .await?;
+    boss.schedule_with("reports", "* * * * *", options).await?;
 
     boss.work(
         "reports",

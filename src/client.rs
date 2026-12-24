@@ -420,7 +420,7 @@ impl PgBoss {
     }
 
     /// Progress of this client's worker loops.
-    pub fn get_wip_data(&self) -> Vec<crate::events::WipData> {
+    pub fn wip(&self) -> Vec<crate::events::WipData> {
         self.inner.events.wip()
     }
 
@@ -456,7 +456,7 @@ impl PgBoss {
     }
 
     /// The spy of a queue, created on first use. Needs `enable_spies(true)`; meant for tests.
-    pub fn get_spy(&self, name: &str) -> Result<std::sync::Arc<crate::work::spy::JobSpy>, Error> {
+    pub fn spy(&self, name: &str) -> Result<std::sync::Arc<crate::work::spy::JobSpy>, Error> {
         let name = QueueName::try_from(name)?;
         self.inner
             .settings
@@ -464,7 +464,7 @@ impl PgBoss {
             .then(|| self.inner.spies.get_or_create(&name))
             .ok_or(Error::InvalidOption {
                 option: "spies",
-                rule: "must be enabled with enable_spies(true) to use get_spy",
+                rule: "must be enabled with enable_spies(true) to use spy",
             })
     }
 
@@ -474,7 +474,10 @@ impl PgBoss {
     }
 
     /// The spy of a queue, if spies are on and one was asked for.
-    pub(crate) fn spy(&self, name: &QueueName) -> Option<std::sync::Arc<crate::work::spy::JobSpy>> {
+    pub(crate) fn watching_spy(
+        &self,
+        name: &QueueName,
+    ) -> Option<std::sync::Arc<crate::work::spy::JobSpy>> {
         self.inner
             .settings
             .spies
@@ -490,7 +493,7 @@ impl PgBoss {
         id: crate::JobId,
         data: Option<&serde_json::Value>,
     ) {
-        let Some(spy) = self.spy(name) else {
+        let Some(spy) = self.watching_spy(name) else {
             return;
         };
         spy.record(crate::work::spy::SpyJob {
@@ -507,11 +510,11 @@ impl PgBoss {
     /// Records jobs on their queue's spy as they now stand, mapping database states to spy ones;
     /// states with no spy equivalent, such as retry, are skipped.
     pub(crate) async fn spy_on(&self, name: &QueueName, ids: &[crate::JobId]) {
-        let Some(spy) = self.spy(name) else {
+        let Some(spy) = self.watching_spy(name) else {
             return;
         };
         for id in ids {
-            let Ok(Some(details)) = self.get_job_by_id(name.as_str(), *id).await else {
+            let Ok(Some(details)) = self.find_job(name.as_str(), *id).await else {
                 continue;
             };
             let state = match details.state() {
@@ -943,7 +946,7 @@ impl PgBossBuilder {
     }
 
     /// Whether the monitor records a queue_stats snapshot of each queue on every pass, with
-    /// throughput and latency, for `get_queue_stats` history. Defaults to false.
+    /// throughput and latency, for `queue_stats` history. Defaults to false.
     pub fn persist_queue_stats(mut self, persist: bool) -> Self {
         self.settings.persist_queue_stats = persist;
         self
@@ -955,7 +958,7 @@ impl PgBossBuilder {
         self
     }
 
-    /// Whether warnings are also written to the warning table, for `get_warnings`. Defaults to
+    /// Whether warnings are also written to the warning table, for `warnings`. Defaults to
     /// false: they are only logged.
     pub fn persist_warnings(mut self, persist: bool) -> Self {
         self.settings.persist_warnings = persist;
@@ -996,7 +999,7 @@ impl PgBossBuilder {
         self
     }
 
-    /// Whether [`PgBoss::get_spy`] works: spies record each job's created, active, completed and
+    /// Whether [`PgBoss::spy`] works: spies record each job's created, active, completed and
     /// failed moments for tests to wait on. Defaults to false.
     pub fn enable_spies(mut self, enabled: bool) -> Self {
         self.settings.spies = enabled;

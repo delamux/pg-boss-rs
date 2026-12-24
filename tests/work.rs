@@ -50,7 +50,7 @@ async fn completes_a_job_and_keeps_the_handler_output() {
     .await
     .unwrap();
     assert!(common::reaches(&boss, id, JobState::Completed).await);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output(),
         Some(&json!({"double": 4}))
@@ -73,7 +73,7 @@ async fn fails_a_job_with_the_handler_error() {
     .await
     .unwrap();
     assert!(common::reaches(&boss, id, JobState::Failed).await);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output().unwrap()["message"],
         json!("smtp down")
@@ -133,7 +133,7 @@ async fn a_handler_past_the_expiration_is_cancelled_and_failed() {
     .await
     .unwrap();
     assert!(common::reaches(&boss, id, JobState::Failed).await);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output().unwrap()["message"],
         json!("handler execution exceeded 1s")
@@ -160,7 +160,7 @@ async fn hands_batches_to_the_handler() {
         assert!(common::reaches(&boss, id, JobState::Completed).await);
     }
     assert_eq!(largest.load(Ordering::SeqCst), 3);
-    let job = boss.get_job_by_id("q", JobId::nil()).await.unwrap();
+    let job = boss.find_job("q", JobId::nil()).await.unwrap();
     assert!(job.is_none());
     boss.stop().await.unwrap();
 }
@@ -274,7 +274,7 @@ async fn heartbeats_keep_a_long_job_alive() {
     .unwrap();
     assert!(common::reaches(&boss, id, JobState::Active).await);
     let heartbeat = async || {
-        boss.get_job_by_id("q", id)
+        boss.find_job("q", id)
             .await
             .unwrap()
             .unwrap()
@@ -343,7 +343,7 @@ async fn a_stop_past_its_timeout_fails_the_jobs_still_held() {
     .await
     .unwrap();
     assert!(began.elapsed() < std::time::Duration::from_secs(5));
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output().unwrap()["message"],
         "pg-boss shut down while active"

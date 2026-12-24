@@ -14,7 +14,7 @@ jobs fetched by hand, external callbacks.
 | `restore(name, &ids)` | Puts jobs back to created, as if no worker had fetched them. |
 | `delete_job(name, jobs)` | Removes jobs, whatever their state. |
 | `touch(name, jobs)` | Refreshes the heartbeat of active jobs. |
-| `get_job_by_id(name, id)` | Reads one job with every field. |
+| `find_job(name, id)` | Reads one job with every field. |
 
 Each returns a `CommandResponse` with the requested and affected counts; fenced commands also
 fill `settled` with the ids that actually changed.

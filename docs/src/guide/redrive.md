@@ -30,5 +30,5 @@ let moved = boss.redrive("emails", options).await?;
 ## Key strict FIFO queues
 
 In a `KeyStrictFifo` queue, a job that fails for good holds back every later job with the same
-singleton key. `get_blocked_keys(name, after, limit)` lists the keys that are stuck; retry,
+singleton key. `blocked_keys(name, after, limit)` lists the keys that are stuck; retry,
 redrive or delete the failed job to unblock them.

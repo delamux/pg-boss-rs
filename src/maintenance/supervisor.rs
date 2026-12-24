@@ -54,7 +54,7 @@ pub(crate) fn spawn(boss: PgBoss) -> Task<()> {
 async fn background_pass(boss: &PgBoss, every: std::time::Duration) -> Option<Anchor> {
     let _serial = boss.activity().try_supervise()?;
     let queues = boss
-        .get_queues()
+        .queues()
         .await
         .inspect_err(|error| boss.event_bus().error(EventSource::Supervise, error))
         .ok()?;
@@ -610,8 +610,8 @@ impl PgBoss {
             return Ok(());
         }
         let queues = match options.queue() {
-            Some(name) => self.get_queue(name.as_str()).await?.into_iter().collect(),
-            None => self.get_queues().await?,
+            Some(name) => self.find_queue(name.as_str()).await?.into_iter().collect(),
+            None => self.queues().await?,
         };
         supervise(self, &queues).await?;
         if self.is_stopped() {

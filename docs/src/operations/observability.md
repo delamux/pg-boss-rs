@@ -37,7 +37,7 @@ tokio::spawn(async move {
 | `CircuitClosed { queue }` | A worker's circuit breaker closed: it fetches as usual again. |
 | `Stopped` | The client stopped. |
 
-`get_wip_data()` reads the current work-in-progress without waiting for an event.
+`wip()` reads the current work-in-progress without waiting for an event.
 
 ## OpenTelemetry
 

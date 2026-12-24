@@ -31,7 +31,7 @@ async fn a_running_job_reports_its_progress_where_anyone_can_read_it() {
     let job = running(&boss).await;
     let reported = boss.progress("q", &job, halfway()).await.unwrap();
     assert_eq!(reported.affected, 1);
-    let details = boss.get_job_by_id("q", job.id()).await.unwrap().unwrap();
+    let details = boss.find_job("q", job.id()).await.unwrap().unwrap();
     assert_eq!(details.progress(), Some(halfway()));
     assert_eq!(
         details.output(),
@@ -62,7 +62,7 @@ async fn progress_keeps_what_the_last_attempt_left_in_the_output() {
         .unwrap()
         .remove(0);
     boss.progress("q", &second, halfway()).await.unwrap();
-    let details = boss.get_job_by_id("q", second.id()).await.unwrap().unwrap();
+    let details = boss.find_job("q", second.id()).await.unwrap().unwrap();
     assert_eq!(
         details.output(),
         Some(&json!({
@@ -81,7 +81,7 @@ async fn progress_ends_when_the_job_settles() {
     boss.complete("q", &job, json!({"sent": true}))
         .await
         .unwrap();
-    let details = boss.get_job_by_id("q", job.id()).await.unwrap().unwrap();
+    let details = boss.find_job("q", job.id()).await.unwrap().unwrap();
     assert_eq!(details.progress(), None);
     assert_eq!(
         details.output(),
@@ -114,7 +114,7 @@ async fn only_a_job_still_active_under_its_attempt_takes_progress() {
             .affected,
         0
     );
-    let details = boss.get_job_by_id("q", waiting).await.unwrap().unwrap();
+    let details = boss.find_job("q", waiting).await.unwrap().unwrap();
     assert_eq!(details.output(), None);
     boss.stop().await.unwrap();
 }
@@ -124,7 +124,7 @@ async fn progress_refreshes_the_heartbeat() {
     let boss = common::boss_with_queue("progress_heartbeat").await;
     let job = running(&boss).await;
     let before = boss
-        .get_job_by_id("q", job.id())
+        .find_job("q", job.id())
         .await
         .unwrap()
         .unwrap()
@@ -132,7 +132,7 @@ async fn progress_refreshes_the_heartbeat() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     boss.progress("q", &job, halfway()).await.unwrap();
     let after = boss
-        .get_job_by_id("q", job.id())
+        .find_job("q", job.id())
         .await
         .unwrap()
         .unwrap()

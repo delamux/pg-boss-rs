@@ -23,7 +23,7 @@ async fn backlog(schema: &str, persist: bool) -> pg_boss::PgBoss {
 #[tokio::test]
 async fn a_backlog_warning_is_persisted() {
     let boss = backlog("obs_warn_backlog", true).await;
-    let warnings = boss.get_warnings(WarningsQuery::default()).await.unwrap();
+    let warnings = boss.warnings(WarningsQuery::default()).await.unwrap();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].kind,
@@ -43,24 +43,24 @@ async fn a_backlog_warning_is_persisted() {
         .kind(WarningType::ClockSkew)
         .build()
         .unwrap();
-    assert!(boss.get_warnings(other).await.unwrap().is_empty());
+    assert!(boss.warnings(other).await.unwrap().is_empty());
     let page = WarningsQuery::builder()
         .after(warnings[0].id)
         .build()
         .unwrap();
-    assert!(boss.get_warnings(page).await.unwrap().is_empty());
+    assert!(boss.warnings(page).await.unwrap().is_empty());
     let gone = WarningsQuery::builder()
         .after(pg_boss::WarningId::random())
         .build()
         .unwrap();
-    assert!(boss.get_warnings(gone).await.is_err());
+    assert!(boss.warnings(gone).await.is_err());
 }
 
 #[tokio::test]
 async fn warnings_are_only_logged_unless_persisted() {
     let boss = backlog("obs_warn_off", false).await;
     assert!(
-        boss.get_warnings(WarningsQuery::default())
+        boss.warnings(WarningsQuery::default())
             .await
             .unwrap()
             .is_empty()
@@ -81,7 +81,7 @@ async fn old_warnings_are_deleted() {
     )
     .await;
     boss.supervise().await.unwrap();
-    let left = boss.get_warnings(WarningsQuery::default()).await.unwrap();
+    let left = boss.warnings(WarningsQuery::default()).await.unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(
         left[0].kind,
@@ -106,7 +106,7 @@ async fn a_backlog_at_its_threshold_is_not_a_warning() {
     }
     boss.supervise().await.unwrap();
     assert!(
-        boss.get_warnings(WarningsQuery::default())
+        boss.warnings(WarningsQuery::default())
             .await
             .unwrap()
             .is_empty()
@@ -139,7 +139,7 @@ async fn a_paused_queue_with_jobs_is_a_warning_once_per_pause() {
         .kind(WarningType::QueuePaused)
         .build()
         .unwrap();
-    let warnings = boss.get_warnings(paused).await.unwrap();
+    let warnings = boss.warnings(paused).await.unwrap();
     assert_eq!(warnings.len(), 1);
     assert!(
         warnings[0]
@@ -183,7 +183,7 @@ async fn an_unsendable_schedule_is_a_warning() {
         .kind(WarningType::InvalidSchedule)
         .build()
         .unwrap();
-    let warnings = boss.get_warnings(invalid).await.unwrap();
+    let warnings = boss.warnings(invalid).await.unwrap();
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         warnings[0].data.as_ref().unwrap()["cron"],
@@ -224,7 +224,7 @@ async fn a_handler_past_its_expiry_is_a_warning() {
         .unwrap();
     common::eventually(
         std::time::Duration::from_secs(5),
-        || async { boss.get_warnings(overrun.clone()).await.unwrap().len() == 1 },
+        || async { boss.warnings(overrun.clone()).await.unwrap().len() == 1 },
     )
     .await;
     boss.stop().await.unwrap();

@@ -65,7 +65,7 @@ async fn lists_dependencies_both_ways() {
     let ids = boss.flow(diamond()).await.unwrap();
 
     let parents = boss
-        .get_dependencies("render", ids["out"], None, None)
+        .dependencies("render", ids["out"], None, None)
         .await
         .unwrap();
     let mut expected = vec![ids["a"], ids["b"]];
@@ -76,7 +76,7 @@ async fn lists_dependencies_both_ways() {
     );
 
     let page: Vec<DependencyRef> = boss
-        .get_dependencies(
+        .dependencies(
             "render",
             ids["out"],
             Some(&parents[0]),
@@ -87,7 +87,7 @@ async fn lists_dependencies_both_ways() {
     assert_eq!(page, parents[1..].to_vec());
 
     let children = boss
-        .get_dependents("extract", ids["a"], None, None)
+        .dependents("extract", ids["a"], None, None)
         .await
         .unwrap();
     assert_eq!(children.len(), 1);

@@ -198,10 +198,7 @@ async fn the_migrated_schema_is_listed_by_the_bam_reads() {
     let boss = boss(&pool, schema);
     boss.start().await.unwrap();
 
-    let entries = boss
-        .get_bam_entries(BamEntriesQuery::default())
-        .await
-        .unwrap();
+    let entries = boss.bam_entries(BamEntriesQuery::default()).await.unwrap();
     assert!(!entries.is_empty());
     assert!(
         entries
@@ -215,17 +212,17 @@ async fn the_migrated_schema_is_listed_by_the_bam_reads() {
     );
 
     let first = boss
-        .get_bam_entries(BamEntriesQuery::new(None, Some(1)).unwrap())
+        .bam_entries(BamEntriesQuery::new(None, Some(1)).unwrap())
         .await
         .unwrap();
     let rest = boss
-        .get_bam_entries(BamEntriesQuery::new(Some(first[0].id), None).unwrap())
+        .bam_entries(BamEntriesQuery::new(Some(first[0].id), None).unwrap())
         .await
         .unwrap();
     assert_eq!(first.len() + rest.len(), entries.len());
     assert_eq!(rest.first(), entries.get(1));
 
-    let summary = boss.get_bam_status().await.unwrap();
+    let summary = boss.bam_status().await.unwrap();
     assert_eq!(summary.len(), 1);
     assert_eq!(summary[0].status, BamStatus::Pending);
     assert_eq!(
@@ -239,7 +236,7 @@ async fn paging_after_a_removed_entry_is_an_error() {
     let boss = common::fresh_boss("mig_bam_gone").await;
     let missing = pg_boss::BamId::nil();
     let error = boss
-        .get_bam_entries(BamEntriesQuery::new(Some(missing), None).unwrap())
+        .bam_entries(BamEntriesQuery::new(Some(missing), None).unwrap())
         .await
         .unwrap_err();
     assert!(matches!(

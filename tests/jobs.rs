@@ -41,7 +41,7 @@ async fn sends_fetches_and_completes_a_job() {
         .await
         .unwrap();
     assert_eq!(response.affected, 1);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Completed);
     assert_eq!(
         job.output(),
@@ -82,7 +82,7 @@ async fn jobs_take_their_defaults_from_the_queue() {
         .await
         .unwrap()
         .unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.retry_limit(), 5);
     assert_eq!(
         job.job().expire_in(),
@@ -151,7 +151,7 @@ async fn start_after_accepts_an_instant() {
         .await
         .unwrap()
         .unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.start_after().as_unix_micros(),
         at.as_unix_micros()
@@ -170,13 +170,13 @@ async fn failing_retries_then_fails_and_wraps_the_output() {
 
     boss.fetch("q", one()).await.unwrap();
     boss.fail("q", &[id], json!("boom")).await.unwrap();
-    let retried = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let retried = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(retried.state(), JobState::Retry);
 
     let again = boss.fetch("q", one()).await.unwrap();
     assert_eq!(again[0].retry_count(), 1);
     boss.fail("q", &[id], json!("boom")).await.unwrap();
-    let failed = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let failed = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(failed.state(), JobState::Failed);
     assert_eq!(
         failed.output(),
@@ -252,7 +252,7 @@ async fn retries_a_failed_job() {
         boss.retry("q", &[id]).await.unwrap().affected,
         1
     );
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Retry);
     assert_eq!(job.retry_limit(), 1);
 }
@@ -270,7 +270,7 @@ async fn deletes_a_job() {
         (response.requested, response.affected),
         (1, 1)
     );
-    assert!(boss.get_job_by_id("q", id).await.unwrap().is_none());
+    assert!(boss.find_job("q", id).await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -371,7 +371,7 @@ async fn debouncing_queues_the_refused_job_for_the_next_slot() {
         .await
         .unwrap()
         .unwrap();
-    let job = boss.get_job_by_id("q", next).await.unwrap().unwrap();
+    let job = boss.find_job("q", next).await.unwrap().unwrap();
     assert!(job.start_after() > Timestamp::now());
     assert!(
         boss.send_debounced(

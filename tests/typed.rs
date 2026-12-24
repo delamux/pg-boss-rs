@@ -36,7 +36,7 @@ async fn round_trips_typed_payloads_and_outputs() {
         .await
         .unwrap()
         .unwrap();
-    let sent = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let sent = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         sent.job().data_as::<Email>().unwrap(),
         email
@@ -53,14 +53,14 @@ async fn round_trips_typed_payloads_and_outputs() {
     .await
     .unwrap();
     let done = common::eventually(PATIENCE, || async {
-        boss.get_job_by_id("q", id)
+        boss.find_job("q", id)
             .await
             .unwrap()
             .is_some_and(|job| job.state() == JobState::Completed)
     })
     .await;
     assert!(done);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output(),
         Some(&json!({"delivered": true}))
@@ -98,14 +98,14 @@ async fn an_invalid_payload_fails_without_reaching_the_handler() {
     .await
     .unwrap();
     let failed = common::eventually(PATIENCE, || async {
-        boss.get_job_by_id("q", id)
+        boss.find_job("q", id)
             .await
             .unwrap()
             .is_some_and(|job| job.state() == JobState::Failed)
     })
     .await;
     assert!(failed);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output().unwrap()["name"],
         json!("PayloadError")
@@ -162,7 +162,7 @@ async fn a_typed_queue_works_jobs_of_its_payload_type() {
         .await
         .unwrap();
     let done = common::eventually(PATIENCE, || async {
-        boss.get_job_by_id("emails", id)
+        boss.find_job("emails", id)
             .await
             .unwrap()
             .is_some_and(|job| job.state() == JobState::Completed)
@@ -198,7 +198,7 @@ async fn fetching_a_typed_queue_fails_jobs_whose_payload_does_not_match() {
             .unwrap()
             .is_empty()
     );
-    let job = boss.get_job_by_id("emails", id).await.unwrap().unwrap();
+    let job = boss.find_job("emails", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Failed);
     assert_eq!(
         job.output().unwrap()["name"],

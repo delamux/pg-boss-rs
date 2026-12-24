@@ -304,20 +304,14 @@ impl Scoped<'_, '_> {
             .await
     }
 
-    /// [`PgBoss::get_job_by_id`] on the caller's connection, which sees its own uncommitted
+    /// [`PgBoss::find_job`] on the caller's connection, which sees its own uncommitted
     /// writes.
-    pub async fn get_job_by_id(
-        &mut self,
-        name: &str,
-        id: JobId,
-    ) -> Result<Option<JobDetails>, Error> {
-        self.boss
-            .get_job_by_id_on(&mut self.connection, name, id)
-            .await
+    pub async fn find_job(&mut self, name: &str, id: JobId) -> Result<Option<JobDetails>, Error> {
+        self.boss.find_job_on(&mut self.connection, name, id).await
     }
 
-    /// [`PgBoss::get_dependencies`] on the caller's connection.
-    pub async fn get_dependencies(
+    /// [`PgBoss::dependencies`] on the caller's connection.
+    pub async fn dependencies(
         &mut self,
         name: &str,
         id: JobId,
@@ -337,8 +331,8 @@ impl Scoped<'_, '_> {
             .await
     }
 
-    /// [`PgBoss::get_dependents`] on the caller's connection.
-    pub async fn get_dependents(
+    /// [`PgBoss::dependents`] on the caller's connection.
+    pub async fn dependents(
         &mut self,
         name: &str,
         id: JobId,

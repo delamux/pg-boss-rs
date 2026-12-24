@@ -52,7 +52,7 @@ impl PgBoss {
     }
 
     /// Singleton keys whose failed job holds back a key_strict_fifo queue, in order.
-    pub async fn get_blocked_keys(
+    pub async fn blocked_keys(
         &self,
         name: &str,
         after: Option<&str>,

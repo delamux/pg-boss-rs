@@ -40,7 +40,7 @@ async fn send(boss: &PgBoss) -> JobId {
 
 async fn failed(boss: &PgBoss, id: JobId) -> bool {
     common::eventually(PATIENCE, || async {
-        boss.get_job_by_id("q", id)
+        boss.find_job("q", id)
             .await
             .unwrap()
             .is_some_and(|job| job.state() == JobState::Failed)
@@ -61,7 +61,7 @@ async fn a_permanent_error_fails_the_job_without_spending_its_retries() {
     .unwrap();
     assert!(failed(&boss, id).await);
     boss.stop().await.unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.job().retry_count(), 0);
     assert_eq!(
         job.output().unwrap()["message"],
@@ -83,7 +83,7 @@ async fn an_ordinary_error_still_retries() {
     .await
     .unwrap();
     let retried = common::eventually(PATIENCE, || async {
-        boss.get_job_by_id("q", id)
+        boss.find_job("q", id)
             .await
             .unwrap()
             .is_some_and(|job| job.job().retry_count() > 0)
@@ -120,7 +120,7 @@ async fn a_typed_worker_fails_jobs_for_good_on_a_permanent_error() {
         .unwrap();
     assert!(failed(&boss, id).await);
     boss.stop().await.unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.job().retry_count(), 0);
     assert_eq!(
         job.output().unwrap()["message"],

@@ -39,7 +39,7 @@ async fn stores_and_replaces_a_schedule() {
     )
     .await
     .unwrap();
-    let stored = boss.get_schedule("q", "").await.unwrap().unwrap();
+    let stored = boss.find_schedule("q", "").await.unwrap().unwrap();
     assert_eq!(stored.cron(), "0 9 * * *");
     assert_eq!(stored.timezone(), "Europe/Madrid");
     assert_eq!(
@@ -59,7 +59,7 @@ async fn stores_and_replaces_a_schedule() {
     )
     .await
     .unwrap();
-    let replaced = boss.get_schedules(Some("q"), None, None).await.unwrap();
+    let replaced = boss.schedules(Some("q"), None, None).await.unwrap();
     assert_eq!(replaced.len(), 1);
     assert_eq!(replaced[0].cron(), "*/5 * * * *");
     assert_eq!(replaced[0].timezone(), "UTC");
@@ -75,11 +75,11 @@ async fn keys_tell_schedules_apart_and_unschedule_removes_one() {
             .unwrap();
     }
     assert_eq!(
-        boss.get_schedules(None, None, None).await.unwrap().len(),
+        boss.schedules(None, None, None).await.unwrap().len(),
         2
     );
     boss.unschedule("q", "a").await.unwrap();
-    let left = boss.get_schedules(None, None, None).await.unwrap();
+    let left = boss.schedules(None, None, None).await.unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].key(), "b");
 }
@@ -129,7 +129,7 @@ async fn a_cron_pass_sends_the_due_occurrence_once() {
         &json!({"tick": true})
     );
     assert_eq!(jobs[0].retry_limit(), 7);
-    let schedule = boss.get_schedule("q", "").await.unwrap().unwrap();
+    let schedule = boss.find_schedule("q", "").await.unwrap().unwrap();
     assert_eq!(
         schedule.last_job_id(),
         Some(jobs[0].job().id())
@@ -215,12 +215,7 @@ async fn deleting_the_queue_drops_its_schedules() {
     .await
     .unwrap();
     boss.delete_queue("q").await.unwrap();
-    assert!(
-        boss.get_schedules(None, None, None)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(boss.schedules(None, None, None).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -245,7 +240,7 @@ async fn second_precision_sends_every_occurrence_from_the_tick() {
         .await
         .unwrap();
     assert_eq!(
-        boss.get_schedule("q", "")
+        boss.find_schedule("q", "")
             .await
             .unwrap()
             .unwrap()
@@ -303,7 +298,7 @@ async fn sends_a_recurrence_rule() {
     )
     .await
     .unwrap();
-    let stored = boss.get_schedule("q", "").await.unwrap().unwrap();
+    let stored = boss.find_schedule("q", "").await.unwrap().unwrap();
     assert_eq!(
         stored.kind(),
         pg_boss::ScheduleKind::Rrule

@@ -10,10 +10,7 @@ async fn execute(boss: &PgBoss, sql: String) {
 }
 
 async fn state_of(boss: &PgBoss, id: JobId) -> Option<JobState> {
-    boss.get_job_by_id("q", id)
-        .await
-        .unwrap()
-        .map(|job| job.state())
+    boss.find_job("q", id).await.unwrap().map(|job| job.state())
 }
 
 fn quick_monitor(builder: pg_boss::PgBossBuilder) -> pg_boss::PgBossBuilder {
@@ -39,7 +36,7 @@ async fn fails_jobs_that_ran_past_their_expiration() {
     )
     .await;
     boss.supervise().await.unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Failed);
     assert_eq!(
         job.output(),
@@ -68,7 +65,7 @@ async fn retries_jobs_whose_heartbeat_stopped() {
     )
     .await;
     boss.supervise().await.unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Retry);
     assert_eq!(
         job.output(),
@@ -120,7 +117,7 @@ async fn counts_the_jobs_of_each_queue() {
     .unwrap();
     boss.fetch("q", FetchOptions::default()).await.unwrap();
     boss.supervise().await.unwrap();
-    let counts = boss.get_queue("q").await.unwrap().unwrap().counts();
+    let counts = boss.find_queue("q").await.unwrap().unwrap().counts();
     assert_eq!(counts.queued, 3);
     assert_eq!(counts.ready, 2);
     assert_eq!(counts.deferred, 1);

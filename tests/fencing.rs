@@ -115,7 +115,7 @@ async fn include_queued_completes_jobs_not_started() {
     };
     let completed = boss.complete_with("q", &[id], None, queued).await.unwrap();
     assert_eq!(completed.affected, 1);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Completed);
     boss.stop().await.unwrap();
 }
@@ -154,7 +154,7 @@ async fn the_heartbeat_trips_the_signal_of_a_job_whose_claim_is_gone() {
     .await
     .unwrap();
     let active = common::eventually(PATIENCE, || async {
-        boss.get_job_by_id("q", id)
+        boss.find_job("q", id)
             .await
             .unwrap()
             .is_some_and(|job| job.state() == JobState::Active)
@@ -171,7 +171,7 @@ async fn the_heartbeat_trips_the_signal_of_a_job_whose_claim_is_gone() {
         *reason.lock().await,
         Some(CancelReason::ClaimLost)
     );
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Cancelled);
     boss.stop().await.unwrap();
 }

@@ -29,7 +29,7 @@ async fn boss_with_job(schema: &str) -> (PgBoss, JobId) {
 }
 
 async fn state(boss: &PgBoss, id: JobId) -> JobState {
-    boss.get_job_by_id("q", id).await.unwrap().unwrap().state()
+    boss.find_job("q", id).await.unwrap().unwrap().state()
 }
 
 #[tokio::test]
@@ -49,7 +49,7 @@ async fn a_completed_lease_stays_completed() {
     let lease = leases.remove(0);
     lease.complete(json!({"done": true})).await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Completed);
     assert_eq!(
         job.output(),
@@ -66,7 +66,7 @@ async fn a_failed_lease_spends_a_retry() {
         .unwrap()
         .remove(0);
     lease.fail(json!({"message": "nope"})).await.unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Retry);
     assert_eq!(
         job.output(),
@@ -80,7 +80,7 @@ async fn a_lease_dropped_unsettled_fails_its_job_at_once() {
     let leases = boss.lease("q", FetchOptions::default()).await.unwrap();
     drop(leases);
     assert!(common::reaches(&boss, id, JobState::Retry).await);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output().and_then(|output| output.get("name")),
         Some(&json!("LeaseDropped"))
@@ -154,7 +154,7 @@ async fn a_typed_lease_fails_a_payload_of_another_type_and_leaves_it_out() {
     let emails = boss.queue::<Email>("q").unwrap();
     let leases = emails.lease(FetchOptions::default()).await.unwrap();
     assert!(leases.is_empty());
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Retry);
     assert_eq!(
         job.output().and_then(|output| output.get("name")),

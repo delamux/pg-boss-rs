@@ -49,7 +49,7 @@ async fn records_sends_consumption_processing_and_settles() {
     .await
     .unwrap();
     let done = common::eventually(Duration::from_secs(5), || async {
-        boss.get_job_by_id("q", id)
+        boss.find_job("q", id)
             .await
             .unwrap()
             .is_some_and(|job| job.state() == JobState::Completed)

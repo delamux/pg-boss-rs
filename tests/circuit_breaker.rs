@@ -56,7 +56,7 @@ fn breaking_after(failures: u32, cool_down: Duration) -> WorkOptions {
 async fn in_state(boss: &PgBoss, ids: &[JobId], state: JobState) -> usize {
     let mut count = 0;
     for id in ids {
-        let job = boss.get_job_by_id("q", *id).await.unwrap().unwrap();
+        let job = boss.find_job("q", *id).await.unwrap().unwrap();
         count += usize::from(job.state() == state);
     }
     count

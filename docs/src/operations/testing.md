@@ -10,7 +10,7 @@ use pg_boss::SpyState;
 
 let boss = PgBoss::builder().connection_string(url).enable_spies(true).build()?;
 boss.start().await?;
-let spy = boss.get_spy("emails")?;
+let spy = boss.spy("emails")?;
 
 let id = boss.send("emails", json!({ "to": "ana" }), SendOptions::default()).await?.unwrap();
 let job = spy.wait_for_job_with_id(id, SpyState::Completed).await;

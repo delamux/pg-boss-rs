@@ -48,7 +48,7 @@ indexes stay small, and `delete_all_jobs` can truncate instead of deleting row b
 
 | Method | Does |
 |---|---|
-| `get_queue(name)`, `get_queues()`, `get_queues_by_name(&[..])`, `get_queues_page(..)` | Read queues with their cached counts. |
+| `find_queue(name)`, `queues()`, `get_queues_by_name(&[..])`, `get_queues_page(..)` | Read queues with their cached counts. |
 | `update_queue(name, UpdateQueueOptions)` | Change defaults; `clear_dead_letter()` and `clear_heartbeat()` unset them. |
 | `pause_queue(name)`, `resume_queue(name)` | A paused queue keeps accepting jobs, but workers do not fetch them. |
 | `delete_queued_jobs(name)` | Removes waiting jobs. |
@@ -59,7 +59,7 @@ indexes stay small, and `delete_all_jobs` can truncate instead of deleting row b
 
 ## Statistics
 
-`get_queue_stats(name, QueueStatsOptions)` returns counts per state. With
+`queue_stats(name, QueueStatsOptions)` returns counts per state. With
 `persist_queue_stats(true)` on the client, the supervisor also records history, which you can
 read raw or bucketed with latency percentiles (fractional ones such as 99.9 are accepted).
 `Queue::deltas()` exposes the created, completed and failed counts and the wait and run time

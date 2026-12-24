@@ -40,7 +40,7 @@ async fn make_garbage(boss: &pg_boss::PgBoss, schema: &str, count: usize) {
 
 async fn warnings_of(boss: &pg_boss::PgBoss, kind: WarningType) -> Vec<pg_boss::PersistedWarning> {
     let query = WarningsQuery::builder().kind(kind).build().unwrap();
-    boss.get_warnings(query).await.unwrap()
+    boss.warnings(query).await.unwrap()
 }
 
 async fn stats_settle() {

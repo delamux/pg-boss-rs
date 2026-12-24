@@ -148,7 +148,7 @@ async fn node_works_jobs_rust_sent_on_a_schema_rust_installed() {
     )
     .await;
     assert_eq!(worked, json!([{"n": 2}]));
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Completed);
     assert_eq!(
         job.output(),
@@ -197,7 +197,7 @@ async fn node_fetches_a_job_rust_postponed_without_spending_a_retry() {
     boss.stop().await.unwrap();
     let fetched = node("fetch", schema, json!({"name": "q"})).await;
     assert_eq!(fetched[0]["id"], json!(id.to_string()));
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Active);
     assert_eq!(job.job().retry_count(), 0);
 }
@@ -265,7 +265,7 @@ async fn rust_runs_a_schedule_node_created() {
     )
     .await;
     let boss = common::another_boss(schema, |builder| builder).await;
-    let schedules = boss.get_schedules(None, None, None).await.unwrap();
+    let schedules = boss.schedules(None, None, None).await.unwrap();
     assert_eq!(schedules.len(), 1);
     assert_eq!(schedules[0].timezone(), "Europe/Madrid");
     rewind_schedules(&boss).await;
@@ -323,7 +323,7 @@ async fn node_migrates_a_schema_rust_rolled_back_and_rust_works_on_it() {
     .await;
     assert!(
         common::eventually(BAM_PATIENCE, || async {
-            boss.get_bam_status()
+            boss.bam_status()
                 .await
                 .unwrap()
                 .iter()

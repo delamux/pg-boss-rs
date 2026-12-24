@@ -56,8 +56,8 @@ output (a job completed without output reads as `null`).
 
 | Method | Returns |
 |---|---|
-| `get_dependencies(name, id, after, limit)` | The jobs this job waits for. |
-| `get_dependents(name, id, after, limit)` | The jobs waiting for this job. |
+| `dependencies(name, id, after, limit)` | The jobs this job waits for. |
+| `dependents(name, id, after, limit)` | The jobs waiting for this job. |
 | `JobDetails::blocked()`, `blocking()`, `pending_dependencies()` | A job's place in its flow. |
 
 Rows of `job_dependency` whose jobs are gone are cleaned up by maintenance.

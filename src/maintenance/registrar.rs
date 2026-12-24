@@ -246,10 +246,7 @@ fn bind_columns(statement: Statement, boss: &PgBoss) -> Statement {
 
 /// One entry per `work` call.
 fn workers(boss: &PgBoss) -> Value {
-    fold_workers(
-        &boss.worker_summaries(),
-        &boss.get_wip_data(),
-    )
+    fold_workers(&boss.worker_summaries(), &boss.wip())
 }
 
 /// One entry per `work` call, folding its loops: how many there are, the jobs they hold, and
@@ -498,7 +495,7 @@ impl From<InstanceRow> for Instance {
 impl PgBoss {
     /// The pg-boss clients registered on this database, by start then id, with whether each is
     /// still live.
-    pub async fn get_instances(&self, query: InstancesQuery) -> Result<Vec<Instance>, Error> {
+    pub async fn instances(&self, query: InstancesQuery) -> Result<Vec<Instance>, Error> {
         let rows: Vec<InstanceRow> = Statement::new(plan::get_instances(self.schema()))
             .bind(query.after)
             .bind(i64::from(query.limit))

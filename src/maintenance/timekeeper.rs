@@ -87,7 +87,7 @@ async fn hold_lease(boss: &PgBoss, claim: &CronClaim) {
                 Ok(Cursor::Unchanged) => {}
                 Ok(Cursor::Lost) => {
                     if let Ok(Some(fresh)) = boss
-                        .get_schedule(schedule.name().as_str(), schedule.key())
+                        .find_schedule(schedule.name().as_str(), schedule.key())
                         .await
                     {
                         *schedule = fresh;

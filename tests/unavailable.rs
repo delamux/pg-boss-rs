@@ -52,12 +52,12 @@ async fn send(boss: &PgBoss) -> JobId {
 }
 
 async fn details(boss: &PgBoss, id: JobId) -> JobDetails {
-    boss.get_job_by_id("q", id).await.unwrap().unwrap()
+    boss.find_job("q", id).await.unwrap().unwrap()
 }
 
 async fn reaches(boss: &PgBoss, id: JobId, state: JobState) -> bool {
     common::eventually(PATIENCE, || async {
-        boss.get_job_by_id("q", id)
+        boss.find_job("q", id)
             .await
             .unwrap()
             .is_some_and(|job| job.state() == state)

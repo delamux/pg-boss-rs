@@ -29,7 +29,7 @@ async fn the_live_cache_is_recounted_only_when_stale() {
     send(&boss, 3).await;
 
     let first = boss
-        .get_queue_stats("q", QueueStatsOptions::default())
+        .queue_stats("q", QueueStatsOptions::default())
         .await
         .unwrap();
     assert_eq!(first.len(), 1);
@@ -39,7 +39,7 @@ async fn the_live_cache_is_recounted_only_when_stale() {
 
     send(&boss, 2).await;
     let cached = boss
-        .get_queue_stats("q", QueueStatsOptions::default())
+        .queue_stats("q", QueueStatsOptions::default())
         .await
         .unwrap();
     assert_eq!(
@@ -48,7 +48,7 @@ async fn the_live_cache_is_recounted_only_when_stale() {
     );
     let forced = QueueStatsOptions::builder().force(true).build().unwrap();
     assert_eq!(
-        boss.get_queue_stats("q", forced.clone()).await.unwrap()[0].queued_count,
+        boss.queue_stats("q", forced.clone()).await.unwrap()[0].queued_count,
         3
     );
 
@@ -58,11 +58,11 @@ async fn the_live_cache_is_recounted_only_when_stale() {
     )
     .await;
     assert_eq!(
-        boss.get_queue_stats("q", forced).await.unwrap()[0].queued_count,
+        boss.queue_stats("q", forced).await.unwrap()[0].queued_count,
         5
     );
     assert!(matches!(
-        boss.get_queue_stats("missing", QueueStatsOptions::default())
+        boss.queue_stats("missing", QueueStatsOptions::default())
             .await,
         Err(pg_boss::Error::QueueNotFound(_))
     ));
@@ -110,7 +110,7 @@ async fn recorded_history_carries_throughput_and_latency() {
         .percentiles([50, 50, 99])
         .build()
         .unwrap();
-    let history = boss.get_queue_stats("q", options).await.unwrap();
+    let history = boss.queue_stats("q", options).await.unwrap();
     assert_eq!(history.len(), 2);
     let newest = &history[0];
     assert_eq!(newest.created_delta, Some(3));
@@ -154,7 +154,7 @@ async fn recorded_history_carries_throughput_and_latency() {
         .bucket(StatsBucket::Seconds(86_400))
         .build()
         .unwrap();
-    let buckets = boss.get_queue_stats("q", bucketed).await.unwrap();
+    let buckets = boss.queue_stats("q", bucketed).await.unwrap();
     assert_eq!(buckets.len(), 1);
     assert_eq!(buckets[0].completed_delta, Some(2));
     assert_eq!(
@@ -169,7 +169,7 @@ async fn recorded_history_carries_throughput_and_latency() {
         .build()
         .unwrap();
     assert_eq!(
-        boss.get_queue_stats("q", points).await.unwrap().len(),
+        boss.queue_stats("q", points).await.unwrap().len(),
         1
     );
 }
@@ -244,7 +244,7 @@ async fn a_late_commit_is_trued_up_onto_the_window_that_missed_it() {
     boss.supervise().await.unwrap();
 
     let history = boss
-        .get_queue_stats("q", QueueStatsOptions::default())
+        .queue_stats("q", QueueStatsOptions::default())
         .await
         .unwrap();
     assert_eq!(history.len(), 3);

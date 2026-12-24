@@ -70,7 +70,7 @@ boss.work("render", WorkOptions::default(), move |jobs| {
 .await?;
 ```
 
-Anyone can read it while the job runs, from any process, with `get_job_by_id(..).progress()`;
+Anyone can read it while the job runs, from any process, with `find_job(..).progress()`;
 pg-boss on Node sees it in the job's `output`. What a failed attempt left in the output stays
 beside it, and completing or failing the job replaces the output, progress included. Like every
 settle command, it is fenced by the attempt: only a job still active under the attempt it was

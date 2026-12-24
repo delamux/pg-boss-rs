@@ -16,5 +16,5 @@ boss.publish("user.created", json!({ "user": 42 }), SendOptions::default()).awai
 - Each subscribed queue gets its own job, with its own retries and workers.
 - Queues deleted since they subscribed are skipped. Any other failure is reported once every
   queue was tried.
-- `unsubscribe(event, name)` removes a subscription; `get_subscriptions(event, after, limit)`
+- `unsubscribe(event, name)` removes a subscription; `subscriptions(event, after, limit)`
   lists them.

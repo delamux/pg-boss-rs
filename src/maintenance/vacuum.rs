@@ -308,7 +308,7 @@ mod tests {
             .kind(WarningType::MonitorBackoff)
             .build()
             .unwrap();
-        boss.get_warnings(query).await.unwrap().len()
+        boss.warnings(query).await.unwrap().len()
     }
 
     #[crate::rt::test]

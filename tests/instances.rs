@@ -10,7 +10,7 @@ async fn a_started_client_is_registered_until_it_stops() {
         builder.instance_name("api")
     })
     .await;
-    let instances = boss.get_instances(InstancesQuery::default()).await.unwrap();
+    let instances = boss.instances(InstancesQuery::default()).await.unwrap();
     assert_eq!(instances.len(), 1);
     let me = &instances[0];
     assert_eq!(me.id, boss.instance_id());
@@ -21,7 +21,7 @@ async fn a_started_client_is_registered_until_it_stops() {
     assert_eq!(me.crash_restarts, 0);
 
     boss.stop().await.unwrap();
-    let stopped = boss.get_instances(InstancesQuery::default()).await.unwrap();
+    let stopped = boss.instances(InstancesQuery::default()).await.unwrap();
     assert!(stopped[0].stopped_on.is_some());
     assert!(!stopped[0].live);
 }
@@ -33,7 +33,7 @@ async fn a_client_can_stay_unregistered() {
     })
     .await;
     assert!(
-        boss.get_instances(InstancesQuery::default())
+        boss.instances(InstancesQuery::default())
             .await
             .unwrap()
             .is_empty()
@@ -52,7 +52,7 @@ async fn the_heartbeat_moves_and_restores_a_pruned_row() {
     )
     .await;
     let back = common::eventually(Duration::from_secs(5), || async {
-        boss.get_instances(InstancesQuery::default())
+        boss.instances(InstancesQuery::default())
             .await
             .unwrap()
             .len()
@@ -79,10 +79,7 @@ async fn a_crashed_predecessor_counts_as_a_restart() {
         builder.instance_name("worker")
     })
     .await;
-    let instances = second
-        .get_instances(InstancesQuery::default())
-        .await
-        .unwrap();
+    let instances = second.instances(InstancesQuery::default()).await.unwrap();
     let me = instances
         .iter()
         .find(|instance| instance.id == second.instance_id())
@@ -96,11 +93,11 @@ async fn long_quiet_rows_are_deleted_and_paging_follows_start_order() {
     let boss = common::fresh_boss("obs_inst_retention").await;
     let other = common::another_boss("obs_inst_retention", |builder| builder).await;
     let page = boss
-        .get_instances(InstancesQuery::new(None, Some(1)).unwrap())
+        .instances(InstancesQuery::new(None, Some(1)).unwrap())
         .await
         .unwrap();
     let rest = boss
-        .get_instances(InstancesQuery::new(Some(page[0].id), None).unwrap())
+        .instances(InstancesQuery::new(Some(page[0].id), None).unwrap())
         .await
         .unwrap();
     assert_eq!(rest.len(), 1);
@@ -115,7 +112,7 @@ async fn long_quiet_rows_are_deleted_and_paging_follows_start_order() {
     )
     .await;
     boss.supervise().await.unwrap();
-    let left = boss.get_instances(InstancesQuery::default()).await.unwrap();
+    let left = boss.instances(InstancesQuery::default()).await.unwrap();
     assert_eq!(
         left.iter().map(|instance| instance.id).collect::<Vec<_>>(),
         vec![boss.instance_id()]
@@ -156,7 +153,7 @@ async fn a_start_that_took_retries_records_its_attempt() {
     let installer = common::another_boss(schema, |builder| builder).await;
     starting.await.unwrap().unwrap();
 
-    let instances = late.get_instances(InstancesQuery::default()).await.unwrap();
+    let instances = late.instances(InstancesQuery::default()).await.unwrap();
     let mine = instances
         .iter()
         .find(|instance| instance.id == late.instance_id())

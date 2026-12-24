@@ -94,7 +94,7 @@ tx.commit().await?; // the order and its email job land together, or neither doe
 
 `Scoped` offers `send`, `insert`, `publish`, `fetch`, `complete`, `complete_with`, `fail`,
 `cancel`, `delete_job`, `resume`, `retry`, `restore`, `touch`, `update`, `upsert`, `flow`,
-`schedule`, `unschedule`, `get_job_by_id`, `get_dependencies` and `get_dependents`, with the same
+`schedule`, `unschedule`, `find_job`, `dependencies` and `dependents`, with the same
 arguments as on `PgBoss`.
 
 Inside your transaction, as in pg-boss's `db` option:

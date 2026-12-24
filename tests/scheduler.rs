@@ -112,7 +112,7 @@ async fn an_occurrence_an_older_release_filed_is_not_sent_again() {
     boss.run_cron().await.unwrap();
 
     assert!(queued(&boss, "q").await.is_empty());
-    let schedule = boss.get_schedule("q", "").await.unwrap().unwrap();
+    let schedule = boss.find_schedule("q", "").await.unwrap().unwrap();
     assert_eq!(schedule.last_job_id(), None);
 }
 
@@ -152,12 +152,12 @@ async fn the_pass_forwards_what_an_older_release_left_on_send_it() {
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].job().data(), &json!({"x": 1}));
     assert_eq!(jobs[0].retry_limit(), 5);
-    let schedule = boss.get_schedule("q", "yearly").await.unwrap().unwrap();
+    let schedule = boss.find_schedule("q", "yearly").await.unwrap().unwrap();
     assert_eq!(
         schedule.last_job_id(),
         Some(jobs[0].job().id())
     );
-    let left = boss.get_job_by_id(SEND_IT, filed).await.unwrap().unwrap();
+    let left = boss.find_job(SEND_IT, filed).await.unwrap().unwrap();
     assert_eq!(
         left.state(),
         pg_boss::JobState::Completed
@@ -188,7 +188,7 @@ async fn a_throttled_occurrence_moves_to_the_next_slot() {
     boss.run_cron().await.unwrap();
 
     assert_eq!(queued(&boss, "q").await.len(), 2);
-    let schedule = boss.get_schedule("q", "").await.unwrap().unwrap();
+    let schedule = boss.find_schedule("q", "").await.unwrap().unwrap();
     assert!(schedule.last_job_id().is_some());
 }
 

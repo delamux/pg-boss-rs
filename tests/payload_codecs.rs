@@ -54,7 +54,7 @@ async fn boss_with_queue(schema: &str) -> (PgBoss, TypedQueue<Email>) {
 }
 
 async fn stored_data(boss: &PgBoss, id: pg_boss::JobId) -> Value {
-    boss.get_job_by_id("q", id)
+    boss.find_job("q", id)
         .await
         .unwrap()
         .unwrap()
@@ -65,7 +65,7 @@ async fn stored_data(boss: &PgBoss, id: pg_boss::JobId) -> Value {
 
 async fn settles_as(boss: &PgBoss, id: pg_boss::JobId, state: JobState) -> bool {
     common::eventually(PATIENCE, || async {
-        boss.get_job_by_id("q", id)
+        boss.find_job("q", id)
             .await
             .unwrap()
             .is_some_and(|job| job.state() == state)
@@ -155,7 +155,7 @@ async fn a_plain_payload_on_a_queue_with_a_codec_fails_without_reaching_the_hand
         .await
         .unwrap();
     assert!(settles_as(&boss, id, JobState::Failed).await);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.output().unwrap()["name"],
         "PayloadError"
@@ -179,7 +179,7 @@ async fn a_payload_from_another_codec_is_failed_by_fetch() {
             .unwrap()
             .is_empty()
     );
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Failed);
     assert_eq!(
         job.output().unwrap()["name"],

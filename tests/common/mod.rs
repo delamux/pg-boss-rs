@@ -106,10 +106,7 @@ pub async fn boss_with_queue_options(schema: &str, options: QueueOptions) -> PgB
 
 /// The state of job `id` of queue `q`, if it still exists.
 pub async fn state_of(boss: &PgBoss, id: JobId) -> Option<JobState> {
-    boss.get_job_by_id("q", id)
-        .await
-        .unwrap()
-        .map(|job| job.state())
+    boss.find_job("q", id).await.unwrap().map(|job| job.state())
 }
 
 /// Whether job `id` of queue `q` reaches `state` within ten seconds.

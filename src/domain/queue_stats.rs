@@ -102,7 +102,7 @@ impl StatsBucket {
     }
 }
 
-/// What [`crate::PgBoss::get_queue_stats`] reads.
+/// What [`crate::PgBoss::queue_stats`] reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueueStatsOptions {
     pub(crate) from: Option<Timestamp>,

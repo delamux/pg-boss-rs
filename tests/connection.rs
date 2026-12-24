@@ -58,22 +58,17 @@ async fn a_rollback_undoes_send_complete_and_schedule() {
         )
         .await
         .unwrap();
-    let seen = boss.on(&mut tx).get_job_by_id("q", sent).await.unwrap();
+    let seen = boss.on(&mut tx).find_job("q", sent).await.unwrap();
     assert!(
         seen.is_some(),
         "the transaction sees its own send"
     );
     tx.rollback().await.unwrap();
 
-    assert!(boss.get_job_by_id("q", sent).await.unwrap().is_none());
-    let job = boss.get_job_by_id("q", existing).await.unwrap().unwrap();
+    assert!(boss.find_job("q", sent).await.unwrap().is_none());
+    let job = boss.find_job("q", existing).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Active);
-    assert!(
-        boss.get_schedules(None, None, None)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(boss.schedules(None, None, None).await.unwrap().is_empty());
     boss.stop().await.unwrap();
 }
 
@@ -116,11 +111,11 @@ async fn a_commit_keeps_send_complete_and_schedule() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    assert!(boss.get_job_by_id("q", sent).await.unwrap().is_some());
-    let job = boss.get_job_by_id("q", existing).await.unwrap().unwrap();
+    assert!(boss.find_job("q", sent).await.unwrap().is_some());
+    let job = boss.find_job("q", existing).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Completed);
     assert_eq!(
-        boss.get_schedules(None, None, None).await.unwrap().len(),
+        boss.schedules(None, None, None).await.unwrap().len(),
         1
     );
     boss.stop().await.unwrap();
@@ -158,7 +153,7 @@ async fn a_fenced_complete_in_a_caller_transaction_skips_a_stale_attempt() {
     assert_eq!(current.settled, Some(vec![id]));
     tx.commit().await.unwrap();
 
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Completed);
     boss.stop().await.unwrap();
 }
@@ -183,7 +178,7 @@ async fn fetch_claims_commit_with_the_caller() {
         .unwrap();
     assert_eq!(claimed[0].id(), id);
     tx.rollback().await.unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(
         job.state(),
         JobState::Created,
@@ -201,7 +196,7 @@ async fn fetch_claims_commit_with_the_caller() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Completed);
     boss.stop().await.unwrap();
 }
@@ -266,41 +261,31 @@ async fn the_other_commands_join_the_transaction() {
         .await
         .unwrap();
     let dependencies = scoped
-        .get_dependencies("other", flow["b"], None, None)
+        .dependencies("other", flow["b"], None, None)
         .await
         .unwrap();
     assert_eq!(dependencies.len(), 1);
     assert_eq!(dependencies[0].id, flow["a"]);
     let dependents = scoped
-        .get_dependents("other", flow["a"], None, None)
+        .dependents("other", flow["a"], None, None)
         .await
         .unwrap();
     assert_eq!(dependents[0].id, flow["b"]);
     tx.rollback().await.unwrap();
 
-    let cancelled = boss.get_job_by_id("q", ids[0]).await.unwrap().unwrap();
+    let cancelled = boss.find_job("q", ids[0]).await.unwrap().unwrap();
     assert_eq!(cancelled.state(), JobState::Cancelled);
     assert_eq!(cancelled.priority(), 0);
-    let waiting = boss.get_job_by_id("q", ids[1]).await.unwrap().unwrap();
+    let waiting = boss.find_job("q", ids[1]).await.unwrap().unwrap();
     assert_eq!(waiting.state(), JobState::Created);
+    assert!(boss.find_job("q", inserted[0]).await.unwrap().is_none());
     assert!(
-        boss.get_job_by_id("q", inserted[0])
+        boss.find_job("q", upserted.jobs[0])
             .await
             .unwrap()
             .is_none()
     );
-    assert!(
-        boss.get_job_by_id("q", upserted.jobs[0])
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        boss.get_job_by_id("other", flow["a"])
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(boss.find_job("other", flow["a"]).await.unwrap().is_none());
     boss.stop().await.unwrap();
 }
 
@@ -368,7 +353,7 @@ async fn retry_and_restore_join_the_transaction() {
         1
     );
     tx.rollback().await.unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Failed);
 
     boss.retry("q", &[id]).await.unwrap();
@@ -376,7 +361,7 @@ async fn retry_and_restore_join_the_transaction() {
     let mut tx = boss.pool().begin().await.unwrap();
     boss.on(&mut tx).restore("q", &[id]).await.unwrap();
     tx.commit().await.unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Created);
     boss.stop().await.unwrap();
 }

@@ -14,7 +14,7 @@ impl PgBoss {
 
     /// The statements that would rebuild bloated job indexes (every job index with `force`), for an
     /// operator to run where this client cannot. Stale stubs of interrupted rebuilds are dropped first.
-    pub async fn get_reindex_commands(
+    pub async fn reindex_commands(
         &self,
         options: Option<ReindexOptions>,
     ) -> Result<Vec<String>, Error> {

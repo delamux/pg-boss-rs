@@ -43,7 +43,7 @@ fn quick_polling() -> WorkOptions {
 }
 
 async fn output(boss: &PgBoss, id: JobId) -> Option<Value> {
-    boss.get_job_by_id("q", id)
+    boss.find_job("q", id)
         .await
         .unwrap()
         .unwrap()

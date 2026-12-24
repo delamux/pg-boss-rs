@@ -115,7 +115,7 @@ pub struct BamStatusSummary {
     pub last_created_on: Timestamp,
 }
 
-/// Which BAM commands [`crate::PgBoss::get_bam_entries`] lists: at most `limit`, after the one
+/// Which BAM commands [`crate::PgBoss::bam_entries`] lists: at most `limit`, after the one
 /// with id `after`, the last one of the previous page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BamEntriesQuery {

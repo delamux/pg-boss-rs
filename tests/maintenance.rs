@@ -64,15 +64,11 @@ async fn dependency_rows_of_deleted_jobs_are_cleaned_up() {
         .unwrap();
     let (parent, child) = (ids["a"], ids["out"]);
 
-    let details = boss.get_job_by_id("render", child).await.unwrap().unwrap();
+    let details = boss.find_job("render", child).await.unwrap().unwrap();
     assert!(details.blocked());
     assert!(!details.blocking());
     assert_eq!(details.pending_dependencies(), 2);
-    let source = boss
-        .get_job_by_id("extract", parent)
-        .await
-        .unwrap()
-        .unwrap();
+    let source = boss.find_job("extract", parent).await.unwrap().unwrap();
     assert!(source.blocking());
     assert!(!source.blocked());
 
@@ -94,12 +90,7 @@ async fn dependency_rows_of_deleted_jobs_are_cleaned_up() {
     assert_eq!(scalar(&boss, rows_of(parent)).await, 1);
 
     boss.supervise().await.unwrap();
-    assert!(
-        boss.get_job_by_id("extract", parent)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(boss.find_job("extract", parent).await.unwrap().is_none());
     assert_eq!(scalar(&boss, rows_of(parent)).await, 0);
     assert_eq!(
         scalar(&boss, rows_of(ids["b"])).await,
@@ -123,7 +114,7 @@ async fn every_maintenance_statement_is_timed() {
         .kind(WarningType::SlowQuery)
         .build()
         .unwrap();
-    let warnings = boss.get_warnings(slow).await.unwrap();
+    let warnings = boss.warnings(slow).await.unwrap();
     assert!(!warnings.is_empty());
     let data = warnings[0].data.as_ref().unwrap();
     assert!(data["elapsed"].is_number());
@@ -147,8 +138,8 @@ async fn a_pass_can_cover_one_queue() {
         .build()
         .unwrap();
     boss.supervise_with(one).await.unwrap();
-    assert!(boss.get_job_by_id("swept", swept).await.unwrap().is_none());
-    assert!(boss.get_job_by_id("kept", kept).await.unwrap().is_some());
+    assert!(boss.find_job("swept", swept).await.unwrap().is_none());
+    assert!(boss.find_job("kept", kept).await.unwrap().is_some());
 
     let missing = SuperviseOptions::builder()
         .queue("nowhere")
@@ -198,7 +189,7 @@ async fn an_index_too_large_to_rebuild_is_reported_as_bloated() {
         .kind(WarningType::IndexBloat)
         .build()
         .unwrap();
-    let warnings = boss.get_warnings(bloat).await.unwrap();
+    let warnings = boss.warnings(bloat).await.unwrap();
     let common_i1 = warnings
         .iter()
         .find(|warning| warning.data.as_ref().unwrap()["name"] == "job_common_i1")
@@ -225,7 +216,7 @@ async fn deleting_all_jobs_of_a_partitioned_queue_truncates_its_table() {
     send(&boss, "shared").await;
     send(&boss, "shared").await;
     boss.supervise().await.unwrap();
-    let before = boss.get_queue("own").await.unwrap().unwrap();
+    let before = boss.find_queue("own").await.unwrap().unwrap();
     assert_eq!(before.counts().queued, 1);
     assert_ne!(before.table(), "job_common");
 
@@ -233,8 +224,8 @@ async fn deleting_all_jobs_of_a_partitioned_queue_truncates_its_table() {
         boss.delete_all_jobs("own").await.unwrap(),
         None
     );
-    assert!(boss.get_job_by_id("own", own).await.unwrap().is_none());
-    let after = boss.get_queue("own").await.unwrap().unwrap();
+    assert!(boss.find_job("own", own).await.unwrap().is_none());
+    let after = boss.find_queue("own").await.unwrap().unwrap();
     assert_eq!(after.counts().queued, 0);
     assert_eq!(after.counts().total, 0);
 
@@ -260,10 +251,10 @@ async fn deleting_every_job_zeroes_every_queue() {
     boss.supervise().await.unwrap();
 
     boss.delete_every_job().await.unwrap();
-    assert!(boss.get_job_by_id("a", a).await.unwrap().is_none());
-    assert!(boss.get_job_by_id("b", b).await.unwrap().is_none());
+    assert!(boss.find_job("a", a).await.unwrap().is_none());
+    assert!(boss.find_job("b", b).await.unwrap().is_none());
     for name in ["a", "b"] {
-        let counts = boss.get_queue(name).await.unwrap().unwrap().counts();
+        let counts = boss.find_queue(name).await.unwrap().unwrap().counts();
         assert_eq!(
             (counts.queued, counts.total),
             (0, 0),
@@ -288,7 +279,7 @@ async fn queues_report_their_singletons_and_throughput() {
             .unwrap(),
     )
     .await;
-    let fresh = boss.get_queue("q").await.unwrap().unwrap();
+    let fresh = boss.find_queue("q").await.unwrap().unwrap();
     assert_eq!(fresh.singletons_active(), None);
     assert_eq!(fresh.deltas().seconds, None);
     assert_eq!(fresh.table(), "job_common");
@@ -302,7 +293,7 @@ async fn queues_report_their_singletons_and_throughput() {
     .unwrap();
     boss.fetch("q", FetchOptions::default()).await.unwrap();
     boss.supervise().await.unwrap();
-    let counted = boss.get_queue("q").await.unwrap().unwrap();
+    let counted = boss.find_queue("q").await.unwrap().unwrap();
     assert_eq!(
         counted.singletons_active(),
         Some(&["k".to_string()][..])
@@ -332,7 +323,7 @@ async fn the_registry_records_workers_metrics_and_config() {
     let me = |boss: &PgBoss| {
         let boss = boss.clone();
         async move {
-            boss.get_instances(InstancesQuery::default())
+            boss.instances(InstancesQuery::default())
                 .await
                 .unwrap()
                 .into_iter()
@@ -388,7 +379,7 @@ async fn a_predecessor_still_live_is_counted_once_it_goes_quiet() {
     })
     .await;
     let restarts = |boss: PgBoss| async move {
-        boss.get_instances(InstancesQuery::default())
+        boss.instances(InstancesQuery::default())
             .await
             .unwrap()
             .into_iter()

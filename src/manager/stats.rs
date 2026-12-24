@@ -146,7 +146,7 @@ impl From<WarningRow> for PersistedWarning {
 impl PgBoss {
     /// A queue's counts. With `persist_queue_stats` on, its recorded history, newest first, raw or
     /// bucketed; otherwise one reading of the live cache, recounted when it is stale.
-    pub async fn get_queue_stats(
+    pub async fn queue_stats(
         &self,
         name: &str,
         options: QueueStatsOptions,
@@ -236,7 +236,7 @@ impl PgBoss {
     }
 
     /// Persisted warnings, newest first.
-    pub async fn get_warnings(&self, query: WarningsQuery) -> Result<Vec<PersistedWarning>, Error> {
+    pub async fn warnings(&self, query: WarningsQuery) -> Result<Vec<PersistedWarning>, Error> {
         let rows: Vec<WarningRow> = Statement::new(warnings::get_warnings(self.schema()))
             .bind(query.kind.as_ref().map(WarningType::as_str))
             .bind(i64::from(query.limit))

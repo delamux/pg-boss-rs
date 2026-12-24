@@ -72,8 +72,8 @@ with Node pg-boss releases older than 12.40.
 
 | Method | Does |
 |---|---|
-| `get_schedules(name, after, limit)` | Lists schedules, optionally for one queue. |
-| `get_schedule(name, key)` | Reads one. |
+| `schedules(name, after, limit)` | Lists schedules, optionally for one queue. |
+| `find_schedule(name, key)` | Reads one. |
 | `unschedule(name, key)` | Removes one. |
 | `preview_schedule(cron, timezone, from, count)` | The next occurrences, without the database. |
 

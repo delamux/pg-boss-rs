@@ -28,7 +28,7 @@ pub(crate) fn get_dependencies(schema: &SchemaName) -> String {
     )
 }
 
-/// Like [`get_dependencies`], with the output of each parent that still exists.
+/// Like [`dependencies`], with the output of each parent that still exists.
 pub(crate) fn get_dependency_outputs(schema: &SchemaName) -> String {
     format!(
         "SELECT d.parent_name, d.parent_id, j.output

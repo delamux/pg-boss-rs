@@ -43,7 +43,7 @@ async fn reports_work_in_progress_and_the_stop() {
     assert!(busy.last_job_started_on.is_some());
 
     common::eventually(Duration::from_secs(5), || async {
-        boss.get_wip_data()
+        boss.wip()
             .iter()
             .all(|entry| entry.count == 0 && entry.last_job_duration.is_some())
     })
@@ -54,7 +54,7 @@ async fn reports_work_in_progress_and_the_stop() {
         *event == Event::Stopped
     })
     .await;
-    assert!(boss.get_wip_data().is_empty());
+    assert!(boss.wip().is_empty());
 }
 
 #[tokio::test]

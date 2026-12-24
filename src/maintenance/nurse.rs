@@ -385,7 +385,7 @@ async fn warn_bloat(
                 }
             });
         let message = format!(
-            "Warning: index \"{}\" is bloated ({} MB across {} pages for ~{} live entries) and was not rebuilt: {reason}. See get_reindex_commands()",
+            "Warning: index \"{}\" is bloated ({} MB across {} pages for ~{} live entries) and was not rebuilt: {reason}. See reindex_commands()",
             index.name,
             (index.bytes as f64 / 1024.0 / 1024.0).round(),
             index.pages,

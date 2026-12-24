@@ -77,7 +77,7 @@ async fn settles_each_job_on_its_own() {
 
     let job = |id: JobId| {
         let boss = boss.clone();
-        async move { boss.get_job_by_id("q", id).await.unwrap().unwrap() }
+        async move { boss.find_job("q", id).await.unwrap().unwrap() }
     };
     let completed = job(ids[0]).await;
     assert_eq!(completed.state(), JobState::Completed);

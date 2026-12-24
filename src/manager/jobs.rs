@@ -192,7 +192,7 @@ impl PgBoss {
         // A spy records each job from what was sent, matched by id: skipped conflicts shift the
         // returned ids out of line with the jobs, and reading the jobs back could find a woken
         // worker already holding one. So every job gets its id here, as the database would.
-        let watched = self.spy(&name).is_some();
+        let watched = self.watching_spy(&name).is_some();
         let jobs: Vec<(Option<Value>, SendOptions)> = if watched {
             jobs.into_iter()
                 .map(|(data, mut options)| {
@@ -513,11 +513,11 @@ impl PgBoss {
     }
 
     /// Returns a job with every stored field, if it exists.
-    pub async fn get_job_by_id(&self, name: &str, id: JobId) -> Result<Option<JobDetails>, Error> {
-        self.get_job_by_id_on(&mut self.pool(), name, id).await
+    pub async fn find_job(&self, name: &str, id: JobId) -> Result<Option<JobDetails>, Error> {
+        self.find_job_on(&mut self.pool(), name, id).await
     }
 
-    pub(crate) async fn get_job_by_id_on(
+    pub(crate) async fn find_job_on(
         &self,
         db: &mut impl Db,
         name: &str,

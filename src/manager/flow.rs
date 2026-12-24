@@ -159,7 +159,7 @@ impl PgBoss {
     }
 
     /// The jobs a job waits for, ordered by queue then id.
-    pub async fn get_dependencies(
+    pub async fn dependencies(
         &self,
         name: &str,
         id: JobId,
@@ -208,7 +208,7 @@ impl PgBoss {
     }
 
     /// The jobs that wait for a job, ordered by queue then id.
-    pub async fn get_dependents(
+    pub async fn dependents(
         &self,
         name: &str,
         id: JobId,
@@ -231,7 +231,7 @@ impl PgBoss {
     pub async fn resolve_flow(&self) -> Result<u64, Error> {
         let _running = self.activity().enter(crate::activity::Pass::Flow);
         let mut by_table: BTreeMap<String, Vec<QueueName>> = BTreeMap::new();
-        for queue in self.get_queues().await? {
+        for queue in self.queues().await? {
             by_table
                 .entry(queue.table().to_string())
                 .or_default()

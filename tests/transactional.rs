@@ -63,7 +63,7 @@ async fn commits_the_handler_writes_with_the_completion() {
         .unwrap();
     boss.stop().await.unwrap();
     assert_eq!(ledger(schema).await, vec!["paid"]);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Completed);
     assert_eq!(
         job.output(),
@@ -102,7 +102,7 @@ async fn an_error_rolls_the_writes_back_and_fails_the_job() {
     boss.stop().await.unwrap();
     assert_eq!(result.failed, 1);
     assert!(ledger(schema).await.is_empty());
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Failed);
     assert_eq!(
         job.output().unwrap()["message"],
@@ -140,7 +140,7 @@ async fn a_claim_lost_before_completion_rolls_the_writes_back() {
     .unwrap();
 
     let cancelled = common::eventually(Duration::from_secs(5), || async {
-        boss.get_job_by_id("q", id)
+        boss.find_job("q", id)
             .await
             .unwrap()
             .is_some_and(|job| job.state() == JobState::Cancelled)
@@ -202,7 +202,7 @@ async fn a_job_the_handler_completes_itself_keeps_its_output() {
     boss.stop().await.unwrap();
     assert_eq!(result.failed, 0);
     assert_eq!(ledger(schema).await, vec!["self"]);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Completed);
     assert_eq!(
         job.output(),
@@ -246,7 +246,7 @@ async fn a_job_the_handler_fails_itself_stays_failed_and_the_writes_commit() {
         .unwrap();
     boss.stop().await.unwrap();
     assert_eq!(ledger(schema).await, vec!["failed"]);
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Failed);
     assert_eq!(
         job.output(),
@@ -287,7 +287,7 @@ async fn a_job_the_handler_cancels_or_deletes_itself_is_left_alone() {
     let mut states = Vec::new();
     for id in &ids {
         states.push(
-            boss.get_job_by_id("q", *id)
+            boss.find_job("q", *id)
                 .await
                 .unwrap()
                 .map(|job| job.state()),
@@ -339,7 +339,7 @@ async fn a_handler_settling_part_of_its_batch_first_still_commits() {
     assert_eq!(ledger(schema).await, vec!["partial"]);
     let mut states = Vec::new();
     for id in &ids {
-        states.push(boss.get_job_by_id("q", *id).await.unwrap().unwrap().state());
+        states.push(boss.find_job("q", *id).await.unwrap().unwrap().state());
     }
     states.sort_by_key(|state| state.to_string());
     assert_eq!(
@@ -381,7 +381,7 @@ async fn a_handler_settling_with_its_own_sql_is_rolled_back() {
     boss.stop().await.unwrap();
     assert_eq!(result.failed, 1);
     assert!(ledger(schema).await.is_empty());
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Failed);
     assert!(
         job.output().unwrap()["message"]
@@ -462,7 +462,7 @@ async fn a_stale_handler_settling_its_job_by_id_leaves_the_newer_attempt_alone()
     release.notify_one();
 
     let rolled_back = common::eventually(Duration::from_secs(5), || async {
-        boss.get_job_by_id("q", id)
+        boss.find_job("q", id)
             .await
             .unwrap()
             .is_some_and(|job| job.job().retry_count() == 1 && job.state() == JobState::Active)
@@ -477,7 +477,7 @@ async fn a_stale_handler_settling_its_job_by_id_leaves_the_newer_attempt_alone()
         0
     );
     assert!(ledger(schema).await.is_empty());
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Active);
     assert_ne!(
         job.output(),

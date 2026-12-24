@@ -35,7 +35,7 @@ impl PgBoss {
 
     /// Lists subscriptions ordered by event then queue, optionally for one event and a page after
     /// an `(event, queue)` pair.
-    pub async fn get_subscriptions(
+    pub async fn subscriptions(
         &self,
         event: Option<&str>,
         after: Option<(&str, &str)>,

@@ -43,7 +43,7 @@ Every builder option is listed in the [Configuration reference](../operations/co
 | `schema()` | The schema name. |
 | `pool()` | The underlying `PgPool`, for your own queries. |
 | `events()` | An `EventStream` of [events](../operations/observability.md). |
-| `get_wip_data()` | What each worker loop is doing. |
+| `wip()` | What each worker loop is doing. |
 | `is_installed()`, `schema_version()` | Whether the schema exists, and its version. |
 | `is_maintaining()`, `is_timekeeping()`, `is_resolving_flow()`, `is_bam_working()`, `is_checking_skew()` | Whether a background pass is running right now. |
 

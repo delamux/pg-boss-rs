@@ -33,7 +33,7 @@ async fn updates_a_waiting_job_by_id() {
         boss.update("q", JobTarget::Id(id), changes).await.unwrap(),
         vec![id]
     );
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.job().data(), &json!({"v": 2}));
     assert_eq!(job.priority(), 9);
     assert_eq!(job.retry_limit(), 5);
@@ -87,7 +87,7 @@ async fn moving_the_start_moves_the_retention_window() {
         .await
         .unwrap()
         .unwrap();
-    let before = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let before = boss.find_job("q", id).await.unwrap().unwrap();
     let window = before.keep_until().duration_since(before.start_after());
     let changes = JobUpdate::builder()
         .start_after(StartAfter::Delay(Duration::from_secs(
@@ -96,7 +96,7 @@ async fn moving_the_start_moves_the_retention_window() {
         .build()
         .unwrap();
     boss.update("q", JobTarget::Id(id), changes).await.unwrap();
-    let after = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let after = boss.find_job("q", id).await.unwrap().unwrap();
     assert!(after.start_after() > before.start_after());
     assert_eq!(
         after.keep_until().duration_since(after.start_after()),
@@ -122,11 +122,7 @@ async fn upsert_inserts_then_updates() {
         (0, 1)
     );
     assert_eq!(second.jobs, first.jobs);
-    let job = boss
-        .get_job_by_id("q", first.jobs[0])
-        .await
-        .unwrap()
-        .unwrap();
+    let job = boss.find_job("q", first.jobs[0]).await.unwrap().unwrap();
     assert_eq!(job.singleton_key(), Some("k"));
 }
 
@@ -140,7 +136,7 @@ async fn restore_returns_a_fetched_job_to_the_queue() {
         .unwrap();
     boss.fetch("q", FetchOptions::default()).await.unwrap();
     boss.restore("q", &[id]).await.unwrap();
-    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let job = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(job.state(), JobState::Created);
     assert_eq!(job.started_on(), None);
     let again = boss.fetch("q", FetchOptions::default()).await.unwrap();

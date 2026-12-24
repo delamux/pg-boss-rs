@@ -28,7 +28,7 @@ boss.supervise_with(SuperviseOptions::builder()
 ## Warnings
 
 Warnings arrive as [`Event::Warning`](observability.md) and, with `persist_warnings(true)`, are
-stored and readable with `get_warnings(WarningsQuery)`.
+stored and readable with `warnings(WarningsQuery)`.
 
 | Kind | Raised when |
 |---|---|
@@ -53,7 +53,7 @@ stored and readable with `get_warnings(WarningsQuery)`.
 | Method | Does |
 |---|---|
 | `reindex(ReindexOptions)` | Runs one index maintenance pass now; `force(true)` rebuilds every job index. |
-| `get_reindex_commands(options)` | The `REINDEX … CONCURRENTLY` statements, for an operator to run elsewhere. |
+| `reindex_commands(options)` | The `REINDEX … CONCURRENTLY` statements, for an operator to run elsewhere. |
 | `detect_schema_drift()` | Compares the schema with the shape pg-boss expects. |
 
 `ReindexOptions` thresholds: `min_pages` (128), `max_entries_per_page` (5), `min_size_ratio` (4),
@@ -64,4 +64,4 @@ stored and readable with `get_warnings(WarningsQuery)`.
 With `register_instance(true)`, each client heartbeats a row in `instance` with its name, its
 workers (queue, batch size, concurrency, options), process metrics read from `/proc` and cgroups
 (CPU, CPU limit, throttling, RSS, memory limit), its configuration and how many crash restarts
-it went through. Read it with `get_instances(InstancesQuery)`.
+it went through. Read it with `instances(InstancesQuery)`.

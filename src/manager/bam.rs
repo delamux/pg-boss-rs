@@ -61,7 +61,7 @@ fn parse_status(status: &str) -> Result<BamStatus, Error> {
 
 impl PgBoss {
     /// How many index builds left by migrations are in each status.
-    pub async fn get_bam_status(&self) -> Result<Vec<BamStatusSummary>, Error> {
+    pub async fn bam_status(&self) -> Result<Vec<BamStatusSummary>, Error> {
         let rows: Vec<(String, i32, Timestamp)> =
             Statement::new(plan::status_summary(self.schema()))
                 .fetch_all(&mut self.pool())
@@ -78,7 +78,7 @@ impl PgBoss {
     }
 
     /// The index builds left by migrations, by version and then the order they were enqueued in.
-    pub async fn get_bam_entries(&self, query: BamEntriesQuery) -> Result<Vec<BamEntry>, Error> {
+    pub async fn bam_entries(&self, query: BamEntriesQuery) -> Result<Vec<BamEntry>, Error> {
         let limit = i64::from(query.limit);
         let after = query.after;
         let select = Statement::new(plan::entries(

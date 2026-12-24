@@ -12,7 +12,7 @@ fn defaults() -> QueueOptions {
 async fn creates_a_queue_with_upstream_defaults() {
     let boss = common::fresh_boss("queue_create").await;
     boss.create_queue("emails", defaults()).await.unwrap();
-    let queue = boss.get_queue("emails").await.unwrap().unwrap();
+    let queue = boss.find_queue("emails").await.unwrap().unwrap();
     assert_eq!(queue.name().as_str(), "emails");
     assert_eq!(queue.policy(), QueuePolicy::Standard);
     assert_eq!(queue.retry_limit(), 2);
@@ -43,7 +43,7 @@ async fn creating_an_existing_queue_keeps_the_first_one() {
     boss.create_queue("emails", first).await.unwrap();
     boss.create_queue("emails", defaults()).await.unwrap();
     assert_eq!(
-        boss.get_queue("emails")
+        boss.find_queue("emails")
             .await
             .unwrap()
             .unwrap()
@@ -65,7 +65,7 @@ async fn rejects_invalid_queue_names() {
 #[tokio::test]
 async fn missing_queue_reads_as_none() {
     let boss = common::fresh_boss("queue_missing").await;
-    assert!(boss.get_queue("nope").await.unwrap().is_none());
+    assert!(boss.find_queue("nope").await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -75,7 +75,7 @@ async fn lists_queues_sorted_by_name_and_pages_them() {
         boss.create_queue(name, defaults()).await.unwrap();
     }
     let names: Vec<String> = boss
-        .get_queues()
+        .queues()
         .await
         .unwrap()
         .iter()
@@ -106,7 +106,7 @@ async fn updates_queue_settings() {
         .build()
         .unwrap();
     boss.update_queue("emails", changes).await.unwrap();
-    let queue = boss.get_queue("emails").await.unwrap().unwrap();
+    let queue = boss.find_queue("emails").await.unwrap().unwrap();
     assert_eq!(queue.retry_limit(), 9);
     assert_eq!(
         queue.retry_delay(),
@@ -152,7 +152,7 @@ async fn clears_the_dead_letter_and_heartbeat_but_keeps_them_otherwise() {
         .build()
         .unwrap();
     boss.update_queue("emails", unrelated).await.unwrap();
-    let kept = boss.get_queue("emails").await.unwrap().unwrap();
+    let kept = boss.find_queue("emails").await.unwrap().unwrap();
     assert!(kept.dead_letter().is_some());
     assert!(kept.heartbeat().is_some());
     let clear = UpdateQueueOptions::builder()
@@ -161,7 +161,7 @@ async fn clears_the_dead_letter_and_heartbeat_but_keeps_them_otherwise() {
         .build()
         .unwrap();
     boss.update_queue("emails", clear).await.unwrap();
-    let cleared = boss.get_queue("emails").await.unwrap().unwrap();
+    let cleared = boss.find_queue("emails").await.unwrap().unwrap();
     assert_eq!(cleared.dead_letter(), None);
     assert_eq!(cleared.heartbeat(), None);
 }
@@ -201,9 +201,9 @@ async fn deletes_and_recreates_a_queue() {
     let boss = common::fresh_boss("queue_delete_recreate").await;
     boss.create_queue("emails", defaults()).await.unwrap();
     boss.delete_queue("emails").await.unwrap();
-    assert!(boss.get_queue("emails").await.unwrap().is_none());
+    assert!(boss.find_queue("emails").await.unwrap().is_none());
     boss.create_queue("emails", defaults()).await.unwrap();
-    assert!(boss.get_queue("emails").await.unwrap().is_some());
+    assert!(boss.find_queue("emails").await.unwrap().is_some());
 }
 
 #[tokio::test]
@@ -215,7 +215,13 @@ async fn deletes_a_partitioned_queue_with_its_table() {
         .build()
         .unwrap();
     boss.create_queue("emails", options).await.unwrap();
-    assert!(boss.get_queue("emails").await.unwrap().unwrap().partition());
+    assert!(
+        boss.find_queue("emails")
+            .await
+            .unwrap()
+            .unwrap()
+            .partition()
+    );
     assert_eq!(partition_tables(&boss).await, 1);
     boss.delete_queue("emails").await.unwrap();
     assert_eq!(partition_tables(&boss).await, 0);
@@ -247,9 +253,22 @@ async fn pauses_and_resumes_a_queue() {
     let boss = common::fresh_boss("queue_pause").await;
     boss.create_queue("emails", defaults()).await.unwrap();
     boss.pause_queue("emails").await.unwrap();
-    assert!(boss.get_queue("emails").await.unwrap().unwrap().is_paused());
+    assert!(
+        boss.find_queue("emails")
+            .await
+            .unwrap()
+            .unwrap()
+            .is_paused()
+    );
     boss.resume_queue("emails").await.unwrap();
-    assert!(!boss.get_queue("emails").await.unwrap().unwrap().is_paused());
+    assert!(
+        !boss
+            .find_queue("emails")
+            .await
+            .unwrap()
+            .unwrap()
+            .is_paused()
+    );
     assert!(matches!(
         boss.pause_queue("nope").await,
         Err(Error::QueueNotFound(_))

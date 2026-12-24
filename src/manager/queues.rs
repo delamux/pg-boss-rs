@@ -50,13 +50,13 @@ impl PgBoss {
     }
 
     /// Returns the queue with this name, if it exists.
-    pub async fn get_queue(&self, name: &str) -> Result<Option<Queue>, Error> {
+    pub async fn find_queue(&self, name: &str) -> Result<Option<Queue>, Error> {
         let name = QueueName::try_from(name)?;
-        self.find_queue(&name).await
+        self.queue_named(&name).await
     }
 
     /// Returns every queue, ordered by name.
-    pub async fn get_queues(&self) -> Result<Vec<Queue>, Error> {
+    pub async fn queues(&self) -> Result<Vec<Queue>, Error> {
         self.query_queues(QueueFilter::default()).await
     }
 
@@ -130,7 +130,7 @@ impl PgBoss {
     /// Deletes a queue and its jobs. Does nothing when the queue does not exist.
     pub async fn delete_queue(&self, name: &str) -> Result<(), Error> {
         let name = QueueName::try_from(name)?;
-        let Some(queue) = self.find_queue(&name).await? else {
+        let Some(queue) = self.queue_named(&name).await? else {
             return Ok(());
         };
         if !queue.partition() {
@@ -201,7 +201,7 @@ impl PgBoss {
             return Ok(queue);
         }
         let queue = self
-            .find_queue(name)
+            .queue_named(name)
             .await?
             .ok_or_else(|| Error::QueueNotFound(name.to_string()))?;
         self.cache_queue(queue.clone());
@@ -209,7 +209,7 @@ impl PgBoss {
     }
 
     pub(crate) async fn reload_queue_cache(&self, name: &QueueName) -> Result<(), Error> {
-        match self.find_queue(name).await? {
+        match self.queue_named(name).await? {
             Some(queue) => self.cache_queue(queue),
             None => self.evict_queue_cache(name),
         }
@@ -217,13 +217,13 @@ impl PgBoss {
     }
 
     pub(crate) async fn refresh_queue_cache(&self) -> Result<(), Error> {
-        let queues = self.get_queues().await?;
+        let queues = self.queues().await?;
         self.telemetry().observe_queues(&queues);
         self.replace_queue_cache(queues);
         Ok(())
     }
 
-    async fn find_queue(&self, name: &QueueName) -> Result<Option<Queue>, Error> {
+    async fn queue_named(&self, name: &QueueName) -> Result<Option<Queue>, Error> {
         let mut queues = self
             .query_queues(QueueFilter {
                 names: Some(vec![name.to_string()]),

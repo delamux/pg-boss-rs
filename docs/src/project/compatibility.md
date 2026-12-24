@@ -20,7 +20,7 @@ and a schema Node migrated being worked by Rust.
 
 ## Naming
 
-The API follows Rust conventions: `snake_case` methods (`send_after`, `get_queue_stats`),
+The API follows Rust conventions: `snake_case` methods (`send_after`, `queue_stats`),
 builders for options, `Option` for anything nullable, `Duration` for intervals, and enums where
 pg-boss uses strings (`QueuePolicy`, `JobState`, `Backoff`).
 

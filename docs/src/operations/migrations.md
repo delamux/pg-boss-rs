@@ -13,7 +13,7 @@ Every migration from schema 25 (pg-boss 9) up to 49 is supported, and every roll
 Some migrations need new indexes on the job table. Building them inside the migration would lock
 busy tables, so — like pg-boss — they are recorded as *BAM* commands and built afterwards with
 `CREATE INDEX CONCURRENTLY` by a background task (`bam(true)`, every `bam_interval`, at least
-10 s). Follow them with `Event::Bam`, `get_bam_status()` and `get_bam_entries(..)`.
+10 s). Follow them with `Event::Bam`, `bam_status()` and `bam_entries(..)`.
 
 ## The CLI
 

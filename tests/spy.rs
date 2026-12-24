@@ -20,13 +20,13 @@ async fn spied(schema: &str) -> pg_boss::PgBoss {
 #[tokio::test]
 async fn spies_need_enabling() {
     let boss = common::fresh_boss("spy_off").await;
-    assert!(boss.get_spy("q").is_err());
+    assert!(boss.spy("q").is_err());
 }
 
 #[tokio::test]
 async fn a_spy_follows_a_job_from_send_to_completion() {
     let boss = spied("spy_complete").await;
-    let spy = boss.get_spy("q").unwrap();
+    let spy = boss.spy("q").unwrap();
     boss.work("q", WorkOptions::default(), |_| async {
         Ok(json!({"done": true}))
     })
@@ -63,7 +63,7 @@ async fn a_spy_follows_a_job_from_send_to_completion() {
 #[tokio::test]
 async fn a_spy_sees_failure_only_once_retries_are_spent() {
     let boss = spied("spy_fail").await;
-    let spy = boss.get_spy("q").unwrap();
+    let spy = boss.spy("q").unwrap();
     boss.work("q", WorkOptions::default(), |_| async {
         Err::<Value, _>("boom".into())
     })
@@ -84,7 +84,7 @@ async fn a_spy_sees_failure_only_once_retries_are_spent() {
         failed.output.unwrap()["message"],
         "boom"
     );
-    let details = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    let details = boss.find_job("q", id).await.unwrap().unwrap();
     assert_eq!(details.job().retry_count(), 1);
     boss.stop().await.unwrap();
 }
@@ -92,7 +92,7 @@ async fn a_spy_sees_failure_only_once_retries_are_spent() {
 #[tokio::test]
 async fn a_spy_records_inserted_jobs_as_created_from_what_was_sent() {
     let boss = spied("spy_insert").await;
-    let spy = boss.get_spy("q").unwrap();
+    let spy = boss.spy("q").unwrap();
     let taken = pg_boss::JobId::random();
     boss.send(
         "q",

@@ -110,7 +110,7 @@ impl PgBoss {
 
     /// Lists schedules ordered by queue then key, optionally for one queue and a page after a
     /// `(queue, key)` pair.
-    pub async fn get_schedules(
+    pub async fn schedules(
         &self,
         name: Option<&str>,
         after: Option<(&str, &str)>,
@@ -120,7 +120,7 @@ impl PgBoss {
     }
 
     /// Returns a queue's schedule with this key, if there is one.
-    pub async fn get_schedule(&self, name: &str, key: &str) -> Result<Option<Schedule>, Error> {
+    pub async fn find_schedule(&self, name: &str, key: &str) -> Result<Option<Schedule>, Error> {
         Ok(self
             .query_schedules(Some(name), Some(key), None, Some(1))
             .await?

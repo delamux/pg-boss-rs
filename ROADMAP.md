@@ -138,6 +138,8 @@ current API, so none of them needs a breaking release.
   a `PayloadCodec` trait with AES-256-GCM (key rotation by key id) and zstd behind the
   `codec-aes-gcm` and `codec-zstd` features; the payload is stored as a jsonb envelope, so no
   schema change
+- [x] Unavailable services: `Unavailable::new(error).retry_after(delay)` puts jobs back to wait
+  for a service without spending a retry, bounded by their retention (not in pg-boss)
 - [ ] Circuit breaker per queue: pause a queue while its failure rate is over a threshold
 - [x] Permanent errors: a handler returns `Err(Permanent::new(..).into())` to fail without spending
   retries

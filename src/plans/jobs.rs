@@ -418,6 +418,24 @@ pub(crate) fn fail_jobs(schema: &SchemaName, table: &str, fenced: bool) -> Strin
     format!("WITH {body} {SETTLED_COUNT_AND_IDS}")
 }
 
+/// `$1` queue, `$2` ids, `$3` output, `$4` attempts, `$5` delay in seconds or NULL. Puts jobs
+/// still active under the attempt given back to wait for a service, without spending a retry.
+/// Returns `count` and `ids`.
+pub(crate) fn postpone_jobs(schema: &SchemaName, table: &str) -> String {
+    let predicate = format!(
+        "name = $1 AND id = ANY($2::uuid[]) {}",
+        attempt_fence(4)
+    );
+    let body = fail_body(
+        schema,
+        table,
+        &predicate,
+        "$3::jsonb",
+        FailMode::Postpone,
+    );
+    format!("WITH {body} {SETTLED_COUNT_AND_IDS}")
+}
+
 /// The per-job input of the `*_with_outputs` statements: the attempt each job was fetched at.
 const OUTPUTS_INPUT: &str = "outputs AS (
       SELECT * FROM jsonb_to_recordset($2::text::jsonb) AS x (id uuid, retry_count int, output jsonb)
@@ -466,7 +484,14 @@ pub(crate) enum FailMode {
     Retry,
     /// Fail at once and dead-letter, whatever retries remain.
     Terminal,
+    /// Wait for a service without spending a retry: back to retry with `started_on` cleared, so
+    /// the next fetch does not count an attempt, after the delay in `$5` (seconds, or NULL for
+    /// the queue's retry delay), keeping the expiry the job was sent with.
+    Postpone,
 }
+
+/// The parameter of a postponing statement that holds its delay in seconds, or NULL.
+const POSTPONE_DELAY: &str = "$5::float8";
 
 /// The CTEs that fail the jobs matching `predicate`, ending with `results`. `output` is an
 /// expression over the deleted row.
@@ -478,13 +503,38 @@ pub(crate) fn fail_body(
     mode: FailMode,
 ) -> String {
     let carried = CARRIED_COLUMNS.join(", ");
-    let (can_retry, keeps_start) = match mode {
+    let shifted_expiry = "r.next_start_after + (keep_until - start_after)";
+    let (can_retry, keeps_start, started_on, expiry) = match mode {
         FailMode::Retry => (
             "retry_count < retry_limit",
             "retry_count = retry_limit",
+            "started_on",
+            shifted_expiry,
         ),
-        FailMode::Terminal => ("false", "true"),
+        FailMode::Terminal => (
+            "false",
+            "true",
+            "started_on",
+            shifted_expiry,
+        ),
+        FailMode::Postpone => ("true", "false", "NULL", "keep_until"),
     };
+    let asked_delay = if mode == FailMode::Postpone {
+        format!(
+            "WHEN {POSTPONE_DELAY} IS NOT NULL THEN {schema}.job_now() + {POSTPONE_DELAY} * interval '1s'"
+        )
+    } else {
+        String::new()
+    };
+    let retried_columns = CARRIED_COLUMNS
+        .map(|column| {
+            if column == "started_on" {
+                started_on
+            } else {
+                column
+            }
+        })
+        .join(", ");
     let target = format!(
         "{schema}.{table} ({carried}, state, start_after, completed_on, keep_until, output, heartbeat_on)"
     );
@@ -496,15 +546,16 @@ pub(crate) fn fail_body(
     ),
     retried_jobs AS (
       INSERT INTO {target}
-      SELECT {carried},
+      SELECT {retried_columns},
         CASE WHEN {can_retry} THEN {RETRY} ELSE {FAILED} END::{schema}.job_state,
         r.next_start_after,
         CASE WHEN {can_retry} THEN NULL ELSE {schema}.job_now() END,
-        r.next_start_after + (keep_until - start_after),
+        {expiry},
         {output},
         NULL
       FROM deleted_jobs, LATERAL (
         SELECT CASE
+          {asked_delay}
           WHEN {keeps_start} THEN start_after
           WHEN NOT retry_backoff THEN {schema}.job_now() + retry_delay * interval '1s'
           ELSE {schema}.job_now() + LEAST(

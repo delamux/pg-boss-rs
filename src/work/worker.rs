@@ -12,9 +12,9 @@ use crate::{
     db::rows::{JobDetailsRow, JobRow},
     domain::{BatchSignal, CancelReason, JobSignal},
     domain::{
-        FetchOptions, Job, JobAttempt, JobDetails, JobId, JobRefs, JobResult, LocalGroups,
+        Failure, FetchOptions, Job, JobAttempt, JobDetails, JobId, JobRefs, JobResult, LocalGroups,
         QueueName, Settlement, Timestamp, TokenBucket, WarningType, WorkOptions, WorkerId,
-        group_fetch::Claimed, is_permanent,
+        group_fetch::Claimed,
     },
     events::{EventSource, WorkerState},
     rt::{self, Instant, Notify, Task, watch},
@@ -480,7 +480,10 @@ impl<T: Fetched> Worker<T> {
         let span = self.boss.telemetry().process(self.name.as_str(), &batch);
         let mut running = rt::spawn(span.wrap((self.handler)(claims)));
         let finished = rt::timeout(limit, &mut running).await;
-        let permanent = matches!(&finished, Ok(Ok(Err(error))) if is_permanent(error.as_ref()));
+        let failure = match &finished {
+            Ok(Ok(Err(error))) => Failure::of(error.as_ref()),
+            _ => Failure::Retry,
+        };
         let outcome = match finished {
             Ok(Ok(result)) => result.map_err(|error| error_output(&error.to_string())),
             Ok(Err(join_error)) => Err(error_output(&format!(
@@ -506,8 +509,8 @@ impl<T: Fetched> Worker<T> {
             .and_then(|output| output.get("message"))
             .and_then(Value::as_str)
             .map(String::from);
-        let outcome = match (outcome, permanent) {
-            (Err(output), true) => Ok(Reply::PerJob(
+        let outcome = match (outcome, failure) {
+            (Err(output), Failure::Terminal) => Ok(Reply::PerJob(
                 ids.iter()
                     .map(|id| JobResult::dead_letter(*id, output.clone()))
                     .collect(),
@@ -516,8 +519,8 @@ impl<T: Fetched> Worker<T> {
         };
         let single = ids.len() == 1;
         let settling = async {
-            match outcome {
-                Ok(Reply::Batch(output)) => {
+            match (outcome, failure) {
+                (Ok(Reply::Batch(output)), _) => {
                     let output = single.then_some(output).filter(|value| !value.is_null());
                     (
                         settle_retrying(|| {
@@ -532,8 +535,8 @@ impl<T: Fetched> Worker<T> {
                         0,
                     )
                 }
-                Ok(Reply::Committed) => (Ok(()), 0),
-                Ok(Reply::PerJob(results)) => {
+                (Ok(Reply::Committed), _) => (Ok(()), 0),
+                (Ok(Reply::PerJob(results)), _) => {
                     let settlement = Settlement::of(&batch, results);
                     let failures = settlement.failures();
                     (
@@ -544,7 +547,20 @@ impl<T: Fetched> Worker<T> {
                         failures,
                     )
                 }
-                Err(output) => (
+                (Err(output), Failure::Postpone(delay)) => (
+                    settle_retrying(|| {
+                        self.boss.postpone(
+                            self.name.as_str(),
+                            attempts.clone(),
+                            output.clone(),
+                            delay,
+                        )
+                    })
+                    .await
+                    .map(drop),
+                    0,
+                ),
+                (Err(output), _) => (
                     settle_retrying(|| {
                         self.boss.fail(
                             self.name.as_str(),

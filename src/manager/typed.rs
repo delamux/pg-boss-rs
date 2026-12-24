@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use crate::{
     Error, JobLease, Payload, PgBoss,
     domain::{
-        CommandResponse, FetchOptions, FlowJob, Job, JobId, JobResult, PayloadCodec, PayloadFormat,
-        QueueName, SendOptions, WorkOptions, WorkerId, is_permanent,
+        CommandResponse, Failure, FetchOptions, FlowJob, Job, JobId, JobResult, PayloadCodec,
+        PayloadFormat, QueueName, SendOptions, WorkOptions, WorkerId,
     },
     work::worker::HandlerError,
 };
@@ -246,9 +246,13 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
                                         .collect()
                                 }
                                 Err(error) => {
+                                    let failure = Failure::of(error.as_ref());
+                                    if matches!(failure, Failure::Postpone(_)) {
+                                        return Err(error);
+                                    }
                                     let output =
                                         json!({"name": "Error", "message": error.to_string()});
-                                    let settle = if is_permanent(error.as_ref()) {
+                                    let settle = if failure == Failure::Terminal {
                                         JobResult::dead_letter
                                     } else {
                                         JobResult::failed

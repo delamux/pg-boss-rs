@@ -47,6 +47,51 @@ permanent. The output stores the wrapped error's message, as for any failure. Ty
 behave the same; a per-job handler can return `JobResult::dead_letter` for the same effect on a
 single job.
 
+## Unavailable services
+
+Other failures are not the job's fault: the mail provider is down, the API has run out of credit,
+the service answers "too many requests". Retrying will work, once the service is back, and
+spending the job's retries on it only sends good jobs to their dead letter queue. Wrap the error
+in `Unavailable` and the jobs go back to their queue **without spending a retry**:
+
+```rust
+use pg_boss::{Permanent, Unavailable};
+
+boss.work("emails", WorkOptions::default(), |jobs| async move {
+    let email: Email = jobs[0].data_as()?;
+    let response = mailer.send(&email).await?;              // a network error: retried
+    match response.status().as_u16() {
+        200..=299 => Ok::<_, HandlerError>(Value::Null),
+        429 => Err(Unavailable::new("rate limited")
+            .retry_after(retry_after_header(&response))     // wait as long as the service asks
+            .into()),
+        402 | 502 | 503 | 504 => Err(Unavailable::new("mailer unavailable").into()),
+        400 | 422 => Err(Permanent::new("rejected address").into()),
+        status => Err(format!("mailer answered {status}").into()),  // retried
+    }
+})
+.await?;
+```
+
+- The jobs run again after `retry_after`, or the queue's `retry_delay` and backoff when the error
+  does not give one.
+- They still expire. Waiting does not move a job's expiry: it is dropped once its `retention`
+  (14 days by default, set per queue, per job with `SendOptions::retention` or later with
+  `JobUpdate::retention`) has passed since it was sent, however many times it waited.
+- The status codes are yours to choose: the queue cannot see HTTP, and each provider means
+  something different by them. The mapping above is a common starting point.
+- `Unavailable` is found anywhere in the error's `source()` chain. A `Permanent` in the same chain
+  wins: a job that is wrong does not get better by waiting.
+- Typed and blocking workers behave the same. A typed worker postpones its whole batch, payloads
+  that failed to deserialize included; they fail on a later attempt.
+- A retried send can deliver twice when the first attempt reached the service but its answer was
+  lost. Pass the job id as the provider's idempotency key, if it takes one.
+
+This is a pg-boss-rs addition: pg-boss on Node.js has no counterpart, and its workers spend a
+retry on every error. A job a Rust worker postponed is an ordinary waiting job in the database,
+so Node workers fetch it without counting an attempt; but on a queue worked by both, only the Rust
+workers postpone instead of spending retries.
+
 ## CPU-bound handlers
 
 An async handler that crunches numbers for seconds holds an async worker thread all that time,

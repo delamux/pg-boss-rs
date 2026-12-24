@@ -32,4 +32,8 @@ pg-boss uses strings (`QueuePolicy`, `JobState`, `Backoff`).
 - Rust-only additions: typed queues and payloads, permanent errors, middleware, per-job
   cancellation signals, attempt-fenced commands, a per-worker rate limit and the `metrics`
   feature.
+- `Unavailable` errors, which pg-boss does not have: a Rust worker puts the jobs back to wait for
+  a service without spending a retry, still bounded by their retention. Node workers fetch those
+  jobs without counting an attempt, but spend a retry on every error they get themselves (see
+  [Unavailable services](../guide/workers.md#unavailable-services)).
 - Caller-supplied connections (pg-boss's `db` option) are `boss.on(&mut tx)`, a scoped handle.

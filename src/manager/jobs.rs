@@ -393,6 +393,39 @@ impl PgBoss {
 
     /// Runs a settle statement, binding `$1` queue, `$2` ids, the output when there is one, and
     /// the attempt fence last.
+    pub(crate) async fn postpone(
+        &self,
+        name: &str,
+        jobs: JobRefs,
+        output: Value,
+        delay: Option<Duration>,
+    ) -> Result<CommandResponse, Error> {
+        let queue = self.queue_for(name).await?;
+        let ids = jobs.ids();
+        self.telemetry()
+            .settle(
+                Operation::Fail,
+                queue.name().as_str(),
+                &ids,
+                || async {
+                    let sql = plan::postpone_jobs(self.schema(), queue.table());
+                    let (affected, settled) = Statement::new(sql)
+                        .bind(queue.name().as_str())
+                        .bind(&ids)
+                        .bind(output)
+                        .bind(jobs.fence().unwrap_or_default())
+                        .bind(delay.map(|delay| delay.as_secs_f64()))
+                        .fetch_one::<(i64, Vec<JobId>)>(&mut self.pool())
+                        .await?;
+                    self.wake_workers(queue.name());
+                    Ok(CommandResponse::settled(
+                        &ids, affected, settled,
+                    ))
+                },
+            )
+            .await
+    }
+
     pub(crate) async fn settle_command(
         &self,
         db: &mut impl Db,

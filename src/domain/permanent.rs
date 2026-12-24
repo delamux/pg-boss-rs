@@ -30,28 +30,9 @@ impl Error for Permanent {
     }
 }
 
-pub(crate) fn is_permanent(error: &(dyn Error + 'static)) -> bool {
-    std::iter::successors(Some(error), |&error| error.source()).any(|error| error.is::<Permanent>())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[derive(Debug)]
-    struct Wrapper(Permanent);
-
-    impl fmt::Display for Wrapper {
-        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write!(formatter, "while charging: {}", self.0)
-        }
-    }
-
-    impl Error for Wrapper {
-        fn source(&self) -> Option<&(dyn Error + 'static)> {
-            Some(&self.0)
-        }
-    }
 
     #[test]
     fn keeps_the_message_of_the_error_it_wraps() {
@@ -59,24 +40,5 @@ mod tests {
             Permanent::new("card declined").to_string(),
             "card declined"
         );
-    }
-
-    #[test]
-    fn is_found_at_the_top_of_an_error() {
-        let error: Box<dyn Error + Send + Sync> = Permanent::new("card declined").into();
-        assert!(is_permanent(error.as_ref()));
-    }
-
-    #[test]
-    fn is_found_anywhere_in_the_source_chain() {
-        let error: Box<dyn Error + Send + Sync> =
-            Box::new(Wrapper(Permanent::new("card declined")));
-        assert!(is_permanent(error.as_ref()));
-    }
-
-    #[test]
-    fn other_errors_are_not_permanent() {
-        let error: Box<dyn Error + Send + Sync> = "timeout".into();
-        assert!(!is_permanent(error.as_ref()));
     }
 }

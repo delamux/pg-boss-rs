@@ -84,8 +84,8 @@ pub use domain::{
     QueueName, QueueOptions, QueueOptionsBuilder, QueuePolicy, RateLimit, RecurrenceRule,
     RedriveOptions, RedriveOptionsBuilder, RedrivePreview, Schedule, ScheduleKind, ScheduleOptions,
     ScheduleOptionsBuilder, SchedulePrecision, SchemaName, SendOptions, SendOptionsBuilder,
-    StartAfter, Subscription, UpdateQueueOptions, UpdateQueueOptionsBuilder, UpsertResult,
-    WorkOptions, WorkOptionsBuilder,
+    StartAfter, Subscription, Unavailable, UpdateQueueOptions, UpdateQueueOptionsBuilder,
+    UpsertResult, WorkOptions, WorkOptionsBuilder,
 };
 pub use domain::{BamEntriesQuery, BamEntry, BamStatus, BamStatusSummary, UnknownBamStatus};
 pub use domain::{BamId, InstanceId, JobId, ParseIdError, WarningId, WorkerId};

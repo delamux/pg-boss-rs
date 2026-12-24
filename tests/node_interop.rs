@@ -9,7 +9,7 @@ use std::{process::Command, time::Duration};
 
 use pg_boss::{
     BamStatus, FetchOptions, HandlerError, JobId, JobState, Permanent, PgBoss, QueueOptions,
-    ScheduleOptions, SchemaName, SendOptions, WorkOptions, admin::SchemaAdmin,
+    ScheduleOptions, SchemaName, SendOptions, Unavailable, WorkOptions, admin::SchemaAdmin,
 };
 use serde_json::{Value, json};
 
@@ -176,6 +176,30 @@ async fn rust_retries_a_job_node_failed() {
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].id(), id);
     assert_eq!(jobs[0].retry_count(), 1);
+}
+
+#[tokio::test]
+async fn node_fetches_a_job_rust_postponed_without_spending_a_retry() {
+    let schema = "interop_unavailable";
+    let options = QueueOptions::builder().retry_limit(1).build().unwrap();
+    let boss = installed_by_rust(schema, options).await;
+    let id = send(&boss, json!({"email": "welcome"})).await;
+    boss.work("q", quick_polling(), |_jobs| async {
+        Err::<Value, HandlerError>(
+            Unavailable::new("resend is down")
+                .retry_after(Duration::ZERO)
+                .into(),
+        )
+    })
+    .await
+    .unwrap();
+    assert!(common::reaches(&boss, id, JobState::Retry).await);
+    boss.stop().await.unwrap();
+    let fetched = node("fetch", schema, json!({"name": "q"})).await;
+    assert_eq!(fetched[0]["id"], json!(id.to_string()));
+    let job = boss.get_job_by_id("q", id).await.unwrap().unwrap();
+    assert_eq!(job.state(), JobState::Active);
+    assert_eq!(job.job().retry_count(), 0);
 }
 
 #[tokio::test]

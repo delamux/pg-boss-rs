@@ -10,6 +10,16 @@ it is compatible with.
 
 ## [Unreleased]
 
+### Added
+
+- Unavailable services: a handler error wrapped in `Unavailable` puts the batch's jobs back in
+  their queue without spending a retry, for failures that are not the job's fault, such as a mail
+  provider that is down or an API out of credit. They run again after
+  `Unavailable::retry_after`, or the queue's retry delay and backoff, and still expire when their
+  retention runs out, counted from when they were sent. A `Permanent` in the same error chain
+  wins. Plain, typed and blocking workers honour it. pg-boss on Node.js has no counterpart; Node
+  workers fetch a postponed job without counting an attempt.
+
 ## [0.3.0] - 2026-12-24
 
 Compatible with pg-boss 12.42.0, schema version 49. No database change: 0.2 and 0.3 clients, and

@@ -160,8 +160,14 @@ let options = WorkOptions::builder()
 | `work_detailed` | `Vec<JobDetails>` (every stored field) | `Result<Value, HandlerError>` |
 | `work_typed` | `Vec<TypedJob<T>>` | `Result<R: Serialize, HandlerError>` |
 | `work_transactional` | `Vec<Job>`, `JobTransaction` | `Result<(JobTransaction, Value), HandlerError>` |
+| `work_blocking` | `Vec<Job>`, on a blocking thread | `Result<Value, HandlerError>`, from a synchronous handler |
 
 See [Handlers](handlers.md) for the details of each.
+
+They are separate methods on purpose, the way tokio has `spawn` and `spawn_blocking`. One `work`
+taking any of these handlers would need a `Handler` trait implemented for each shape, and a closure
+matching several impls loses its type inference: every handler would need its argument types
+written out, and a mistake would show as a trait-bound error instead of a plain type mismatch.
 
 ## Stopping workers
 

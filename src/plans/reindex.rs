@@ -5,7 +5,7 @@ use super::{
     job_table::{BASE_JOB_TABLE, COMMON_JOB_TABLE},
     sql::literal,
 };
-use crate::domain::SchemaName;
+use crate::domain::{SchemaName, StubOwner};
 
 /// The job tables in scope: `$1` when given, otherwise every queue's table plus the two shared ones,
 /// which keep their indexes (and their bloat) even with no queue left.
@@ -81,12 +81,11 @@ pub(crate) fn job_indexes(schema: &SchemaName) -> String {
 /// `$1` table scope. Invalid `*_ccnew` stubs an interrupted REINDEX CONCURRENTLY left behind, on
 /// tables no build is running on. `any_owner` keeps the ones this role cannot drop, for a command
 /// list an operator may run as another role.
-pub(crate) fn reindex_leftovers(schema: &SchemaName, any_owner: bool) -> String {
+pub(crate) fn reindex_leftovers(schema: &SchemaName, owner: StubOwner) -> String {
     let namespace = literal(schema.resolved());
-    let owner = if any_owner {
-        ""
-    } else {
-        "AND pg_has_role(current_user, i.relowner, 'USAGE')"
+    let owner = match owner {
+        StubOwner::AnyRole => "",
+        StubOwner::CurrentRole => "AND pg_has_role(current_user, i.relowner, 'USAGE')",
     };
     format!(
         "SELECT i.relname
@@ -158,6 +157,15 @@ pub(crate) fn reindex_commands<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leftovers_of_the_current_role_check_its_membership() {
+        let schema = SchemaName::try_from("pgboss").unwrap();
+        let mine = reindex_leftovers(&schema, StubOwner::CurrentRole);
+        let all = reindex_leftovers(&schema, StubOwner::AnyRole);
+        assert!(mine.contains("pg_has_role(current_user"));
+        assert!(!all.contains("pg_has_role"));
+    }
 
     #[test]
     fn drops_leftovers_before_rebuilding_and_quotes_names() {

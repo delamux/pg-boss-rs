@@ -39,9 +39,9 @@ All options are set on `PgBoss::builder()`. Intervals take a `std::time::Duratio
 | Option | Default | Meaning |
 |---|---|---|
 | `persist_warnings(bool)` | | Store warnings in the `warning` table. |
-| `warning_retention_days` | | How long to keep them (≤ 365). |
+| `warning_retention` | 365 days | How long to keep them, in whole days (≤ 365). |
 | `persist_queue_stats(bool)` | | Store queue counts in `queue_stats`. |
-| `queue_stat_retention_days` | 7 | How long to keep them (≤ 365). |
+| `queue_stat_retention` | 7 days | How long to keep them, in whole days (≤ 365). |
 | `warning_queue_size` | 10 000 | Default backlog threshold for `queue_backlog`. |
 | `warning_slow_query` | | Threshold for `slow_query`. |
 | `monitor_vacuum(bool)` | | Vacuum health warnings. |

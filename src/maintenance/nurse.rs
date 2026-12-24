@@ -12,7 +12,7 @@ use crate::{rt::Instant, sync::Locked};
 use crate::{
     Error, PgBoss, PgBossBuilder,
     db::{Db, Statement},
-    domain::{IndexBloat, ReindexOptions, ReindexReport, WarningType},
+    domain::{IndexBloat, ReindexOptions, ReindexReport, StubOwner, WarningType},
     plans::reindex as plan,
 };
 
@@ -245,7 +245,7 @@ pub(crate) async fn reindex_commands(
     if targets.is_empty() {
         return Ok(Vec::new());
     }
-    let leftovers = leftover_names(boss, true).await?;
+    let leftovers = leftover_names(boss, StubOwner::AnyRole).await?;
     Ok(plan::reindex_commands(
         boss.schema(),
         targets,
@@ -297,10 +297,10 @@ async fn job_indexes(boss: &PgBoss, scope: Option<&[String]>) -> Result<Vec<Inde
     Ok(rows.into_iter().map(index_bloat).collect())
 }
 
-async fn leftover_names(boss: &PgBoss, any_owner: bool) -> Result<Vec<String>, Error> {
+async fn leftover_names(boss: &PgBoss, owner: StubOwner) -> Result<Vec<String>, Error> {
     Statement::new(plan::reindex_leftovers(
         boss.schema(),
-        any_owner,
+        owner,
     ))
     .bind(Option::<Vec<String>>::None)
     .fetch_scalars(&mut boss.pool())
@@ -310,7 +310,7 @@ async fn leftover_names(boss: &PgBoss, any_owner: bool) -> Result<Vec<String>, E
 /// Drops invalid stubs of interrupted rebuilds. Best effort: a failure here must not stop the
 /// rebuilds, whose own `IF EXISTS` covers the common case.
 async fn drop_leftovers(boss: &PgBoss) -> Vec<String> {
-    let names = match leftover_names(boss, false).await {
+    let names = match leftover_names(boss, StubOwner::CurrentRole).await {
         Ok(names) => names,
         Err(error) => {
             tracing::error!(%error, "listing reindex leftovers failed");

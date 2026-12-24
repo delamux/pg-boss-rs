@@ -2,7 +2,7 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use pg_boss::PgBoss;
+use pg_boss::{PgBoss, SchemaSetup};
 use sqlx::{AssertSqlSafe, PgPool};
 
 const UPSTREAM_SCHEMA: &str = "pgboss_upstream";
@@ -99,7 +99,10 @@ async fn install_both(pool: &PgPool) {
         .schema(RUST_SCHEMA)
         .build()
         .unwrap();
-    assert_eq!(boss.start().await.unwrap(), None);
+    assert_eq!(
+        boss.start().await.unwrap(),
+        SchemaSetup::Installed
+    );
 }
 
 async fn create_partitioned_queues(pool: &PgPool, schema: &str) {

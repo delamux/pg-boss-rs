@@ -8,7 +8,9 @@ use crate::{
     Error,
     adapters::sql::PgPool,
     db::{Database, Statement},
-    domain::{IndexBloat, QueuePolicy, ReindexOptions, SchemaName, defaults::SCHEMA_VERSION},
+    domain::{
+        IndexBloat, QueuePolicy, ReindexOptions, SchemaName, StubOwner, defaults::SCHEMA_VERSION,
+    },
     plans::{install, migrations, reindex},
 };
 
@@ -153,18 +155,28 @@ impl SchemaAdmin {
         self.db.execute_script(script).await
     }
 
-    /// Job indexes the density check finds bloated, or every job index with `all`.
-    pub async fn indexes(&self, all: bool) -> Result<Vec<IndexBloat>, Error> {
+    /// Job indexes the density check finds bloated, with the default thresholds.
+    pub async fn bloated_indexes(&self) -> Result<Vec<IndexBloat>, Error> {
         let thresholds = ReindexOptions::default();
-        let statement = if all {
-            Statement::new(reindex::job_indexes(&self.schema)).bind(Option::<Vec<String>>::None)
-        } else {
+        self.index_rows(
             Statement::new(reindex::bloated_indexes(&self.schema))
                 .bind(Option::<Vec<String>>::None)
                 .bind(i64::from(thresholds.min_pages))
                 .bind(thresholds.max_entries_per_page)
-                .bind(thresholds.min_size_ratio)
-        };
+                .bind(thresholds.min_size_ratio),
+        )
+        .await
+    }
+
+    /// Every job index, bloated or not.
+    pub async fn job_indexes(&self) -> Result<Vec<IndexBloat>, Error> {
+        self.index_rows(
+            Statement::new(reindex::job_indexes(&self.schema)).bind(Option::<Vec<String>>::None),
+        )
+        .await
+    }
+
+    async fn index_rows(&self, statement: Statement) -> Result<Vec<IndexBloat>, Error> {
         let rows: Vec<(String, String, i32, f64, i64, bool)> =
             statement.fetch_all(&mut self.db.pool()).await?;
         Ok(rows
@@ -183,15 +195,15 @@ impl SchemaAdmin {
     }
 
     /// The statements that rebuild `targets` concurrently, after dropping the stubs interrupted
-    /// rebuilds left: every stub with `any_owner`, else only the ones this role owns.
+    /// rebuilds left by `owner`.
     pub async fn reindex_commands(
         &self,
         targets: &[IndexBloat],
-        any_owner: bool,
+        owner: StubOwner,
     ) -> Result<Vec<String>, Error> {
         let leftovers: Vec<String> = Statement::new(reindex::reindex_leftovers(
             &self.schema,
-            any_owner,
+            owner,
         ))
         .bind(Option::<Vec<String>>::None)
         .fetch_scalars(&mut self.db.pool())

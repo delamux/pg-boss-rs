@@ -92,9 +92,9 @@ pub use domain::{BamId, InstanceId, JobId, ParseIdError, WarningId, WorkerId};
 pub use domain::{
     ColumnMismatch, ConstraintDrift, DefinitionMismatch, EnumDrift, IndexBloat, IndexRef,
     InvalidIndex, PartitionDrift, ReindexOptions, ReindexOptionsBuilder, ReindexReport,
-    SchemaDriftReport, TableColumnDrift,
+    SchemaDriftReport, StubOwner, TableColumnDrift,
 };
-pub use domain::{DrainOptions, Page, PreviewOptions, StartOptions, StopOptions};
+pub use domain::{DrainOptions, Page, PreviewOptions, SchemaSetup, StartOptions, StopOptions};
 pub use domain::{
     Instance, InstancesQuery, LatencyPercentile, PersistedWarning, QueueStats, QueueStatsOptions,
     QueueStatsOptionsBuilder, StatsAggregate, StatsBucket, WarningType, WarningsQuery,

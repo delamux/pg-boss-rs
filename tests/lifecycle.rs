@@ -5,8 +5,8 @@ mod common;
 use std::{num::NonZeroU32, time::Duration};
 
 use pg_boss::{
-    Event, JobTarget, JobUpdate, PgBoss, QueueOptions, SendOptions, StartAfter, StartOptions,
-    WorkOptions,
+    Event, JobTarget, JobUpdate, PgBoss, QueueOptions, SchemaSetup, SendOptions, StartAfter,
+    StartOptions, WorkOptions,
 };
 use serde_json::{Value, json};
 use sqlx::postgres::PgPoolOptions;
@@ -217,7 +217,9 @@ async fn a_newer_schema_in_the_database_raises_a_warning() {
 
     assert_eq!(
         previous,
-        Some(RELEASE_SCHEMA_VERSION as i32 + 1)
+        SchemaSetup::Newer {
+            version: RELEASE_SCHEMA_VERSION as i32 + 1
+        }
     );
     let Event::Warning { data, .. } = common::next_matching(&mut events, |event| {
         is_warning(event, "schema_newer")

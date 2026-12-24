@@ -149,6 +149,16 @@ pub struct ReindexReport {
     pub ran: bool,
 }
 
+/// Whose stubs of interrupted rebuilds a reindex drops before rebuilding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StubOwner {
+    /// Stubs owned by any role, for an operator allowed to drop them all.
+    AnyRole,
+    /// Only stubs the connected role owns or is a member of.
+    CurrentRole,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

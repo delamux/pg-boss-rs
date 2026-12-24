@@ -9,7 +9,7 @@ use std::{path::Path, process::ExitCode, str::FromStr};
 use args::{ArgsError, Command, DryRun, Invocation, Plan};
 use config::{ConfigError, Connection, FileConfig, Settings};
 use pg_boss::{
-    PgBoss, SchemaName,
+    PgBoss, SchemaName, StubOwner,
     admin::{LATEST_VERSION, Partition, SchemaAdmin, plans},
 };
 use sqlx::{
@@ -385,7 +385,7 @@ async fn doctor(settings: &Settings, fix: bool) -> Result<Outcome, Failure> {
     }
 
     // Best effort: a role without catalog visibility still gets its drift report.
-    let bloat = admin.indexes(false).await.unwrap_or_default();
+    let bloat = admin.bloated_indexes().await.unwrap_or_default();
     report::notices(&drift, &bloat)
         .iter()
         .for_each(|line| println!("{line}"));
@@ -416,7 +416,12 @@ async fn reindex(
         not_installed(&schema);
         return Ok(Outcome::Problem);
     }
-    let indexes = match admin.indexes(force).await {
+    let found = if force {
+        admin.job_indexes().await
+    } else {
+        admin.bloated_indexes().await
+    };
+    let indexes = match found {
         Ok(indexes) => indexes,
         Err(error) => {
             eprintln!("Could not read index statistics from schema \"{schema}\": {error}");
@@ -435,7 +440,7 @@ async fn reindex(
 
     if dry_run {
         // Every index, ownership included: the printed SQL may be run by a role that owns them.
-        let commands = admin.reindex_commands(&indexes, true).await?;
+        let commands = admin.reindex_commands(&indexes, StubOwner::AnyRole).await?;
         println!(
             "-- SQL to rebuild {} index(es) in schema \"{schema}\":",
             indexes.len()
@@ -475,7 +480,9 @@ async fn reindex(
         return Ok(Outcome::Problem);
     }
 
-    let commands = admin.reindex_commands(&targets, false).await?;
+    let commands = admin
+        .reindex_commands(&targets, StubOwner::CurrentRole)
+        .await?;
     println!(
         "\nRebuilding {} index(es)...",
         targets.len()

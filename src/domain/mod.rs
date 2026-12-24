@@ -39,6 +39,7 @@ mod reindex;
 pub(crate) mod retry;
 mod schedule;
 mod schema_name;
+mod schema_setup;
 mod send_options;
 mod signal;
 mod stop_options;
@@ -109,7 +110,7 @@ pub(crate) use rate_limit::TokenBucket;
 pub(crate) use recurrence::Recurrence;
 pub use recurrence::RecurrenceRule;
 pub use redrive::{RedriveOptions, RedriveOptionsBuilder, RedrivePreview};
-pub use reindex::{IndexBloat, ReindexOptions, ReindexOptionsBuilder, ReindexReport};
+pub use reindex::{IndexBloat, ReindexOptions, ReindexOptionsBuilder, ReindexReport, StubOwner};
 pub(crate) use retry::seconds;
 pub use retry::{Backoff, Patch};
 pub use schedule::{
@@ -121,6 +122,7 @@ pub(crate) use schedule::{
     next_slot_payload, occurrence_key, schedule_default_timezone, throttle_slot,
 };
 pub use schema_name::SchemaName;
+pub use schema_setup::SchemaSetup;
 pub(crate) use send_options::Throttle;
 pub use send_options::{JobGroup, SendOptions, SendOptionsBuilder, StartAfter};
 pub(crate) use signal::BatchSignal;

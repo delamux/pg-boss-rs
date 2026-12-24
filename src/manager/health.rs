@@ -14,11 +14,18 @@ impl PgBoss {
 
     /// The statements that would rebuild bloated job indexes (every job index with `force`), for an
     /// operator to run where this client cannot. Stale stubs of interrupted rebuilds are dropped first.
-    pub async fn reindex_commands(
+    /// Uses the default thresholds and no size cap; see [`PgBoss::reindex_commands_with`].
+    pub async fn reindex_commands(&self) -> Result<Vec<String>, Error> {
+        nurse::reindex_commands(self, None).await
+    }
+
+    /// Like [`PgBoss::reindex_commands`], with `options`' thresholds, and leaving out indexes
+    /// larger than its size cap.
+    pub async fn reindex_commands_with(
         &self,
-        options: Option<ReindexOptions>,
+        options: ReindexOptions,
     ) -> Result<Vec<String>, Error> {
-        nurse::reindex_commands(self, options).await
+        nurse::reindex_commands(self, Some(options)).await
     }
 
     /// Runs one job-index maintenance pass now with these options; with `force` it rebuilds every

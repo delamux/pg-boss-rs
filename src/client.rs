@@ -12,7 +12,7 @@ use crate::{
     adapters::sql::{self, PgPool},
     db::{Database, Statement},
     domain::{
-        Queue, QueueName, SchemaName, StartOptions, WarningType,
+        Queue, QueueName, SchemaName, SchemaSetup, StartOptions, WarningType,
         defaults::SCHEMA_VERSION,
         lifecycle::{is_newer_schema, start_retry_delay},
     },
@@ -42,6 +42,7 @@ const MIN_INTERVAL: Duration = Duration::from_secs(1);
 const DEFAULT_APPLICATION_NAME: &str = "pgboss";
 /// Longest retention, in days, for persisted warnings and queue stats.
 const MAX_RETENTION_DAYS: u32 = 365;
+const SECONDS_PER_DAY: u64 = 86_400;
 const DEFAULT_QUEUE_STAT_RETENTION_DAYS: u32 = 7;
 /// Waiting jobs past which a queue without its own threshold raises a backlog warning.
 const DEFAULT_WARNING_QUEUE_SIZE: u32 = 10_000;
@@ -166,9 +167,9 @@ impl PgBoss {
     /// the cron scheduler and the LISTEN/NOTIFY listener. Makes one attempt; see
     /// [`PgBoss::start_with`] to try again on failure.
     ///
-    /// Returns the schema version found before this call, or `None` on a fresh install. On a
-    /// client already started, does nothing and returns the installed version.
-    pub async fn start(&self) -> Result<Option<i32>, Error> {
+    /// Returns what it did to the schema: installed it, migrated it, or found it current. On a
+    /// client already started, does nothing and returns [`SchemaSetup::Current`].
+    pub async fn start(&self) -> Result<SchemaSetup, Error> {
         self.start_with(StartOptions::default()).await
     }
 
@@ -176,16 +177,16 @@ impl PgBoss {
     /// or a schema another process is still migrating, gets the remaining attempts. A
     /// configuration pg-boss refuses fails at once, and so does a start that a [`PgBoss::stop`]
     /// interrupts between attempts. The first failure raises a `start_retry` warning event.
-    pub async fn start_with(&self, options: StartOptions) -> Result<Option<i32>, Error> {
+    pub async fn start_with(&self, options: StartOptions) -> Result<SchemaSetup, Error> {
         let _turn = self.inner.lifecycle.lock().await;
         if self.inner.started.load(Ordering::SeqCst) {
-            return self.schema_version().await;
+            return Ok(SchemaSetup::Current);
         }
         self.inner.start_cancelled.store(false, Ordering::SeqCst);
         let mut attempt = 1;
         loop {
             let error = match self.start_once(attempt).await {
-                Ok(previous) => return Ok(previous),
+                Ok(previous) => return Ok(SchemaSetup::from_previous(previous)),
                 Err(error) => error,
             };
             if attempt >= options.max_attempts() || error.is_configuration() {
@@ -952,9 +953,9 @@ impl PgBossBuilder {
         self
     }
 
-    /// Days recorded queue stats are kept, from 1 to 365. Defaults to 7.
-    pub fn queue_stat_retention_days(mut self, days: u32) -> Self {
-        self.settings.queue_stat_retention_days = days;
+    /// How long recorded queue stats are kept, in whole days from 1 to 365. Defaults to 7 days.
+    pub fn queue_stat_retention(mut self, retention: Duration) -> Self {
+        self.settings.queue_stat_retention_days = whole_days(retention);
         self
     }
 
@@ -965,9 +966,9 @@ impl PgBossBuilder {
         self
     }
 
-    /// Days persisted warnings are kept, from 1 to 365. Defaults to 365.
-    pub fn warning_retention_days(mut self, days: u32) -> Self {
-        self.settings.warning_retention_days = days;
+    /// How long persisted warnings are kept, in whole days from 1 to 365. Defaults to 365 days.
+    pub fn warning_retention(mut self, retention: Duration) -> Self {
+        self.settings.warning_retention_days = whole_days(retention);
         self
     }
 
@@ -1111,14 +1112,14 @@ fn validate_observability(settings: &Settings) -> Result<(), Error> {
     let heartbeat = Duration::from_secs(1)..=MAX_INTERVAL;
     [
         (
-            "queue_stat_retention_days",
+            "queue_stat_retention",
             retention.contains(&settings.queue_stat_retention_days),
-            "must be between 1 and 365",
+            "must be between 1 and 365 whole days",
         ),
         (
-            "warning_retention_days",
+            "warning_retention",
             retention.contains(&settings.warning_retention_days),
-            "must be between 1 and 365",
+            "must be between 1 and 365 whole days",
         ),
         (
             "warning_queue_size",
@@ -1136,6 +1137,11 @@ fn validate_observability(settings: &Settings) -> Result<(), Error> {
     .map_or(Ok(()), |(option, _, rule)| {
         Err(Error::InvalidOption { option, rule })
     })
+}
+
+// The supervisor prunes by whole days, as pg-boss stores them, so a part day is dropped.
+fn whole_days(retention: Duration) -> u32 {
+    u32::try_from(retention.as_secs() / SECONDS_PER_DAY).unwrap_or(u32::MAX)
 }
 
 fn validate_intervals(settings: &Settings) -> Result<(), Error> {
@@ -1310,5 +1316,32 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[crate::rt::test]
+    async fn retentions_are_whole_days_up_to_a_year() {
+        let day = Duration::from_secs(86_400);
+        for (retention, valid) in [
+            (Duration::from_secs(3_600), false),
+            (day, true),
+            (day * 365, true),
+            (day * 366, false),
+        ] {
+            let built = PgBoss::builder()
+                .connection_string("postgres://localhost/db")
+                .queue_stat_retention(retention)
+                .warning_retention(retention)
+                .build();
+            assert_eq!(built.is_ok(), valid, "{retention:?}");
+            if !valid {
+                assert!(matches!(
+                    built,
+                    Err(Error::InvalidOption {
+                        option: "queue_stat_retention",
+                        ..
+                    })
+                ));
+            }
+        }
     }
 }

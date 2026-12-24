@@ -34,7 +34,7 @@ fn force() -> ReindexOptions {
 #[tokio::test]
 async fn healthy_indexes_need_no_commands() {
     let boss = installed("health_reindex_healthy").await;
-    assert!(boss.reindex_commands(None).await.unwrap().is_empty());
+    assert!(boss.reindex_commands().await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -43,7 +43,7 @@ async fn forced_commands_drop_leftovers_then_rebuild_every_job_index() {
     let boss = installed(schema).await;
     simulate_interrupted_rebuild(&boss, schema).await;
 
-    let commands = boss.reindex_commands(Some(force())).await.unwrap();
+    let commands = boss.reindex_commands_with(force()).await.unwrap();
     assert_eq!(
         commands[0],
         format!("DROP INDEX CONCURRENTLY IF EXISTS {schema}.\"{LEFTOVER}\"")
@@ -79,7 +79,7 @@ async fn sparse_indexes_are_reported_by_the_thresholds() {
         .min_size_ratio(0.0)
         .build()
         .unwrap();
-    let commands = boss.reindex_commands(Some(loose)).await.unwrap();
+    let commands = boss.reindex_commands_with(loose).await.unwrap();
     assert!(
         commands.contains(&format!(
             "REINDEX INDEX CONCURRENTLY {schema}.\"job_common_i1\""

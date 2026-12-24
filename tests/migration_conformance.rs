@@ -19,7 +19,7 @@ mod common;
 
 use common::catalog::{PLACEHOLDER, assert_same, catalog};
 
-use pg_boss::{BamEntriesQuery, BamStatus, Error, PgBoss};
+use pg_boss::{BamEntriesQuery, BamStatus, Error, PgBoss, SchemaSetup};
 use sqlx::{AssertSqlSafe, PgPool};
 
 const TEMPLATE_SCHEMA: &str = "mig_template";
@@ -154,7 +154,9 @@ async fn migrating_from_25_matches_upstream_schema_data_and_bam_commands() {
     let boss = boss(&pool, rust);
     assert_eq!(
         boss.start().await.unwrap(),
-        Some(OLDEST_MIGRATABLE)
+        SchemaSetup::Migrated {
+            from: OLDEST_MIGRATABLE
+        }
     );
     assert_eq!(version(&pool, rust).await, LATEST);
 
@@ -260,7 +262,9 @@ async fn instances_racing_to_migrate_both_start() {
     for found in [first.unwrap(), second.unwrap()] {
         assert!(matches!(
             found,
-            Some(OLDEST_MIGRATABLE) | Some(LATEST)
+            SchemaSetup::Migrated {
+                from: OLDEST_MIGRATABLE
+            } | SchemaSetup::Current
         ));
     }
     assert_eq!(version(&pool, schema).await, LATEST);

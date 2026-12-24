@@ -53,7 +53,7 @@ stored and readable with `warnings(WarningsQuery)`.
 | Method | Does |
 |---|---|
 | `reindex(ReindexOptions)` | Runs one index maintenance pass now; `force(true)` rebuilds every job index. |
-| `reindex_commands(options)` | The `REINDEX … CONCURRENTLY` statements, for an operator to run elsewhere. |
+| `reindex_commands()`, `reindex_commands_with(options)` | The `REINDEX … CONCURRENTLY` statements, for an operator to run elsewhere. |
 | `detect_schema_drift()` | Compares the schema with the shape pg-boss expects. |
 
 `ReindexOptions` thresholds: `min_pages` (128), `max_entries_per_page` (5), `min_size_ratio` (4),

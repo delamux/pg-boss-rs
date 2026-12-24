@@ -72,6 +72,18 @@ pub struct FailedBuild {
     pub remaining: Vec<String>,
 }
 
+/// How [`SchemaAdmin::migrate`] ended: the migration always committed, but its index builds
+/// may not all have run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+#[must_use = "a migration can leave index builds for an operator to run"]
+pub enum MigrationOutcome {
+    /// The migration and every index build ran.
+    Complete,
+    /// The migration committed, but an index build failed; it and the builds after it are left.
+    BuildsPending(FailedBuild),
+}
+
 /// Administration of one pg-boss schema over a connection pool.
 #[derive(Debug, Clone)]
 pub struct SchemaAdmin {
@@ -124,7 +136,7 @@ impl SchemaAdmin {
 
     /// Migrates from `installed` to the latest version: the transaction, then each index build on
     /// its own. A failed build stops the rest, which come back for an operator to run.
-    pub async fn migrate(&self, installed: i32) -> Result<Result<(), FailedBuild>, Error> {
+    pub async fn migrate(&self, installed: i32) -> Result<MigrationOutcome, Error> {
         let partitions = self.partitions().await;
         let plan = (installed >= migrations::oldest_supported())
             .then(|| migrations::plan_inline(&self.schema, installed, &partitions))
@@ -136,13 +148,15 @@ impl SchemaAdmin {
         self.db.execute_script(plan.transactional).await?;
         for (position, build) in plan.concurrent.iter().enumerate() {
             if let Err(error) = self.db.execute_script(build.clone()).await {
-                return Ok(Err(FailedBuild {
-                    error: error.to_string(),
-                    remaining: plan.concurrent[position..].to_vec(),
-                }));
+                return Ok(MigrationOutcome::BuildsPending(
+                    FailedBuild {
+                        error: error.to_string(),
+                        remaining: plan.concurrent[position..].to_vec(),
+                    },
+                ));
             }
         }
-        Ok(Ok(()))
+        Ok(MigrationOutcome::Complete)
     }
 
     /// Rolls back from `version` to the version before it.

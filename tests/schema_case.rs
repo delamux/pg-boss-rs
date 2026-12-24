@@ -3,7 +3,10 @@
 
 mod common;
 
-use pg_boss::{FetchOptions, PgBoss, QueueOptions, SchemaName, admin::SchemaAdmin};
+use pg_boss::{
+    FetchOptions, PgBoss, QueueOptions, SchemaName,
+    admin::{MigrationOutcome, SchemaAdmin},
+};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -76,7 +79,10 @@ async fn a_quoted_mixed_case_schema_rolls_back_and_migrates_again() {
         admin.installed_version().await.unwrap(),
         Some(latest - 1)
     );
-    admin.migrate(latest - 1).await.unwrap().unwrap();
+    assert_eq!(
+        admin.migrate(latest - 1).await.unwrap(),
+        MigrationOutcome::Complete
+    );
     assert_eq!(
         admin.installed_version().await.unwrap(),
         Some(latest)

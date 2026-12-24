@@ -13,7 +13,10 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::catalog::{assert_same, catalog};
-use pg_boss::{SchemaName, admin::SchemaAdmin};
+use pg_boss::{
+    SchemaName,
+    admin::{MigrationOutcome, SchemaAdmin},
+};
 use sqlx::PgPool;
 
 const UPSTREAM_INSTALL: &str = include_str!("fixtures/upstream_install_v49.sql");
@@ -119,7 +122,7 @@ async fn a_rolled_back_schema_migrates_back_to_the_latest_install() {
 
     assert_eq!(
         admin.migrate(OLDEST).await.unwrap(),
-        Ok(())
+        MigrationOutcome::Complete
     );
     assert_eq!(
         admin.installed_version().await.unwrap(),

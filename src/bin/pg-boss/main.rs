@@ -10,7 +10,7 @@ use args::{ArgsError, Command, DryRun, Invocation, Plan};
 use config::{ConfigError, Connection, FileConfig, Settings};
 use pg_boss::{
     PgBoss, SchemaName, StubOwner,
-    admin::{LATEST_VERSION, Partition, SchemaAdmin, plans},
+    admin::{LATEST_VERSION, MigrationOutcome, Partition, SchemaAdmin, plans},
 };
 use sqlx::{
     PgPool,
@@ -284,33 +284,27 @@ async fn migrate(settings: &Settings, DryRun(dry_run): DryRun) -> Result<Outcome
         Some(version) => version,
     };
     println!("Migrating pg-boss schema \"{schema}\" from version {version} to {LATEST_VERSION}...");
-    match admin.migrate(version).await? {
-        Ok(()) => {
-            println!(
-                "Successfully migrated pg-boss schema \"{schema}\" to version {LATEST_VERSION}"
-            );
-            Ok(Outcome::Success)
-        }
-        Err(failed) => {
-            eprintln!(
-                "pg-boss schema \"{schema}\" is at version {LATEST_VERSION}, but a background migration command failed: {}",
-                failed.error
-            );
-            eprintln!(
-                "If the failed command was an index build, drop any invalid index it left. Then run these statements one at a time:\n"
-            );
-            eprintln!(
-                "{}",
-                failed
-                    .remaining
-                    .iter()
-                    .map(|statement| format!("{statement};"))
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-            );
-            Ok(Outcome::Problem)
-        }
-    }
+    let MigrationOutcome::BuildsPending(failed) = admin.migrate(version).await? else {
+        println!("Successfully migrated pg-boss schema \"{schema}\" to version {LATEST_VERSION}");
+        return Ok(Outcome::Success);
+    };
+    eprintln!(
+        "pg-boss schema \"{schema}\" is at version {LATEST_VERSION}, but a background migration command failed: {}",
+        failed.error
+    );
+    eprintln!(
+        "If the failed command was an index build, drop any invalid index it left. Then run these statements one at a time:\n"
+    );
+    eprintln!(
+        "{}",
+        failed
+            .remaining
+            .iter()
+            .map(|statement| format!("{statement};"))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    );
+    Ok(Outcome::Problem)
 }
 
 async fn rollback(settings: &Settings, DryRun(dry_run): DryRun) -> Result<Outcome, Failure> {

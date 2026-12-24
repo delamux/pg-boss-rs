@@ -31,7 +31,7 @@
 //! # Where to look
 //!
 //! - Sending: [`PgBoss::send`], [`PgBoss::insert`], [`PgBoss::flow`], [`PgBoss::send_typed`].
-//! - Working: [`PgBoss::work`], [`PgBoss::work_typed`], [`PgBoss::work_per_job`],
+//! - Working: [`PgBoss::work`], [`TypedQueue::work`], [`PgBoss::work_per_job`],
 //!   [`PgBoss::work_transactional`], [`PgBoss::fetch`] with [`PgBoss::complete`] and
 //!   [`PgBoss::fail`]. Handlers can watch [`Job::signal`] to stop early.
 //! - Middleware: [`middleware`].

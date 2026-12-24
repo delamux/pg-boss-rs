@@ -19,6 +19,8 @@ No database change: 0.5 and 0.6 clients, and pg-boss on Node.js, can share a sch
 | `admin.migrate(v).await?` → `Ok(())` / `Err(FailedBuild)` | `MigrationOutcome::Complete` / `MigrationOutcome::BuildsPending(FailedBuild)` |
 | `schedule_with(name, cron, data, options)` | `schedule_with(name, cron, ScheduleOptions::builder().data(data)…)` |
 | `complete_with(name, jobs, output, CompleteOptions { include_queued: true })` | `complete_with(name, jobs, CompleteOptions::default().output(output).include_queued())` |
+| `OffWorkOptions { id: Some(id), wait: false }` | `OffWorkOptions::default().worker(id).no_wait()` |
+| `boss.work_typed(name, options, handler)` | `boss.queue::<T>(name)?.work(options, handler)` |
 
 ### Breaking
 
@@ -28,6 +30,10 @@ No database change: 0.5 and 0.6 clients, and pg-boss on Node.js, can share a sch
   `ScheduleOptionsBuilder::data` and `CompleteOptions::output`. `schedule` and `complete` still
   take it as an argument.
 - `CompleteOptions` has private fields and an `include_queued()` setter instead of a public `bool`.
+- `OffWorkOptions` has private fields and `worker(id)` and `no_wait()` setters.
+- `work_typed` is removed: it was `boss.queue::<T>(name)?.work(..)` under another name. Typed
+  workers go through `TypedQueue`, which also carries the queue's codec. `send_typed` stays: it
+  sends one typed value without binding the queue to a type.
 
 ## [0.5.0] - 2026-12-24
 

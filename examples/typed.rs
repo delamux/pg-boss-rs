@@ -43,21 +43,21 @@ async fn main() -> Result<(), pg_boss::Error> {
     boss.send_typed("invoices", &invoice).await?;
 
     // Typed handler: payloads arrive as `Invoice`, the output is serialized from `Charged`.
-    boss.work_typed(
-        "invoices",
-        WorkOptions::default(),
-        |jobs: Vec<TypedJob<Invoice>>| async move {
-            let invoice = jobs[0].data();
-            println!(
-                "charging {} cents to {}",
-                invoice.cents, invoice.customer
-            );
-            Ok::<_, HandlerError>(Charged {
-                receipt: format!("r-{}", jobs[0].id()),
-            })
-        },
-    )
-    .await?;
+    boss.queue::<Invoice>("invoices")?
+        .work(
+            WorkOptions::default(),
+            |jobs: Vec<TypedJob<Invoice>>| async move {
+                let invoice = jobs[0].data();
+                println!(
+                    "charging {} cents to {}",
+                    invoice.cents, invoice.customer
+                );
+                Ok::<_, HandlerError>(Charged {
+                    receipt: format!("r-{}", jobs[0].id()),
+                })
+            },
+        )
+        .await?;
 
     // Middleware: logging plus a guard that runs before every batch.
     let handler = Stack::new()

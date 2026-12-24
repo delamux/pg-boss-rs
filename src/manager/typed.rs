@@ -70,7 +70,9 @@ impl PgBoss {
         })
     }
 
-    /// Sends a job whose payload is `data` serialized to JSON. See [`PgBoss::send`].
+    /// Sends a job whose payload is `data` serialized to JSON, without binding the queue to a
+    /// type. It sends plain JSON, so a typed queue with a codec fails it with a `PayloadError`:
+    /// send those through [`TypedQueue::send`]. See [`PgBoss::send`].
     pub async fn send_typed<T: Serialize + ?Sized>(
         &self,
         name: &str,
@@ -89,28 +91,6 @@ impl PgBoss {
     ) -> Result<Option<JobId>, Error> {
         let data = serde_json::to_value(data).map_err(Error::Payload)?;
         self.send_with(name, data, options).await
-    }
-
-    /// Like [`PgBoss::work`], with payloads deserialized into `T` and the handler's output
-    /// serialized from `R`.
-    ///
-    /// A job whose payload does not deserialize never reaches the handler: it fails with a
-    /// `PayloadError` output and is retried or dead-lettered by the queue's rules. The rest of
-    /// the batch completes when the handler returns `Ok` (a single job stores the output) and
-    /// fails when it returns `Err`.
-    pub async fn work_typed<T, R, H, Fut>(
-        &self,
-        name: &str,
-        options: WorkOptions,
-        handler: H,
-    ) -> Result<WorkerId, Error>
-    where
-        T: DeserializeOwned + Send + 'static,
-        R: Serialize + Send + 'static,
-        H: Fn(Vec<TypedJob<T>>) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<R, HandlerError>> + Send + 'static,
-    {
-        self.queue::<T>(name)?.work(options, handler).await
     }
 }
 
@@ -211,7 +191,7 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
     }
 
     /// Works the queue with a synchronous handler on the blocking pool, like
-    /// [`PgBoss::work_blocking`], its jobs deserialized as in [`PgBoss::work_typed`].
+    /// [`PgBoss::work_blocking`], its jobs deserialized as in [`TypedQueue::work`].
     pub async fn work_blocking<R, H>(
         &self,
         options: WorkOptions,
@@ -228,7 +208,13 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
         .await
     }
 
-    /// Works the queue like [`PgBoss::work_typed`].
+    /// Like [`PgBoss::work`], with payloads deserialized into `T` and the handler's output
+    /// serialized from `R`.
+    ///
+    /// A job whose payload does not deserialize never reaches the handler: it fails with a
+    /// `PayloadError` output and is retried or dead-lettered by the queue's rules. The rest of
+    /// the batch completes when the handler returns `Ok` (a single job stores the output) and
+    /// fails when it returns `Err`.
     pub async fn work<R, H, Fut>(&self, options: WorkOptions, handler: H) -> Result<WorkerId, Error>
     where
         R: Serialize + Send + 'static,

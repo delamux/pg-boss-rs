@@ -36,16 +36,17 @@ async fn round_trips_typed_payloads_and_outputs() {
         email
     );
 
-    boss.work_typed(
-        "q",
-        WorkOptions::default(),
-        |jobs: Vec<TypedJob<Email>>| async move {
-            assert_eq!(jobs[0].data().subject, "hola");
-            Ok::<_, HandlerError>(Receipt { delivered: true })
-        },
-    )
-    .await
-    .unwrap();
+    boss.queue::<Email>("q")
+        .unwrap()
+        .work(
+            WorkOptions::default(),
+            |jobs: Vec<TypedJob<Email>>| async move {
+                assert_eq!(jobs[0].data().subject, "hola");
+                Ok::<_, HandlerError>(Receipt { delivered: true })
+            },
+        )
+        .await
+        .unwrap();
     let done = common::eventually(PATIENCE, || async {
         boss.find_job("q", id)
             .await
@@ -76,17 +77,18 @@ async fn an_invalid_payload_fails_without_reaching_the_handler() {
         .await
         .unwrap()
         .unwrap();
-    boss.work_typed(
-        "q",
-        WorkOptions::default(),
-        |_: Vec<TypedJob<Email>>| async {
-            panic!("the handler must not see an invalid payload");
-            #[allow(unreachable_code)]
-            Ok::<_, HandlerError>(())
-        },
-    )
-    .await
-    .unwrap();
+    boss.queue::<Email>("q")
+        .unwrap()
+        .work(
+            WorkOptions::default(),
+            |_: Vec<TypedJob<Email>>| async {
+                panic!("the handler must not see an invalid payload");
+                #[allow(unreachable_code)]
+                Ok::<_, HandlerError>(())
+            },
+        )
+        .await
+        .unwrap();
     let failed = common::eventually(PATIENCE, || async {
         boss.find_job("q", id)
             .await

@@ -39,8 +39,11 @@ its job at once if it is dropped unsettled.
 
 ## Per call
 
+`send_typed` serializes one value without binding the queue to a type, for a queue that takes
+several payload shapes or a sender that does not own the queue's type:
+
 ```rust
-use pg_boss::{HandlerError, SendOptions, TypedJob, WorkOptions};
+use pg_boss::{HandlerError, TypedJob, WorkOptions};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -50,15 +53,13 @@ struct Invoice { customer: String, cents: u64 }
 struct Charged { receipt: String }
 
 boss.send_typed("invoices", &Invoice { customer: "acme".into(), cents: 4_200 }).await?;
-
-boss.work_typed("invoices", WorkOptions::default(),
-    |jobs: Vec<TypedJob<Invoice>>| async move {
-        let invoice = jobs[0].data();          // &Invoice
-        let receipt = charge(&invoice.customer, invoice.cents).await?;
-        Ok::<_, HandlerError>(Charged { receipt })
-    })
-    .await?;
 ```
+
+`send_typed` sends plain JSON: it does not know a typed queue's [codec](codecs.md), so a worker
+that expects compressed or encrypted payloads fails what it sends with a `PayloadError`. Send to
+such a queue through its `TypedQueue`.
+
+Typed workers always go through a typed queue:
 
 - `TypedJob<T>` derefs to `Job`, so `id()`, `signal()` and the rest work; `data()` returns `&T`
   and `into_parts()` gives `(Job, T)`.

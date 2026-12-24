@@ -59,7 +59,7 @@ Telemetry and tests:
 
 ## Phase 2: Rust ergonomics
 
-- [x] Typed API on top of the `serde_json::Value` one: `send_typed::<T: Serialize>`, `work_typed::<T: DeserializeOwned>`
+- [x] Typed API beside the `serde_json::Value` one: typed queues (`boss.queue::<T>(name)`) and `send_typed::<T: Serialize>` for one-off typed payloads (`work_typed` folded into `TypedQueue::work` in 0.6)
 - [x] Middleware around handlers (logging, metrics, idempotency)
 - [x] `examples/`: basic worker, cron, flows, shutdown on `tokio::signal`, transactional send with sqlx
 - [x] docs.rs documentation with doctests
@@ -178,5 +178,4 @@ for tests.
 ## Open questions
 
 - chrono and chrono-tz are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0555, ignored in `deny.toml`). Time is on jiff; they stay on purpose because rrule needs them (a mature engine, kept behind the `RuleEngine` port), and for the opt-in `chrono` interop feature.
-- Whether the typed API replaces or sits beside the `Value` API (proposal: beside it).
 - The xmin horizon test assumes its transaction is the oldest on the server, so CI needs a dedicated database.

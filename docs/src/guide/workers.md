@@ -158,7 +158,7 @@ let options = WorkOptions::builder()
 | `work` | `Vec<Job>` | `Result<Value, HandlerError>` |
 | `work_per_job` | `Vec<Job>` | `Result<Vec<JobResult>, HandlerError>`, one outcome per job |
 | `work_detailed` | `Vec<JobDetails>` (every stored field) | `Result<Value, HandlerError>` |
-| `work_typed` | `Vec<TypedJob<T>>` | `Result<R: Serialize, HandlerError>` |
+| `boss.queue::<T>(name)?.work` | `Vec<TypedJob<T>>` | `Result<R: Serialize, HandlerError>` |
 | `work_transactional` | `Vec<Job>`, `JobTransaction` | `Result<(JobTransaction, Value), HandlerError>` |
 | `work_blocking` | `Vec<Job>`, on a blocking thread | `Result<Value, HandlerError>`, from a synchronous handler |
 

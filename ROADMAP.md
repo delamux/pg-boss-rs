@@ -77,6 +77,8 @@ Telemetry and tests:
   to `src/adapters/`, checked by `tests/architecture.rs`
 - [x] 0.3.0: typed queues, leases, permanent errors, job progress, payload codecs, CPU-bound
   handlers, and RRULE schedules that follow pg-boss across DST
+- [x] 0.4.0: `Unavailable` errors that keep a job's retries while its service is down, and a
+  per-worker circuit breaker
 
 ## Phase 4: optional
 

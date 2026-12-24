@@ -10,6 +10,16 @@ it is compatible with.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+Compatible with pg-boss 12.42.0, schema version 49. No database change: 0.3 and 0.4 clients, and
+pg-boss on Node.js, can share a schema. Nothing breaks: code that builds against 0.3 builds
+against 0.4 unchanged.
+
+This release lets workers ride out a service that is down: `Unavailable` keeps the jobs' retries
+while they wait, and a circuit breaker stops a worker from calling the service at all until it is
+back. Neither exists in pg-boss on Node.js.
+
 ### Added
 
 - Unavailable services: a handler error wrapped in `Unavailable` puts the batch's jobs back in

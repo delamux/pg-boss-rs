@@ -211,15 +211,9 @@ async fn off_work_without_waiting_returns_while_the_handler_runs() {
         .await
     );
     let began = std::time::Instant::now();
-    boss.off_work_with(
-        "q",
-        OffWorkOptions {
-            wait: false,
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
+    boss.off_work_with("q", OffWorkOptions::default().no_wait())
+        .await
+        .unwrap();
     assert!(began.elapsed() < Duration::from_secs(1));
     boss.stop().await.unwrap();
 }
@@ -259,8 +253,58 @@ async fn notify_worker_by_id_wakes_that_worker() {
     boss.stop().await.unwrap();
 }
 
+fn counting_worker(
+    count: Arc<AtomicUsize>,
+) -> impl Fn(Vec<pg_boss::Job>) -> std::future::Ready<Result<Value, pg_boss::HandlerError>> {
+    move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        std::future::ready(Ok(Value::Null))
+    }
+}
+
 #[tokio::test]
-async fn get_queues_by_name_returns_only_those_named() {
+async fn off_work_with_one_worker_stops_only_that_one() {
+    let boss = common::boss_with_queue("fx_off_work_id").await;
+    let fast = WorkOptions::builder()
+        .polling_interval(Duration::from_millis(500))
+        .build()
+        .unwrap();
+    let stopped = Arc::new(AtomicUsize::new(0));
+    let kept = Arc::new(AtomicUsize::new(0));
+    let id = boss
+        .work(
+            "q",
+            fast.clone(),
+            counting_worker(stopped.clone()),
+        )
+        .await
+        .unwrap();
+    boss.work("q", fast, counting_worker(kept.clone()))
+        .await
+        .unwrap();
+
+    boss.off_work_with(
+        "q",
+        OffWorkOptions::default().worker(id),
+    )
+    .await
+    .unwrap();
+    for _ in 0..3 {
+        boss.send("q", None).await.unwrap();
+    }
+
+    assert!(
+        common::eventually(PATIENCE, || async {
+            kept.load(Ordering::SeqCst) == 3
+        })
+        .await
+    );
+    assert_eq!(stopped.load(Ordering::SeqCst), 0);
+    boss.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn queues_named_returns_only_those_named() {
     let boss = common::boss_with_queue("fx_queues_named").await;
     for name in ["a", "b"] {
         boss.create_queue(name, QueueOptions::default())

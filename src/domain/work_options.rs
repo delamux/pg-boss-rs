@@ -68,15 +68,30 @@ impl WorkOptions {
     }
 }
 
-/// Options of [`crate::PgBoss::off_work_with`].
+/// Options of [`crate::PgBoss::off_work_with`]: which of the queue's workers to stop, and whether
+/// to wait for their current batches. Defaults to every worker, waiting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OffWorkOptions {
+    pub(crate) id: Option<WorkerId>,
+    pub(crate) wait: bool,
+}
+
+impl OffWorkOptions {
     /// Stops only the workers of one `work` call, or one worker loop (an id from
-    /// [`crate::WipData`]). Every worker of the queue when `None`.
-    pub id: Option<WorkerId>,
-    /// Waits for the current batches to settle. When false, returns at once; a stop still waits
-    /// for them.
-    pub wait: bool,
+    /// [`crate::WipData`]).
+    #[must_use]
+    pub fn worker(mut self, id: WorkerId) -> Self {
+        self.id = Some(id);
+        self
+    }
+
+    /// Returns once the workers are told to stop, without waiting for their current batches;
+    /// [`crate::PgBoss::stop`] still waits for them.
+    #[must_use]
+    pub fn no_wait(mut self) -> Self {
+        self.wait = false;
+        self
+    }
 }
 
 impl Default for OffWorkOptions {
@@ -273,6 +288,21 @@ impl WorkOptionsBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn off_work_stops_every_worker_and_waits_by_default() {
+        let options = OffWorkOptions::default();
+        assert_eq!(options.id, None);
+        assert!(options.wait);
+    }
+
+    #[test]
+    fn off_work_can_stop_one_worker_without_waiting() {
+        let id = WorkerId::random();
+        let options = OffWorkOptions::default().worker(id).no_wait();
+        assert_eq!(options.id, Some(id));
+        assert!(!options.wait);
+    }
 
     #[test]
     fn defaults_match_upstream() {

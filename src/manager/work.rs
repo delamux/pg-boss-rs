@@ -177,16 +177,17 @@ impl PgBoss {
     }
 
     /// Stops a queue's workers: all of them, or those of one `work` call or one worker loop.
-    /// With `wait` off, returns once they are told to stop; [`PgBoss::stop`] still waits for them.
+    /// With [`OffWorkOptions::no_wait`], returns once they are told to stop; [`PgBoss::stop`]
+    /// still waits for them.
     pub async fn off_work_with(&self, name: &str, options: OffWorkOptions) -> Result<(), Error> {
         let name = QueueName::try_from(name)?;
         let taken = self.take_loops(&name, options.id);
-        if options.wait {
-            for worker in taken {
-                worker.stop(self).await;
-            }
-        } else {
-            self.release_stopping(taken)
+        if !options.wait {
+            self.release_stopping(taken);
+            return Ok(());
+        }
+        for worker in taken {
+            worker.stop(self).await;
         }
         Ok(())
     }

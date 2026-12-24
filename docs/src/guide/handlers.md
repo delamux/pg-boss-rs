@@ -35,6 +35,9 @@ boss.work_per_job("payments", options, |jobs| async move {
 - `completed` completes the job with an optional output.
 - `failed` fails it; it retries while it has retries left.
 - `dead_letter` fails it for good and copies it to its dead letter queue, whatever retries are left.
+- `postponed` puts it back to wait for a service without spending a retry, for `retry_after` or
+  the queue's retry delay, like an [`Unavailable`](workers.md#unavailable-services) error does for a
+  whole batch. A pg-boss-rs addition.
 - Jobs the handler leaves out of the list fail.
 
 ## Every field: `work_detailed`

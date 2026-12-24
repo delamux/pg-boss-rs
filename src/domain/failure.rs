@@ -1,6 +1,8 @@
 use std::{error::Error, time::Duration};
 
-use super::{Permanent, Unavailable};
+use serde_json::Value;
+
+use super::{JobId, JobResult, Permanent, Unavailable};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Failure {
@@ -20,6 +22,14 @@ impl Failure {
             .map_or(Self::Retry, |unavailable| {
                 Self::Postpone(unavailable.delay())
             })
+    }
+
+    pub(crate) fn result(self, id: JobId, output: Value) -> JobResult {
+        match self {
+            Self::Retry => JobResult::failed(id, output),
+            Self::Terminal => JobResult::dead_letter(id, output),
+            Self::Postpone(delay) => JobResult::postponed(id, output, delay),
+        }
     }
 }
 
@@ -105,6 +115,25 @@ mod tests {
         assert_eq!(
             failure_of(outer_permanent),
             Failure::Terminal
+        );
+    }
+
+    #[test]
+    fn each_failure_settles_a_job_its_own_way() {
+        let id = JobId::random();
+        let output = serde_json::json!({"message": "down"});
+        let delay = Some(Duration::from_secs(30));
+        assert_eq!(
+            Failure::Retry.result(id, output.clone()),
+            JobResult::failed(id, output.clone())
+        );
+        assert_eq!(
+            Failure::Terminal.result(id, output.clone()),
+            JobResult::dead_letter(id, output.clone())
+        );
+        assert_eq!(
+            Failure::Postpone(delay).result(id, output.clone()),
+            JobResult::postponed(id, output, delay)
         );
     }
 }

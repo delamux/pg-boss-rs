@@ -134,6 +134,15 @@ impl PgBoss {
                 ),
                 settlement.dead_lettered,
             ),
+            (
+                Operation::Fail,
+                plan::fail_jobs_with_outputs(
+                    self.schema(),
+                    queue.table(),
+                    FailMode::Postpone,
+                ),
+                settlement.postponed,
+            ),
         ];
         for (operation, sql, entries) in statements
             .into_iter()

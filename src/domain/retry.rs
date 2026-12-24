@@ -2,6 +2,7 @@ use std::time::Duration;
 
 /// How the delay between retries grows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Backoff {
     /// Every retry waits the same retry delay.
     #[default]
@@ -37,6 +38,7 @@ impl Backoff {
 
 /// A change to an optional setting: keep it, set it, or clear it back to none.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Patch<T> {
     /// Leave the current value as it is.
     #[default]

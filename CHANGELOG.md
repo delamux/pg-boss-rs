@@ -10,6 +10,27 @@ it is compatible with.
 
 ## [Unreleased]
 
+### Breaking
+
+- Every public enum is `#[non_exhaustive]`, as the project's rules always said they would be:
+  `Backoff`, `BamStatus`, `JobOutcome`, `JobRefs`, `JobState`, `JobTarget`, `KeyMatch`,
+  `MissedPolicy`, `Patch`, `QueuePolicy`, `ScheduleKind`, `SchedulePrecision`, `SpyState`,
+  `StartAfter`, `StatsAggregate`, `StatsBucket`, `WarningType` and `WorkerState`. Building their
+  variants is unchanged; a `match` on one outside this crate needs a `_ =>` arm. From now on a
+  release can add a variant without breaking anyone, and an architecture test keeps it that way.
+
+### Added
+
+- `JobResult::postponed(id, output, retry_after)` and `JobOutcome::Postponed`: a per-job handler
+  puts a single job back to wait for a service without spending a retry, as `Unavailable` does
+  for a whole batch. pg-boss on Node.js has no counterpart.
+- The guide explains at-least-once delivery and how to make handlers safe to run twice.
+
+### Changed
+
+- A typed worker whose handler fails with `Unavailable` postpones the jobs it handed to the
+  handler and fails those whose payload could not be read, instead of postponing them all.
+
 ## [0.4.0] - 2026-12-24
 
 Compatible with pg-boss 12.42.0, schema version 49. No database change: 0.3 and 0.4 clients, and

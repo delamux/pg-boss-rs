@@ -4,6 +4,7 @@ use crate::Error;
 
 /// How a queue limits the jobs it holds. Each policy except `Standard` is enforced by a unique index.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum QueuePolicy {
     /// No limits.
     #[default]

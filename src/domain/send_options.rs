@@ -5,6 +5,7 @@ use crate::Error;
 
 /// When a job becomes available to workers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StartAfter {
     /// At this instant.
     At(Timestamp),

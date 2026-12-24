@@ -418,27 +418,9 @@ pub(crate) fn fail_jobs(schema: &SchemaName, table: &str, fenced: bool) -> Strin
     format!("WITH {body} {SETTLED_COUNT_AND_IDS}")
 }
 
-/// `$1` queue, `$2` ids, `$3` output, `$4` attempts, `$5` delay in seconds or NULL. Puts jobs
-/// still active under the attempt given back to wait for a service, without spending a retry.
-/// Returns `count` and `ids`.
-pub(crate) fn postpone_jobs(schema: &SchemaName, table: &str) -> String {
-    let predicate = format!(
-        "name = $1 AND id = ANY($2::uuid[]) {}",
-        attempt_fence(4)
-    );
-    let body = fail_body(
-        schema,
-        table,
-        &predicate,
-        "$3::jsonb",
-        FailMode::Postpone,
-    );
-    format!("WITH {body} {SETTLED_COUNT_AND_IDS}")
-}
-
 /// The per-job input of the `*_with_outputs` statements: the attempt each job was fetched at.
 const OUTPUTS_INPUT: &str = "outputs AS (
-      SELECT * FROM jsonb_to_recordset($2::text::jsonb) AS x (id uuid, retry_count int, output jsonb)
+      SELECT * FROM jsonb_to_recordset($2::text::jsonb) AS x (id uuid, retry_count int, output jsonb, retry_after float8)
     )";
 
 /// `$1` queue, `$2` JSON array of `{id, retry_count, output}`. Completes jobs still active under
@@ -485,13 +467,14 @@ pub(crate) enum FailMode {
     /// Fail at once and dead-letter, whatever retries remain.
     Terminal,
     /// Wait for a service without spending a retry: back to retry with `started_on` cleared, so
-    /// the next fetch does not count an attempt, after the delay in `$5` (seconds, or NULL for
-    /// the queue's retry delay), keeping the expiry the job was sent with.
+    /// the next fetch does not count an attempt, after the job's own `retry_after` (seconds, or
+    /// NULL for the queue's retry delay), keeping the expiry the job was sent with. Only the
+    /// `*_with_outputs` statements carry `retry_after`.
     Postpone,
 }
 
-/// The parameter of a postponing statement that holds its delay in seconds, or NULL.
-const POSTPONE_DELAY: &str = "$5::float8";
+/// A postponed job's delay in seconds, or NULL, from the per-job input.
+const POSTPONE_DELAY: &str = "(SELECT o.retry_after FROM outputs o WHERE o.id = deleted_jobs.id)";
 
 /// The CTEs that fail the jobs matching `predicate`, ending with `results`. `output` is an
 /// expression over the deleted row.

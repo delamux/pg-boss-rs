@@ -9,6 +9,7 @@ use crate::Error;
 
 /// Which of the jobs sharing a singleton key an update targets.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KeyMatch {
     /// The most recently created one.
     #[default]
@@ -21,6 +22,7 @@ pub enum KeyMatch {
 
 /// The waiting jobs an update or upsert edits.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum JobTarget {
     /// The job with this id.
     Id(JobId),

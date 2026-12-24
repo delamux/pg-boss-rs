@@ -13,6 +13,7 @@ use serde_json::Value;
 
 /// The points in a job's life a spy records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum SpyState {
     /// Sent.
     Created,

@@ -247,18 +247,10 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
                                 }
                                 Err(error) => {
                                     let failure = Failure::of(error.as_ref());
-                                    if matches!(failure, Failure::Postpone(_)) {
-                                        return Err(error);
-                                    }
                                     let output =
                                         json!({"name": "Error", "message": error.to_string()});
-                                    let settle = if failure == Failure::Terminal {
-                                        JobResult::dead_letter
-                                    } else {
-                                        JobResult::failed
-                                    };
                                     ids.into_iter()
-                                        .map(|id| settle(id, Some(output.clone())))
+                                        .map(|id| failure.result(id, output.clone()))
                                         .collect()
                                 }
                             }

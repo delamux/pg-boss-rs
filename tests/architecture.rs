@@ -393,3 +393,56 @@ fn the_check_tells_crate_paths_from_longer_names() {
         "let x = 1; "
     );
 }
+
+/// The `pub enum` declarations of a file whose attributes leave out `#[non_exhaustive]`, by name.
+fn exhaustive_public_enums(code: &str) -> Vec<String> {
+    let lines: Vec<&str> = code.lines().collect();
+    lines
+        .iter()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            let name = line.trim_start().strip_prefix("pub enum ")?;
+            let attributes = lines[..index]
+                .iter()
+                .rev()
+                .map(|line| line.trim())
+                .take_while(|line| line.starts_with("#[") || line.is_empty());
+            let marked = attributes
+                .into_iter()
+                .any(|line| line == "#[non_exhaustive]");
+            let name: String = name.chars().take_while(|&c| is_ident_char(c)).collect();
+            (!marked).then_some(name)
+        })
+        .collect()
+}
+
+#[test]
+fn public_enums_are_non_exhaustive() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let offences: Vec<String> = rust_files(&root.join("src"))
+        .into_iter()
+        .map(|path| (relative(root, &path), path))
+        .filter(|(file, _)| !EXEMPT.iter().any(|exempt| file.starts_with(exempt)))
+        .flat_map(|(file, path)| {
+            let text = fs::read_to_string(&path).expect("source file must be readable");
+            exhaustive_public_enums(&code_of_file(&text))
+                .into_iter()
+                .map(move |name| format!("{file}: {name}"))
+        })
+        .collect();
+    assert!(
+        offences.is_empty(),
+        "public enums are #[non_exhaustive], so a release can add a variant without breaking \
+         callers:\n{}",
+        offences.join("\n")
+    );
+}
+
+#[test]
+fn an_enum_is_marked_by_its_own_attributes() {
+    let code = "#[non_exhaustive]\npub enum Marked {}\n\n#[derive(Debug)]\npub enum Bare {}";
+    assert_eq!(
+        exhaustive_public_enums(code),
+        vec!["Bare".to_string()]
+    );
+}

@@ -35,6 +35,7 @@ impl From<&Job> for JobAttempt {
 
 /// The jobs a command targets: plain ids, or attempts that fence it to the claim that was fetched.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum JobRefs {
     /// Any job with these ids.
     Ids(Vec<JobId>),

@@ -63,6 +63,7 @@ pub struct LatencyPercentile {
 
 /// How a bucketed history collapses the readings in one bucket.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StatsAggregate {
     /// The highest count.
     #[default]
@@ -85,6 +86,7 @@ impl StatsAggregate {
 
 /// How recorded history is grouped into time buckets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StatsBucket {
     /// Buckets this many seconds wide.
     Seconds(u32),

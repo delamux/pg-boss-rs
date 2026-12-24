@@ -582,17 +582,17 @@ impl<T: Fetched> Worker<T> {
             .and_then(Value::as_str)
             .map(String::from);
         let outcome = match (outcome, failure) {
-            (Err(output), Failure::Terminal) => Ok(Reply::PerJob(
+            (Err(output), failure) if failure != Failure::Retry => Ok(Reply::PerJob(
                 ids.iter()
-                    .map(|id| JobResult::dead_letter(*id, output.clone()))
+                    .map(|id| failure.result(*id, output.clone()))
                     .collect(),
             )),
             (outcome, _) => outcome,
         };
         let single = ids.len() == 1;
         let settling = async {
-            match (outcome, failure) {
-                (Ok(Reply::Batch(output)), _) => {
+            match outcome {
+                Ok(Reply::Batch(output)) => {
                     let output = single.then_some(output).filter(|value| !value.is_null());
                     (
                         settle_retrying(|| {
@@ -607,8 +607,8 @@ impl<T: Fetched> Worker<T> {
                         0,
                     )
                 }
-                (Ok(Reply::Committed), _) => (Ok(()), 0),
-                (Ok(Reply::PerJob(results)), _) => {
+                Ok(Reply::Committed) => (Ok(()), 0),
+                Ok(Reply::PerJob(results)) => {
                     let settlement = Settlement::of(&batch, results);
                     let failures = settlement.failures();
                     (
@@ -619,20 +619,7 @@ impl<T: Fetched> Worker<T> {
                         failures,
                     )
                 }
-                (Err(output), Failure::Postpone(delay)) => (
-                    settle_retrying(|| {
-                        self.boss.postpone(
-                            self.name.as_str(),
-                            attempts.clone(),
-                            output.clone(),
-                            delay,
-                        )
-                    })
-                    .await
-                    .map(drop),
-                    0,
-                ),
-                (Err(output), _) => (
+                Err(output) => (
                     settle_retrying(|| {
                         self.boss.fail(
                             self.name.as_str(),

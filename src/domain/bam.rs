@@ -19,6 +19,7 @@ const LIST_LIMIT_MAX: u32 = 100_000;
 
 /// Where a BAM command is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum BamStatus {
     /// Waiting to run.
     Pending,

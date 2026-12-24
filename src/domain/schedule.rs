@@ -94,6 +94,7 @@ impl Recurrence for CronExpression {
 
 /// What a schedule's expression is written in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ScheduleKind {
     /// A cron expression, five or six fields.
     #[default]
@@ -225,6 +226,7 @@ impl TryFrom<&str> for CronExpression {
 
 /// What to send for occurrences that fell in a gap between cron passes, such as downtime.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MissedPolicy {
     /// Send nothing for them.
     #[default]
@@ -262,6 +264,7 @@ impl FromStr for MissedPolicy {
 
 /// How finely a schedule sends the occurrences of an expression with a seconds field.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SchedulePrecision {
     /// At most one job a minute, for the minute's first occurrence.
     #[default]

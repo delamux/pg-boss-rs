@@ -50,6 +50,27 @@ rows other workers hold (`FOR UPDATE SKIP LOCKED`) and marks them active, all at
 policies, group limits and singleton keys are enforced in the database, so they hold across
 every client, in Rust or Node.js.
 
+## Delivery: at least once
+
+`SKIP LOCKED` hands each job to one worker at a time, so two workers never run the same job
+together. A job can still run more than once, one run after another:
+
+- The worker dies, or its handler runs past `expire_in`, before settling the job. Maintenance
+  expires it and it is fetched again.
+- The handler reached an external service, but the answer was lost on the way back (a timeout, a
+  dropped connection). The job fails, is retried, and calls the service again.
+
+No queue built on a database can tell those cases apart from a job that never ran, so pg-boss-rs,
+like pg-boss, delivers **at least once**. Make handlers safe to run twice:
+
+- Pass the job id to services that take an idempotency key (`Idempotency-Key` headers in payment
+  and mail APIs): the second call returns the first answer instead of acting again.
+- Write to your own database in the same transaction that completes the job, with a
+  [transactional worker](../guide/transactional.md): the write and the completion commit together
+  or not at all.
+- Otherwise, record what was done under the job id and check it first, for example in a
+  [middleware](../guide/middleware.md).
+
 ## Waking workers
 
 Workers poll every `polling_interval` (2 s by default). For queues created with `notify(true)`,

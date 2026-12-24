@@ -12,8 +12,8 @@ use std::{
 };
 
 use pg_boss::{
-    HandlerError, JobDetails, JobId, JobState, PgBoss, QueueOptions, SendOptions, Timestamp,
-    TypedJob, Unavailable, WorkOptions,
+    HandlerError, JobDetails, JobId, JobResult, JobState, PgBoss, QueueOptions, SendOptions,
+    Timestamp, TypedJob, Unavailable, WorkOptions,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -239,4 +239,93 @@ async fn a_blocking_worker_postpones_jobs_on_an_unavailable_error() {
         job.start_after()
     );
     assert_eq!(job.started_on(), None);
+}
+
+fn batches_of_two() -> WorkOptions {
+    WorkOptions::builder()
+        .batch_size(2)
+        .polling_interval(Duration::from_millis(500))
+        .build()
+        .unwrap()
+}
+
+async fn send_data(boss: &PgBoss, data: Value) -> JobId {
+    boss.send("q", data, SendOptions::default())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_per_job_handler_postpones_one_job_and_completes_another() {
+    let boss = boss_with_queue("unavailable_per_job", one_retry()).await;
+    let waiting = send_data(&boss, json!({"n": 0})).await;
+    let done = send_data(&boss, json!({"n": 1})).await;
+    boss.work_per_job(
+        "q",
+        batches_of_two(),
+        |jobs| async move {
+            Ok(jobs
+                .iter()
+                .map(|job| match job.data()["n"].as_i64() {
+                    Some(0) => JobResult::postponed(
+                        job.id(),
+                        json!({"message": "out of credit"}),
+                        Some(AN_HOUR),
+                    ),
+                    _ => JobResult::completed(job.id(), None),
+                })
+                .collect())
+        },
+    )
+    .await
+    .unwrap();
+    assert!(reaches(&boss, done, JobState::Completed).await);
+    assert!(reaches(&boss, waiting, JobState::Retry).await);
+    boss.stop().await.unwrap();
+    let job = details(&boss, waiting).await;
+    assert!(
+        waits_about(&job, AN_HOUR),
+        "{}",
+        job.start_after()
+    );
+    assert_eq!(job.started_on(), None);
+    assert_eq!(
+        job.output().unwrap()["message"],
+        json!("out of credit")
+    );
+}
+
+#[tokio::test]
+async fn a_typed_worker_postpones_its_jobs_and_fails_those_it_cannot_read() {
+    let boss = boss_with_queue("unavailable_typed_rejects", one_retry()).await;
+    let readable = send_data(&boss, json!({"n": 1})).await;
+    let unreadable = send_data(&boss, json!({"n": "one"})).await;
+    boss.queue::<Email>("q")
+        .unwrap()
+        .work(
+            batches_of_two(),
+            |_jobs: Vec<TypedJob<Email>>| async move {
+                Err::<(), HandlerError>(
+                    Unavailable::new("resend is down")
+                        .retry_after(AN_HOUR)
+                        .into(),
+                )
+            },
+        )
+        .await
+        .unwrap();
+    assert!(reaches(&boss, readable, JobState::Retry).await);
+    assert!(reaches(&boss, unreadable, JobState::Retry).await);
+    boss.stop().await.unwrap();
+    assert_eq!(
+        details(&boss, readable).await.started_on(),
+        None
+    );
+    let rejected = details(&boss, unreadable).await;
+    assert!(rejected.started_on().is_some());
+    assert_eq!(
+        rejected.output().unwrap()["name"],
+        json!("PayloadError")
+    );
 }

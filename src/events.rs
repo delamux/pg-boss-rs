@@ -152,6 +152,7 @@ pub struct BamEvent {
 
 /// Where a worker loop is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum WorkerState {
     /// Started, not yet fetched.
     Created,

@@ -8,6 +8,7 @@ const MAX_LIMIT: u32 = 100_000;
 
 /// Kind of a warning pg-boss raises, as stored in the warning table.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum WarningType {
     /// A statement took longer than the slow query threshold.
     SlowQuery,

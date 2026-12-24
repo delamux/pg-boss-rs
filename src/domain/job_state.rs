@@ -4,6 +4,7 @@ use crate::Error;
 
 /// Lifecycle state of a job. The order matches the Postgres enum, so `Created < Active`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
 pub enum JobState {
     /// Waiting to be fetched.
     Created,

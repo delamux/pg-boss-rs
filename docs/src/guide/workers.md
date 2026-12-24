@@ -82,10 +82,14 @@ boss.work("emails", WorkOptions::default(), |jobs| async move {
   something different by them. The mapping above is a common starting point.
 - `Unavailable` is found anywhere in the error's `source()` chain. A `Permanent` in the same chain
   wins: a job that is wrong does not get better by waiting.
-- Typed and blocking workers behave the same. A typed worker postpones its whole batch, payloads
-  that failed to deserialize included; they fail on a later attempt.
+- Typed and blocking workers behave the same. A typed worker postpones the jobs it handed to the
+  handler; payloads that failed to deserialize fail, spending a retry, because waiting does not
+  fix them.
+- A per-job handler postpones single jobs with `JobResult::postponed(id, output, retry_after)`
+  (see [Handlers](handlers.md)).
 - A retried send can deliver twice when the first attempt reached the service but its answer was
-  lost. Pass the job id as the provider's idempotency key, if it takes one.
+  lost. Pass the job id as the provider's idempotency key, if it takes one (see
+  [Delivery: at least once](../getting-started/how-it-works.md#delivery-at-least-once)).
 
 This is a pg-boss-rs addition: pg-boss on Node.js has no counterpart, and its workers spend a
 retry on every error. A job a Rust worker postponed is an ordinary waiting job in the database,

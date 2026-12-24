@@ -140,7 +140,9 @@ current API, so none of them needs a breaking release.
   schema change
 - [x] Unavailable services: `Unavailable::new(error).retry_after(delay)` puts jobs back to wait
   for a service without spending a retry, bounded by their retention (not in pg-boss)
-- [ ] Circuit breaker per queue: pause a queue while its failure rate is over a threshold
+- [x] Circuit breaker per worker: `WorkOptions::circuit_breaker` stops fetching after so many
+  `Unavailable` batches in a row and probes every cool down (local, no schema change; not in
+  pg-boss)
 - [x] Permanent errors: a handler returns `Err(Permanent::new(..).into())` to fail without spending
   retries
 

@@ -19,6 +19,12 @@ it is compatible with.
   retention runs out, counted from when they were sent. A `Permanent` in the same error chain
   wins. Plain, typed and blocking workers honour it. pg-boss on Node.js has no counterpart; Node
   workers fetch a postponed job without counting an attempt.
+- Circuit breaker: `WorkOptions::circuit_breaker(CircuitBreaker::new(failures, cool_down)?)`
+  stops a worker from fetching after so many `Unavailable` batches in a row, so the queue's jobs
+  wait untouched instead of each calling a service that is down, and lets one job through every
+  `cool_down` to probe. Only `Unavailable` counts. It is off by default, local to the `work` call
+  like the rate limit, and emits `Event::CircuitOpened` and `Event::CircuitClosed`. pg-boss on
+  Node.js has no counterpart.
 
 ## [0.3.0] - 2026-12-24
 

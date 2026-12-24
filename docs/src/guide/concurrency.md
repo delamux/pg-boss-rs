@@ -61,3 +61,41 @@ did not get are returned.
 The limit is **per worker**: two workers, or two processes, with the same limit start up to
 twice as many jobs. For a global limit, run the queue in one worker, or use a `Singleton`
 queue policy.
+
+## Circuit breaker
+
+[`Unavailable`](workers.md#unavailable-services) keeps a job's retries while a service is down,
+but each job still calls the service when its turn comes: ten thousand waiting emails make ten
+thousand calls to a mail provider that is down, and as many writes to the database. A circuit
+breaker stops the worker from fetching instead:
+
+```rust
+use pg_boss::CircuitBreaker;
+
+let options = WorkOptions::builder()
+    .circuit_breaker(CircuitBreaker::new(5, Duration::from_secs(60))?) // 5 in a row, probe every minute
+    .build()?;
+```
+
+```
+  CLOSED    fetches as usual, counting Unavailable batches in a row
+     |  5 in a row
+     v
+  OPEN      fetches nothing; the queue's jobs wait untouched
+     |  60 seconds later
+     v
+  PROBING   lets one job through
+     |-- it does not fail with Unavailable --> CLOSED
+     +-- it fails with Unavailable ----------> OPEN for another 60 seconds
+```
+
+- Only `Unavailable` counts. A completed batch, an ordinary error or a `Permanent` one starts the
+  count again, so a run of bad payloads never stops the queue.
+- It is off by default, and **per worker**, like the rate limit: shared by the loops of one
+  `work` call, kept in memory, and started closed. Two processes each have their own, and no
+  table or migration is involved.
+- While it is open the jobs sit in the queue, so a backlog grows. `Event::CircuitOpened` and
+  `Event::CircuitClosed` say when it opens and closes, and a warning is logged, so a stopped
+  worker is not mistaken for a stuck one (see [Events](../operations/observability.md#events)).
+
+This is a pg-boss-rs addition: pg-boss on Node.js has no circuit breaker.

@@ -76,16 +76,16 @@ pub use adapters::Zstd;
 pub use client::{PgBoss, PgBossBuilder};
 pub use clock::{Clock, SystemClock};
 pub use domain::{
-    Backoff, Chain, CodecError, CommandResponse, CompleteOptions, CronExpression, DependencyOutput,
-    DependencyRef, EventName, FetchOptions, FetchOptionsBuilder, FindJobs, FindJobsBuilder,
-    FlowJob, GroupConcurrency, Job, JobAttempt, JobDetails, JobGroup, JobOutcome, JobRefs,
-    JobResult, JobSource, JobState, JobTarget, JobUpdate, JobUpdateBuilder, KeyMatch, MissedPolicy,
-    OffWorkOptions, Patch, PayloadCodec, Permanent, Progress, Queue, QueueCounts, QueueDeltas,
-    QueueName, QueueOptions, QueueOptionsBuilder, QueuePolicy, RateLimit, RecurrenceRule,
-    RedriveOptions, RedriveOptionsBuilder, RedrivePreview, Schedule, ScheduleKind, ScheduleOptions,
-    ScheduleOptionsBuilder, SchedulePrecision, SchemaName, SendOptions, SendOptionsBuilder,
-    StartAfter, Subscription, Unavailable, UpdateQueueOptions, UpdateQueueOptionsBuilder,
-    UpsertResult, WorkOptions, WorkOptionsBuilder,
+    Backoff, Chain, CircuitBreaker, CodecError, CommandResponse, CompleteOptions, CronExpression,
+    DependencyOutput, DependencyRef, EventName, FetchOptions, FetchOptionsBuilder, FindJobs,
+    FindJobsBuilder, FlowJob, GroupConcurrency, Job, JobAttempt, JobDetails, JobGroup, JobOutcome,
+    JobRefs, JobResult, JobSource, JobState, JobTarget, JobUpdate, JobUpdateBuilder, KeyMatch,
+    MissedPolicy, OffWorkOptions, Patch, PayloadCodec, Permanent, Progress, Queue, QueueCounts,
+    QueueDeltas, QueueName, QueueOptions, QueueOptionsBuilder, QueuePolicy, RateLimit,
+    RecurrenceRule, RedriveOptions, RedriveOptionsBuilder, RedrivePreview, Schedule, ScheduleKind,
+    ScheduleOptions, ScheduleOptionsBuilder, SchedulePrecision, SchemaName, SendOptions,
+    SendOptionsBuilder, StartAfter, Subscription, Unavailable, UpdateQueueOptions,
+    UpdateQueueOptionsBuilder, UpsertResult, WorkOptions, WorkOptionsBuilder,
 };
 pub use domain::{BamEntriesQuery, BamEntry, BamStatus, BamStatusSummary, UnknownBamStatus};
 pub use domain::{BamId, InstanceId, JobId, ParseIdError, WarningId, WorkerId};

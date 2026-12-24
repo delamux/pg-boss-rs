@@ -113,6 +113,20 @@ pub enum Event {
         /// What it reported.
         progress: Progress,
     },
+    /// A worker's [`crate::CircuitBreaker`] opened: it stops fetching from the queue until a probe,
+    /// once `cool_down` has passed, finds the service back.
+    CircuitOpened {
+        /// The worker's queue.
+        queue: QueueName,
+        /// How long until the worker lets one job through to probe.
+        cool_down: Duration,
+    },
+    /// A worker's [`crate::CircuitBreaker`] closed after a probe found the service back: the worker
+    /// fetches as usual again.
+    CircuitClosed {
+        /// The worker's queue.
+        queue: QueueName,
+    },
     /// The client stopped.
     Stopped,
 }

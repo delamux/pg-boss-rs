@@ -10,13 +10,13 @@ use serde_json::{Value, json};
 use crate::{
     Error, PgBoss,
     db::rows::{JobDetailsRow, JobRow},
-    domain::{BatchSignal, CancelReason, JobSignal},
     domain::{
-        Failure, FetchOptions, Job, JobAttempt, JobDetails, JobId, JobRefs, JobResult, LocalGroups,
-        QueueName, Settlement, Timestamp, TokenBucket, WarningType, WorkOptions, WorkerId,
-        group_fetch::Claimed,
+        Allowance, Change, Circuit, Failure, FetchOptions, Job, JobAttempt, JobDetails, JobId,
+        JobRefs, JobResult, LocalGroups, QueueName, Settlement, Timestamp, TokenBucket,
+        WarningType, WorkOptions, WorkerId, group_fetch::Claimed,
     },
-    events::{EventSource, WorkerState},
+    domain::{BatchSignal, CancelReason, JobSignal},
+    events::{Event, EventSource, WorkerState},
     rt::{self, Instant, Notify, Task, watch},
     sync::Locked,
 };
@@ -114,6 +114,9 @@ impl WorkerHandle {
                 Instant::now().into_std(),
             )))
         });
+        let circuit = options
+            .circuit_breaker
+            .map(|breaker| Arc::new(Mutex::new(Circuit::new(breaker))));
         let loops = (0..options.local_concurrency)
             .map(|_| {
                 let (stop, stopped) = watch::channel(false);
@@ -130,6 +133,7 @@ impl WorkerHandle {
                     in_flight: in_flight.clone(),
                     own_waker: waker.clone(),
                     rate: rate.clone(),
+                    circuit: circuit.clone(),
                 };
                 WorkerLoop {
                     id: drain_key,
@@ -260,20 +264,41 @@ struct Worker<T: Fetched> {
     in_flight: InFlight,
     own_waker: Arc<Notify>,
     rate: Option<Rate>,
+    circuit: Option<Breaker>,
 }
 
 /// The token bucket the loops of one `work` call share.
 type Rate = Arc<Mutex<TokenBucket>>;
 
+/// The circuit breaker the loops of one `work` call share.
+type Breaker = Arc<Mutex<Circuit>>;
+
 impl<T: Fetched> Worker<T> {
-    /// Jobs the next fetch may ask for: the batch size, capped by the rate limit's tokens.
-    fn allowance(&self) -> u32 {
-        self.rate.as_ref().map_or(self.options.batch_size, |rate| {
-            rate.locked().take(
-                self.options.batch_size,
-                Instant::now().into_std(),
-            )
-        })
+    /// What the next fetch may ask for: the batch size, nothing while the circuit is open, a
+    /// single probe once it has cooled down, all capped by the rate limit's tokens.
+    fn allowance(&self) -> Allowance {
+        let now = Instant::now().into_std();
+        let granted = self.circuit.as_ref().map_or(
+            Allowance::Batch(self.options.batch_size),
+            |circuit| circuit.locked().allowance(self.options.batch_size, now),
+        );
+        let wanted = match granted {
+            Allowance::Batch(jobs) => jobs,
+            Allowance::Probe => 1,
+            Allowance::Wait => return Allowance::Wait,
+        };
+        let taken = self.rate.as_ref().map_or(wanted, |rate| {
+            rate.locked().take(wanted, now)
+        });
+        if taken == 0 {
+            self.hand_back(granted);
+            return Allowance::Wait;
+        }
+        if granted == Allowance::Probe {
+            Allowance::Probe
+        } else {
+            Allowance::Batch(taken)
+        }
     }
 
     /// Gives back the tokens of jobs a fetch asked for but did not get.
@@ -284,11 +309,52 @@ impl<T: Fetched> Worker<T> {
         }
     }
 
-    /// How long until the rate limit allows another job.
-    fn rate_wait(&self) -> Duration {
-        self.rate.as_ref().map_or(Duration::ZERO, |rate| {
-            rate.locked().until_next(Instant::now().into_std())
-        })
+    /// Gives back a probe this loop was granted but did not use, so another can be granted.
+    fn hand_back(&self, allowance: Allowance) {
+        if allowance != Allowance::Probe {
+            return;
+        }
+        if let Some(circuit) = &self.circuit {
+            circuit.locked().probe_unused(Instant::now().into_std());
+        }
+    }
+
+    /// How long until the rate limit allows another job and the circuit lets one through.
+    fn allowance_wait(&self) -> Duration {
+        let now = Instant::now().into_std();
+        let rate = self.rate.as_ref().map_or(Duration::ZERO, |rate| {
+            rate.locked().until_next(now)
+        });
+        let circuit = self.circuit.as_ref().map_or(Duration::ZERO, |circuit| {
+            circuit.locked().wait(now)
+        });
+        rate.max(circuit)
+    }
+
+    /// Tells the circuit how a batch ended, reporting it when it opens or closes.
+    fn record(&self, failure: Failure) {
+        let Some(circuit) = &self.circuit else {
+            return;
+        };
+        let change = match failure {
+            Failure::Postpone(_) => circuit.locked().unavailable(Instant::now().into_std()),
+            Failure::Retry | Failure::Terminal => circuit.locked().recovered(),
+        };
+        let Some(change) = change else {
+            return;
+        };
+        let queue = self.name.clone();
+        let event = match change {
+            Change::Opened { cool_down } => {
+                tracing::warn!(queue = %queue, ?cool_down, "circuit opened: the queue's service is unavailable");
+                Event::CircuitOpened { queue, cool_down }
+            }
+            Change::Closed => {
+                tracing::info!(queue = %queue, "circuit closed: the queue's service is back");
+                Event::CircuitClosed { queue }
+            }
+        };
+        self.boss.event_bus().emit(event);
     }
 
     /// The next fetch: the worker's filter, minus groups at this handle's local limit.
@@ -351,19 +417,23 @@ impl<T: Fetched> Worker<T> {
             own_notified.as_mut().enable();
 
             let allowance = self.allowance();
-            if allowance == 0 {
-                rt::nap(
-                    self.rate_wait().max(MIN_SLEEP),
-                    &mut stopped,
-                )
-                .await;
-                continue;
-            }
+            let asked = match allowance {
+                Allowance::Batch(jobs) => jobs,
+                Allowance::Probe => 1,
+                Allowance::Wait => {
+                    rt::nap(
+                        self.allowance_wait().max(MIN_SLEEP),
+                        &mut stopped,
+                    )
+                    .await;
+                    continue;
+                }
+            };
             let fetch = self
                 .boss
                 .claim::<T::Row, T>(
                     self.name.as_str(),
-                    &self.fetch_options(allowance),
+                    &self.fetch_options(asked),
                     T::DETAILS,
                     self.local_snapshot(),
                 )
@@ -371,10 +441,11 @@ impl<T: Fetched> Worker<T> {
             events.progress(key, |wip| {
                 wip.last_fetched_on = Some(Timestamp::now())
             });
-            self.return_unused(
-                allowance,
-                fetch.as_ref().map_or(0, Vec::len),
-            );
+            let got = fetch.as_ref().map_or(0, Vec::len);
+            self.return_unused(asked, got);
+            if got == 0 {
+                self.hand_back(allowance);
+            }
             let fetched = match fetch {
                 Ok(jobs) if jobs.is_empty() => 0,
                 Ok(jobs) => {
@@ -484,6 +555,7 @@ impl<T: Fetched> Worker<T> {
             Ok(Ok(Err(error))) => Failure::of(error.as_ref()),
             _ => Failure::Retry,
         };
+        self.record(failure);
         let outcome = match finished {
             Ok(Ok(result)) => result.map_err(|error| error_output(&error.to_string())),
             Ok(Err(join_error)) => Err(error_output(&format!(

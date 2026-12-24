@@ -36,4 +36,7 @@ pg-boss uses strings (`QueuePolicy`, `JobState`, `Backoff`).
   a service without spending a retry, still bounded by their retention. Node workers fetch those
   jobs without counting an attempt, but spend a retry on every error they get themselves (see
   [Unavailable services](../guide/workers.md#unavailable-services)).
+- A per-worker circuit breaker, which pg-boss does not have: after so many `Unavailable` batches
+  in a row a worker stops fetching and probes the service now and then (see
+  [Circuit breaker](../guide/concurrency.md#circuit-breaker)).
 - Caller-supplied connections (pg-boss's `db` option) are `boss.on(&mut tx)`, a scoped handle.

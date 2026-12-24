@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{GroupConcurrency, JobFilter, RateLimit, WorkerId};
+use super::{CircuitBreaker, GroupConcurrency, JobFilter, RateLimit, WorkerId};
 use crate::Error;
 
 const MIN_POLLING_INTERVAL: Duration = Duration::from_millis(500);
@@ -23,6 +23,7 @@ pub struct WorkOptions {
     pub(crate) local_group_concurrency: Option<GroupConcurrency>,
     pub(crate) transaction_timeout: Option<Duration>,
     pub(crate) rate_limit: Option<RateLimit>,
+    pub(crate) circuit_breaker: Option<CircuitBreaker>,
 }
 
 impl Default for WorkOptions {
@@ -39,6 +40,7 @@ impl Default for WorkOptions {
             local_group_concurrency: None,
             transaction_timeout: None,
             rate_limit: None,
+            circuit_breaker: None,
         }
     }
 }
@@ -100,12 +102,20 @@ pub struct WorkOptionsBuilder {
     local_group_concurrency: Option<GroupConcurrency>,
     transaction_timeout: Option<Duration>,
     rate_limit: Option<RateLimit>,
+    circuit_breaker: Option<CircuitBreaker>,
 }
 
 impl WorkOptionsBuilder {
     /// Starts at most so many jobs per period, across this worker's loops. See [`RateLimit`].
     pub fn rate_limit(mut self, limit: RateLimit) -> Self {
         self.rate_limit = Some(limit);
+        self
+    }
+
+    /// Stops fetching while the jobs' service is unavailable, probing it now and then. See
+    /// [`CircuitBreaker`]; off by default.
+    pub fn circuit_breaker(mut self, breaker: CircuitBreaker) -> Self {
+        self.circuit_breaker = Some(breaker);
         self
     }
 
@@ -255,6 +265,7 @@ impl WorkOptionsBuilder {
             local_group_concurrency: self.local_group_concurrency,
             transaction_timeout: self.transaction_timeout,
             rate_limit: self.rate_limit,
+            circuit_breaker: self.circuit_breaker,
         })
     }
 }

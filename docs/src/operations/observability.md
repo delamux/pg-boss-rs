@@ -33,6 +33,8 @@ tokio::spawn(async move {
 | `Bam(BamEvent)` | A deferred migration command started, finished, failed or was rejected. |
 | `Flow { .. }` | The flow resolver released jobs. |
 | `Progress { queue, id, progress }` | A running job reported its progress through `progress`. |
+| `CircuitOpened { queue, cool_down }` | A worker's circuit breaker opened: it stops fetching until a probe finds the service back. |
+| `CircuitClosed { queue }` | A worker's circuit breaker closed: it fetches as usual again. |
 | `Stopped` | The client stopped. |
 
 `get_wip_data()` reads the current work-in-progress without waiting for an event.

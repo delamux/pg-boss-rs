@@ -1,4 +1,5 @@
 mod bam;
+mod circuit_breaker;
 mod claim;
 mod codec;
 pub(crate) mod defaults;
@@ -48,6 +49,8 @@ mod work_options;
 
 pub(crate) use bam::{BAM_CLAIM_LOCK, BAM_INTERVAL, BAM_LIVENESS_GRACE_SECONDS};
 pub use bam::{BamEntriesQuery, BamEntry, BamStatus, BamStatusSummary, UnknownBamStatus};
+pub use circuit_breaker::CircuitBreaker;
+pub(crate) use circuit_breaker::{Allowance, Change, Circuit};
 pub(crate) use claim::claim_retry_delay;
 pub(crate) use codec::PayloadFormat;
 pub use codec::{Chain, CodecError, PayloadCodec};

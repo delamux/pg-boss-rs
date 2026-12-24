@@ -95,11 +95,15 @@ async fn counts_the_jobs_of_each_queue() {
     for _ in 0..3 {
         boss.send("q", None).await.unwrap();
     }
-    boss.send_after(
+    boss.send_with(
         "q",
         None,
-        SendOptions::default(),
-        pg_boss::StartAfter::Delay(Duration::from_secs(3600)),
+        SendOptions::builder()
+            .start_after(pg_boss::StartAfter::Delay(
+                Duration::from_secs(3600),
+            ))
+            .build()
+            .unwrap(),
     )
     .await
     .unwrap();

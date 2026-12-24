@@ -132,47 +132,6 @@ impl PgBoss {
         }
     }
 
-    /// Sends a job that starts later.
-    pub async fn send_after(
-        &self,
-        name: &str,
-        data: impl Into<Option<Payload>>,
-        options: SendOptions,
-        start_after: StartAfter,
-    ) -> Result<Option<JobId>, Error> {
-        let options = SendOptions {
-            start_after: Some(start_after),
-            ..options
-        };
-        self.send_with(name, data, options).await
-    }
-
-    /// Sends a job unless one was already accepted in the current slot of `slot` length.
-    pub async fn send_throttled(
-        &self,
-        name: &str,
-        data: impl Into<Option<Payload>>,
-        options: SendOptions,
-        slot: Duration,
-        key: Option<&str>,
-    ) -> Result<Option<JobId>, Error> {
-        let options = options.throttled(slot, key.map(str::to_string), false)?;
-        self.send_with(name, data, options).await
-    }
-
-    /// Like [`PgBoss::send_throttled`], but a job refused for the current slot is queued for the next one.
-    pub async fn send_debounced(
-        &self,
-        name: &str,
-        data: impl Into<Option<Payload>>,
-        options: SendOptions,
-        slot: Duration,
-        key: Option<&str>,
-    ) -> Result<Option<JobId>, Error> {
-        let options = options.throttled(slot, key.map(str::to_string), true)?;
-        self.send_with(name, data, options).await
-    }
-
     /// Sends several jobs in one statement. Returns the ids of the jobs that were created.
     pub async fn insert(
         &self,

@@ -315,14 +315,14 @@ proptest! {
     }
 
     #[test]
-    fn send_options_need_a_singleton_slot_of_a_second(millis in 0u64..5_000, next in any::<bool>()) {
+    fn send_options_need_a_throttle_slot_of_a_second(millis in 0u64..5_000, next in any::<bool>()) {
         let slot = Duration::from_millis(millis);
         let builder = SendOptions::builder();
-        let builder = if next { builder.singleton_next_slot(slot) } else { builder.singleton(slot) };
+        let builder = if next { builder.debounce(slot) } else { builder.throttle(slot) };
         let result = builder.build();
         prop_assert_eq!(result.is_ok(), millis >= 1_000);
         if millis < 1_000 {
-            prop_assert!(is_invalid_option(result, "singleton"));
+            prop_assert!(is_invalid_option(result, "throttle"));
         }
     }
 
@@ -394,14 +394,14 @@ proptest! {
     #[test]
     fn second_precision_refuses_the_next_slot(seconds in 1u64..120) {
         let send = SendOptions::builder()
-            .singleton_next_slot(Duration::from_secs(seconds))
+            .debounce(Duration::from_secs(seconds))
             .build()
             .unwrap();
         let options = ScheduleOptions::builder()
             .precision(SchedulePrecision::Second)
             .send_options(send.clone())
             .build();
-        prop_assert!(is_invalid_option(options, "singleton_next_slot"));
+        prop_assert!(is_invalid_option(options, "debounce"));
         prop_assert!(ScheduleOptions::builder().send_options(send).build().is_ok());
     }
 

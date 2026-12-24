@@ -108,11 +108,15 @@ async fn fetches_by_priority_and_batch_size() {
 #[tokio::test]
 async fn delayed_jobs_wait_unless_start_after_is_ignored() {
     let boss = common::boss_with_queue_options("jobs_delayed", standard()).await;
-    boss.send_after(
+    boss.send_with(
         "q",
         None,
-        SendOptions::default(),
-        StartAfter::Delay(Duration::from_secs(60)),
+        SendOptions::builder()
+            .start_after(StartAfter::Delay(Duration::from_secs(
+                60,
+            )))
+            .build()
+            .unwrap(),
     )
     .await
     .unwrap();
@@ -134,11 +138,13 @@ async fn start_after_accepts_an_instant() {
         .checked_add(Duration::from_secs(3600))
         .unwrap();
     let id = boss
-        .send_after(
+        .send_with(
             "q",
             None,
-            SendOptions::default(),
-            StartAfter::At(at),
+            SendOptions::builder()
+                .start_after(StartAfter::At(at))
+                .build()
+                .unwrap(),
         )
         .await
         .unwrap()
@@ -292,22 +298,18 @@ async fn throttling_accepts_one_job_per_slot() {
     let boss = common::boss_with_queue_options("jobs_throttle", standard()).await;
     let slot = Duration::from_secs(60);
     let first = boss
-        .send_throttled(
+        .send_with(
             "q",
             None,
-            SendOptions::default(),
-            slot,
-            None,
+            SendOptions::builder().throttle(slot).build().unwrap(),
         )
         .await
         .unwrap();
     let second = boss
-        .send_throttled(
+        .send_with(
             "q",
             None,
-            SendOptions::default(),
-            slot,
-            None,
+            SendOptions::builder().throttle(slot).build().unwrap(),
         )
         .await
         .unwrap();
@@ -319,22 +321,18 @@ async fn throttling_accepts_one_job_per_slot() {
 async fn debouncing_queues_the_refused_job_for_the_next_slot() {
     let boss = common::boss_with_queue_options("jobs_debounce", standard()).await;
     let slot = Duration::from_secs(60);
-    boss.send_debounced(
+    boss.send_with(
         "q",
         None,
-        SendOptions::default(),
-        slot,
-        None,
+        SendOptions::builder().debounce(slot).build().unwrap(),
     )
     .await
     .unwrap();
     let next = boss
-        .send_debounced(
+        .send_with(
             "q",
             None,
-            SendOptions::default(),
-            slot,
-            None,
+            SendOptions::builder().debounce(slot).build().unwrap(),
         )
         .await
         .unwrap()
@@ -342,12 +340,10 @@ async fn debouncing_queues_the_refused_job_for_the_next_slot() {
     let job = boss.find_job("q", next).await.unwrap().unwrap();
     assert!(job.start_after() > Timestamp::now());
     assert!(
-        boss.send_debounced(
+        boss.send_with(
             "q",
             None,
-            SendOptions::default(),
-            slot,
-            None
+            SendOptions::builder().debounce(slot).build().unwrap()
         )
         .await
         .unwrap()

@@ -96,8 +96,9 @@ impl SendOptionsBuilder {
         self
     }
 
-    /// Accepts at most one job per slot of this length. Sub-second parts are ignored.
-    pub fn singleton(mut self, slot: Duration) -> Self {
+    /// Accepts at most one job per slot of this length, per `singleton_key` when one is set, and
+    /// drops the rest. At least one second; sub-second parts are ignored.
+    pub fn throttle(mut self, slot: Duration) -> Self {
         self.options.throttle = Some(Throttle {
             seconds: slot.as_secs(),
             next_slot: false,
@@ -105,9 +106,9 @@ impl SendOptionsBuilder {
         self
     }
 
-    /// Like [`SendOptionsBuilder::singleton`], but a job its slot refuses is sent for the next
-    /// slot instead of dropped (upstream `singletonNextSlot`).
-    pub fn singleton_next_slot(mut self, slot: Duration) -> Self {
+    /// Like [`SendOptionsBuilder::throttle`], but a job its slot refuses is sent for the next
+    /// slot instead of dropped.
+    pub fn debounce(mut self, slot: Duration) -> Self {
         self.options.throttle = Some(Throttle {
             seconds: slot.as_secs(),
             next_slot: true,
@@ -180,31 +181,11 @@ impl SendOptionsBuilder {
             .is_some_and(|throttle| throttle.seconds == 0);
         if zero_slot {
             return Err(Error::InvalidOption {
-                option: "singleton",
+                option: "throttle",
                 rule: "must be at least 1 second",
             });
         }
         Ok(self.options)
-    }
-}
-
-impl SendOptions {
-    pub(crate) fn throttled(
-        mut self,
-        slot: Duration,
-        key: Option<String>,
-        next_slot: bool,
-    ) -> Result<Self, Error> {
-        let seconds =
-            Some(slot.as_secs())
-                .filter(|seconds| *seconds > 0)
-                .ok_or(Error::InvalidOption {
-                    option: "singleton",
-                    rule: "must be at least 1 second",
-                })?;
-        self.throttle = Some(Throttle { seconds, next_slot });
-        self.singleton_key = key;
-        Ok(self)
     }
 }
 
@@ -221,14 +202,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_zero_singleton_slot() {
+    fn rejects_a_throttle_slot_under_a_second() {
         let result = SendOptions::builder()
-            .singleton(Duration::from_millis(400))
+            .throttle(Duration::from_millis(400))
             .build();
         assert!(matches!(
             result,
             Err(Error::InvalidOption {
-                option: "singleton",
+                option: "throttle",
                 ..
             })
         ));
@@ -247,18 +228,26 @@ mod tests {
     }
 
     #[test]
-    fn throttled_sets_key_and_slot() {
-        let options = SendOptions::default()
-            .throttled(
-                Duration::from_secs(60),
-                Some("k".into()),
-                true,
-            )
+    fn a_throttle_drops_what_its_slot_refuses() {
+        let options = SendOptions::builder()
+            .throttle(Duration::from_secs(60))
+            .build()
             .unwrap();
         assert_eq!(
-            options.singleton_key.as_deref(),
-            Some("k")
+            options.throttle,
+            Some(Throttle {
+                seconds: 60,
+                next_slot: false
+            })
         );
+    }
+
+    #[test]
+    fn a_debounce_sends_what_its_slot_refuses_for_the_next_slot() {
+        let options = SendOptions::builder()
+            .debounce(Duration::from_secs(60))
+            .build()
+            .unwrap();
         assert_eq!(
             options.throttle,
             Some(Throttle {

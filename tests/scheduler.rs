@@ -150,14 +150,14 @@ async fn the_pass_forwards_what_an_older_release_left_on_send_it() {
 async fn a_throttled_occurrence_moves_to_the_next_slot() {
     let boss = common::boss_with_queue("sch_next_slot").await;
     let throttled = SendOptions::builder()
-        .singleton(Duration::from_secs(60))
+        .throttle(Duration::from_secs(60))
         .build()
         .unwrap();
     boss.send_with("q", None, throttled).await.unwrap().unwrap();
     let options = ScheduleOptions::builder()
         .send_options(
             SendOptions::builder()
-                .singleton_next_slot(Duration::from_secs(60))
+                .debounce(Duration::from_secs(60))
                 .build()
                 .unwrap(),
         )
@@ -175,10 +175,10 @@ async fn a_throttled_occurrence_moves_to_the_next_slot() {
 }
 
 #[tokio::test]
-async fn next_slot_is_refused_with_second_precision() {
+async fn a_debounce_is_refused_with_second_precision() {
     let boss = common::boss_with_queue("sch_refuse").await;
     let next_slot = SendOptions::builder()
-        .singleton_next_slot(Duration::from_secs(60))
+        .debounce(Duration::from_secs(60))
         .build()
         .unwrap();
     let refused = ScheduleOptions::builder()
@@ -188,7 +188,7 @@ async fn next_slot_is_refused_with_second_precision() {
     assert!(matches!(
         refused,
         Err(Error::InvalidOption {
-            option: "singleton_next_slot",
+            option: "debounce",
             ..
         })
     ));

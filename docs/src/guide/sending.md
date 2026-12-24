@@ -54,7 +54,10 @@ use std::time::Duration;
 use pg_boss::Timestamp;
 
 let in_an_hour = Timestamp::now().saturating_add(Duration::from_secs(3600));
-boss.send_after("reports", None, SendOptions::default(), StartAfter::At(in_an_hour)).await?;
+let options = SendOptions::builder()
+    .start_after(StartAfter::At(in_an_hour))
+    .build()?;
+boss.send_with("reports", None, options).await?;
 ```
 
 `StartAfter::Delay` is measured by the database clock, so hosts with a skewed clock still agree.
@@ -62,14 +65,22 @@ boss.send_after("reports", None, SendOptions::default(), StartAfter::At(in_an_ho
 ## Throttling and debouncing
 
 ```rust
-// At most one job per minute (per key, if given). Extra sends return None.
-boss.send_throttled("sync", None, SendOptions::default(), Duration::from_secs(60), Some("acct-1")).await?;
+// At most one job per minute for this key. Extra sends return None.
+let throttled = SendOptions::builder()
+    .throttle(Duration::from_secs(60))
+    .singleton_key("acct-1")
+    .build()?;
+boss.send_with("sync", None, throttled).await?;
 
 // Same, but a refused send is queued for the next slot instead of dropped.
-boss.send_debounced("sync", None, SendOptions::default(), Duration::from_secs(60), Some("acct-1")).await?;
+let debounced = SendOptions::builder()
+    .debounce(Duration::from_secs(60))
+    .singleton_key("acct-1")
+    .build()?;
+boss.send_with("sync", None, debounced).await?;
 ```
 
-The same is available on `SendOptions` with `singleton(slot)` and `singleton_next_slot(slot)`.
+Without `singleton_key`, the slot is shared by every job of the queue.
 
 ## Many jobs at once
 

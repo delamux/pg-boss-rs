@@ -20,9 +20,12 @@ and a schema Node migrated being worked by Rust.
 
 ## Naming
 
-The API follows Rust conventions: `snake_case` methods (`send_after`, `queue_stats`),
-builders for options, `Option` for anything nullable, `Duration` for intervals, and enums where
-pg-boss uses strings (`QueuePolicy`, `JobState`, `Backoff`).
+The API follows the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/) rather
+than pg-boss's names: getters without a `get_` prefix (`queues`, `queue_stats`, `find_job`), a
+short call and a `_with` variant that takes options (`send` / `send_with`), builders for options,
+named types instead of bare `Option` or `bool` arguments, `Duration` for intervals, and enums
+where pg-boss uses strings (`QueuePolicy`, `JobState`, `Backoff`). The database is the same; only
+the Rust names differ.
 
 ## What is different
 

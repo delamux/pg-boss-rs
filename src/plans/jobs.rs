@@ -670,7 +670,7 @@ mod tests {
                 2,
             )))
             .singleton_key("k")
-            .singleton(Duration::from_secs(60))
+            .throttle(Duration::from_secs(60))
             .group(JobGroup::with_tier("tenant", "gold"))
             .backoff(Backoff::Exponential {
                 max_delay: Some(Duration::from_secs(30)),

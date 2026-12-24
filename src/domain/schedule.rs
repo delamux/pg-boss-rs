@@ -34,7 +34,7 @@ pub(crate) fn occurrence_key(name: &str, key: &str) -> String {
 }
 
 /// The payload of a scheduled job a throttle slot refused, sent again for the next slot the way
-/// `send` does with `singleton_next_slot`: it starts then, offset into that slot. `None` for a
+/// `send` does with a debounce: it starts then, offset into that slot. `None` for a
 /// job with no throttle.
 pub(crate) fn next_slot_payload(job: &Value, now_millis: i64) -> Option<Value> {
     let seconds = job.get(SINGLETON_SECONDS).and_then(Value::as_u64)?;
@@ -382,7 +382,7 @@ impl ScheduleOptionsBuilder {
                 .is_some_and(|throttle| throttle.next_slot)
         {
             return Err(Error::InvalidOption {
-                option: "singleton_next_slot",
+                option: "debounce",
                 rule: "is not supported with second precision",
             });
         }
@@ -619,7 +619,7 @@ mod tests {
                 .is_ok()
         );
         let next_slot = SendOptions::builder()
-            .singleton_next_slot(Duration::from_secs(60))
+            .debounce(Duration::from_secs(60))
             .build()
             .unwrap();
         let refused = ScheduleOptions::builder()

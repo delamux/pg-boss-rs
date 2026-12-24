@@ -73,7 +73,7 @@ pub fn options(text: &str, numbers: [u64; 4]) {
     let _ = SendOptions::builder()
         .dead_letter(text)
         .singleton_key(text)
-        .singleton(duration(a))
+        .throttle(duration(a))
         .expire_in(duration(b))
         .build();
     let _ = WorkOptions::builder()

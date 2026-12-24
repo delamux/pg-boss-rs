@@ -58,7 +58,7 @@ day counts toward `COUNT`. Other calendars, and `SKIP` together with `BYDAY`, `B
 | `key` | `""` | Distinguishes several schedules on one queue. |
 | `missed` | `Skip` | `Skip` sends nothing for occurrences missed while no client ran; `Once` sends one. |
 | `precision` | `Minute` | `Minute`: at most one job a minute. `Second`: cron with seconds, a job per occurrence. |
-| `send_options` | none | Send options for the jobs it creates (`singleton_next_slot` is minute precision only). |
+| `send_options` | none | Send options for the jobs it creates (`debounce` is minute precision only). |
 
 ## How it runs
 

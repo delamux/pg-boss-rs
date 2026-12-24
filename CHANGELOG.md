@@ -10,6 +10,38 @@ it is compatible with.
 
 ## [Unreleased]
 
+The public API now follows the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
+instead of mirroring pg-boss's names. The database schema is unchanged: 0.4 and 0.5 clients, and
+pg-boss on Node.js, can share it.
+
+### Upgrading from 0.4
+
+| 0.4 | 0.5 |
+|---|---|
+| `send(name, data, SendOptions::default())` | `send(name, data)` |
+| `send(name, data, options)` | `send_with(name, data, options)` |
+| `publish`, `schedule`, `send_typed`, `TypedQueue::send` with options | the same name with `_with` |
+| `send_after(name, data, options, start)` | `send_with(name, data, SendOptions::builder().start_after(start).build()?)` |
+| `send_throttled(name, data, options, slot, key)` | `send_with` with `.throttle(slot).singleton_key(key)` |
+| `send_debounced(name, data, options, slot, key)` | `send_with` with `.debounce(slot).singleton_key(key)` |
+| `SendOptionsBuilder::singleton(slot)` / `singleton_next_slot(slot)` | `throttle(slot)` / `debounce(slot)` |
+| `get_queue`, `get_job_by_id`, `get_schedule` | `find_queue`, `find_job`, `find_schedule` |
+| `get_queues`, `get_warnings`, `get_instances`, `get_queue_stats`, `get_bam_status`, `get_bam_entries`, `get_spy`, `get_wip_data` | the name without `get_` (`get_wip_data` is `wip`) |
+| `get_queues_by_name(&[..])` | `queues_named(names)` |
+| `get_queues_page(after, limit)` | `queues_page(Page::default().after(..).limit(..))` |
+| `get_dependencies` / `get_dependents` / `dependency_outputs(name, id, after, limit)` | `dependencies` / `dependents` / `dependency_outputs(name, id, page)` |
+| `get_blocked_keys(name, after, limit)` | `blocked_keys(name, page)` |
+| `get_schedules(None, after, limit)` / `get_schedules(Some(name), ..)` | `schedules(page)` / `queue_schedules(name, page)` |
+| `get_subscriptions(None, ..)` / `get_subscriptions(Some(event), ..)` | `subscriptions(page)` / `event_subscriptions(event, page)` |
+| `preview_schedule(cron, timezone, from, count)` | `preview_schedule(cron)` or `preview_schedule_with(cron, PreviewOptions::default().timezone(..).from(..).count(..))` |
+| `drain(None, None)` / `drain(Some(name), Some(timeout))` | `drain()` / `drain_with(DrainOptions::queue(name)?.timeout(timeout))` |
+| `get_reindex_commands(None)` / `get_reindex_commands(Some(options))` | `reindex_commands()` / `reindex_commands_with(options)` |
+| `start()` → `Option<i32>` | `start()` → `SchemaSetup` (`Installed`, `Migrated { from }`, `Current`, `Newer { version }`) |
+| `queue_stat_retention_days(days)` / `warning_retention_days(days)` | `queue_stat_retention(Duration)` / `warning_retention(Duration)` |
+| `SchemaAdmin::indexes(false)` / `indexes(true)` | `bloated_indexes()` / `job_indexes()` |
+| `SchemaAdmin::reindex_commands(targets, true / false)` | `reindex_commands(targets, StubOwner::AnyRole / CurrentRole)` |
+| `InvalidOption { option: "singleton" }` / `"singleton_next_slot"` | `"throttle"` / `"debounce"` |
+
 ### Breaking
 
 - Every public enum is `#[non_exhaustive]`, as the project's rules always said they would be:

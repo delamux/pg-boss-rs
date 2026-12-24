@@ -79,6 +79,9 @@ Telemetry and tests:
   handlers, and RRULE schedules that follow pg-boss across DST
 - [x] 0.4.0: `Unavailable` errors that keep a job's retries while its service is down, and a
   per-worker circuit breaker
+- [x] 0.5.0: a public API that follows the Rust API Guidelines (no `get_` prefix, `_with`
+  variants for options, `Page`, `SchemaSetup`), `#[non_exhaustive]` public enums, and per-job
+  postpone
 
 ## Phase 4: optional
 

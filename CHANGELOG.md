@@ -10,6 +10,10 @@ it is compatible with.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
+Compatible with pg-boss 12.42.0, schema version 49.
+
 The public API now follows the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
 instead of mirroring pg-boss's names. The database schema is unchanged: 0.4 and 0.5 clients, and
 pg-boss on Node.js, can share it.

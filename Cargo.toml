@@ -63,11 +63,6 @@ codec-zstd = ["dep:zstd"]
 # `cargo fuzz` builds with `--cfg fuzzing`, which exposes the entry points in src/fuzzing.rs.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
-[lints.clippy]
-# Clippy 1.101 asks for `FromStr` over `TryFrom<&str>`. `QueueName`, `SchemaName`, `CronExpression`
-# and `EventName` gain `FromStr` in 0.7; a patch release adds no API.
-try_from_instead_of_from_str = "allow"
-
 [[bench]]
 name = "queue"
 harness = false

@@ -212,6 +212,14 @@ impl TryFrom<&str> for CronExpression {
     type Error = Error;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl FromStr for CronExpression {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let text = value.trim();
         Some(text)
             .filter(|text| !text.is_empty())
@@ -579,6 +587,18 @@ pub(crate) fn schedule_default_timezone() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_a_cron_expression_from_a_str() {
+        assert_eq!(
+            "0 * * * *".parse::<CronExpression>().unwrap().as_str(),
+            "0 * * * *"
+        );
+        assert!(matches!(
+            "not cron".parse::<CronExpression>(),
+            Err(Error::InvalidCron(_))
+        ));
+    }
 
     #[test]
     fn schedule_options_carry_the_data_of_the_jobs_they_send() {

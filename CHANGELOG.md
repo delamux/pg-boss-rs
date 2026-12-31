@@ -10,6 +10,12 @@ it is compatible with.
 
 ## [Unreleased]
 
+### Added
+
+- `FromStr` for `QueueName`, `SchemaName`, `CronExpression` and `EventName`, so
+  `"emails".parse::<QueueName>()` works like the other value types; `TryFrom<&str>` stays and
+  delegates to it.
+
 ## [0.6.1] - 2026-12-31
 
 Compatible with pg-boss 12.42.0, schema version 49. Documentation only: no API or database

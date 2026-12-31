@@ -1,5 +1,6 @@
 use super::{QueueName, Timestamp};
 use crate::Error;
+use std::str::FromStr;
 
 /// Name of an event that jobs are published to.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -16,6 +17,14 @@ impl TryFrom<&str> for EventName {
     type Error = Error;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl FromStr for EventName {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Some(value)
             .filter(|event| !event.trim().is_empty())
             .map(|event| Self(event.to_string()))
@@ -66,6 +75,21 @@ impl Subscription {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_an_event_name_from_a_str() {
+        assert_eq!(
+            "signups".parse::<EventName>().unwrap().as_str(),
+            "signups"
+        );
+        assert!(matches!(
+            " ".parse::<EventName>(),
+            Err(Error::InvalidOption {
+                option: "event",
+                ..
+            })
+        ));
+    }
 
     #[test]
     fn accepts_any_non_blank_event() {

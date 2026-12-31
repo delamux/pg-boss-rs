@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, str::FromStr};
 
 use crate::Error;
 
@@ -19,6 +19,14 @@ impl TryFrom<&str> for QueueName {
     type Error = Error;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl FromStr for QueueName {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Some(value)
             .filter(|candidate| !candidate.is_empty() && candidate.chars().all(is_allowed))
             .map(|valid| Self(valid.to_string()))
@@ -53,6 +61,18 @@ fn is_allowed(character: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_from_a_str() {
+        assert_eq!(
+            "jobs".parse::<QueueName>().unwrap(),
+            QueueName::try_from("jobs").unwrap()
+        );
+        assert!(matches!(
+            "bad name".parse::<QueueName>(),
+            Err(Error::InvalidQueueName(_))
+        ));
+    }
 
     #[test]
     fn accepts_a_simple_name() {

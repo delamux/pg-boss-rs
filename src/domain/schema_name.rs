@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, str::FromStr};
 
 use crate::Error;
 
@@ -56,6 +56,14 @@ impl TryFrom<&str> for SchemaName {
     type Error = Error;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl FromStr for SchemaName {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let parsed = match unquoted(value) {
             Some(inner) if is_bare_lower_identifier(inner) => Some(Self::bare(inner)),
             Some(inner) => is_safe_quoted(inner).then(|| Self {
@@ -120,6 +128,18 @@ fn is_safe_quoted(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_from_a_str() {
+        assert_eq!(
+            "\"Jobs\"".parse::<SchemaName>().unwrap().resolved(),
+            "Jobs"
+        );
+        assert!(matches!(
+            "1jobs".parse::<SchemaName>(),
+            Err(Error::InvalidSchemaName(_))
+        ));
+    }
 
     #[test]
     fn defaults_to_pgboss() {

@@ -215,6 +215,25 @@ impl<T: DeserializeOwned + Send + 'static> TypedQueue<T> {
     /// `PayloadError` output and is retried or dead-lettered by the queue's rules. The rest of
     /// the batch completes when the handler returns `Ok` (a single job stores the output) and
     /// fails when it returns `Err`.
+    ///
+    /// ```no_run
+    /// # async fn example(boss: pg_boss::PgBoss) -> Result<(), pg_boss::Error> {
+    /// use pg_boss::{HandlerError, WorkOptions};
+    ///
+    /// #[derive(serde::Serialize, serde::Deserialize)]
+    /// struct Email { to: String }
+    ///
+    /// let emails = boss.queue::<Email>("emails")?;
+    /// emails
+    ///     .work(WorkOptions::default(), |jobs| async move {
+    ///         for job in &jobs {
+    ///             println!("sending to {}", job.data().to); // a &Email, no JSON indexing
+    ///         }
+    ///         Ok::<_, HandlerError>(())
+    ///     })
+    ///     .await?;
+    /// # Ok(()) }
+    /// ```
     pub async fn work<R, H, Fut>(&self, options: WorkOptions, handler: H) -> Result<WorkerId, Error>
     where
         R: Serialize + Send + 'static,

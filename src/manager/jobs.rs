@@ -21,6 +21,14 @@ const UNDEFINED_TABLE: &str = "42P01";
 impl PgBoss {
     /// Sends a job with the queue's defaults. Returns its id, or `None` when the queue policy
     /// deduplicated it. See [`PgBoss::send_with`] to set options.
+    ///
+    /// ```no_run
+    /// # async fn example(boss: pg_boss::PgBoss) -> Result<(), pg_boss::Error> {
+    /// use serde_json::json;
+    ///
+    /// let id = boss.send("emails", json!({ "to": "ana@example.com" })).await?;
+    /// # Ok(()) }
+    /// ```
     pub async fn send(
         &self,
         name: &str,

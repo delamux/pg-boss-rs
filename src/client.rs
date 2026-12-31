@@ -119,6 +119,19 @@ impl Default for Settings {
 const REAP_EVERY: Duration = Duration::from_millis(100);
 
 /// Entry point to pg-boss: owns the connection pool and the schema it works in. Cheap to clone.
+///
+/// ```no_run
+/// use pg_boss::PgBoss;
+///
+/// # async fn example() -> Result<(), pg_boss::Error> {
+/// let boss = PgBoss::builder()
+///     .connection_string("postgres://postgres:postgres@localhost/app")
+///     .build()?;
+/// boss.start().await?; // installs or migrates the schema, then starts maintenance
+/// // send and work jobs, from this clone or any other
+/// boss.stop().await?;
+/// # Ok(()) }
+/// ```
 #[derive(Debug, Clone)]
 pub struct PgBoss {
     inner: Arc<Inner>,

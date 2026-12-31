@@ -20,6 +20,23 @@ impl PgBoss {
     /// When the handler returns `Ok`, its jobs are completed; a single job stores the value as
     /// its output. When it returns `Err`, panics, or runs past the jobs' expiration, they are
     /// failed. Returns an id for [`PgBoss::off_work_by_id`].
+    ///
+    /// ```no_run
+    /// # async fn example(boss: pg_boss::PgBoss) -> Result<(), pg_boss::Error> {
+    /// use pg_boss::{HandlerError, WorkOptions};
+    /// use serde_json::Value;
+    ///
+    /// let worker = boss
+    ///     .work("emails", WorkOptions::default(), |jobs| async move {
+    ///         for job in &jobs {
+    ///             println!("sending to {}", job.data()["to"]);
+    ///         }
+    ///         Ok::<Value, HandlerError>(Value::Null)
+    ///     })
+    ///     .await?;
+    /// boss.off_work_by_id(worker).await;
+    /// # Ok(()) }
+    /// ```
     pub async fn work<H, Fut>(
         &self,
         name: &str,

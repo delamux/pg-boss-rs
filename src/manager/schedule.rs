@@ -35,6 +35,16 @@ impl PgBoss {
     /// rule (`FREQ=DAILY;BYHOUR=9`, with optional DTSTART, RDATE and EXDATE lines). Scheduling the
     /// same queue and key again replaces the schedule. See [`PgBoss::schedule_with`] to set a
     /// key, a time zone or send options.
+    ///
+    /// ```no_run
+    /// # async fn example(boss: pg_boss::PgBoss) -> Result<(), pg_boss::Error> {
+    /// use serde_json::json;
+    ///
+    /// boss.schedule("reports", "0 9 * * 1-5", None).await?; // weekdays at 09:00 UTC
+    /// boss.schedule("billing", "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=6", json!({ "kind": "invoice" }))
+    ///     .await?;
+    /// # Ok(()) }
+    /// ```
     pub async fn schedule(
         &self,
         name: &str,

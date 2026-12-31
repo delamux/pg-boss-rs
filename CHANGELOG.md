@@ -15,6 +15,8 @@ it is compatible with.
 - `FromStr` for `QueueName`, `SchemaName`, `CronExpression` and `EventName`, so
   `"emails".parse::<QueueName>()` works like the other value types; `TryFrom<&str>` stays and
   delegates to it.
+- Examples on docs.rs for `PgBoss`, `PgBoss::send`, `PgBoss::work`, `PgBoss::schedule` and
+  `TypedQueue::work`.
 
 ### Fixed
 

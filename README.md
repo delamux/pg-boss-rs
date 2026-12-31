@@ -91,7 +91,7 @@ PostgreSQL does most of the work on both sides, so the two are on par, with pg-b
 
 ## Versioning
 
-See [CHANGELOG.md](CHANGELOG.md). Before 1.0 a minor version may break the API; every release states the pg-boss version and schema version it is compatible with. The minimum supported Rust version is 1.94.
+See [CHANGELOG.md](CHANGELOG.md). Before 1.0 a minor version may break the API; every release states the pg-boss version and schema version it is compatible with. The minimum supported Rust version (MSRV) is 1.94, checked in CI. It follows sqlx's MSRV and rises only in a minor release, never in a patch, with a CHANGELOG entry saying so. 1.0 waits for sqlx 1.0: sqlx types are part of the public API (the pool, `JobTransaction`, `boss.on(&mut tx)`), so until sqlx is stable a sqlx upgrade can break ours.
 
 ## Differences from upstream
 

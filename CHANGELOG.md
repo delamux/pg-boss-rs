@@ -26,6 +26,9 @@ it is compatible with.
 
 ### Internal
 
+- A CI job runs cargo-semver-checks against the latest release on crates.io.
+- The MSRV policy is written down in the README and the book: the MSRV follows sqlx's and
+  rises only in a minor release.
 - Every Rust snippet of the book in `docs/src` is compiled by `cargo test` as a doctest, with
   hidden scaffolding lines, so the guide cannot drift from the API again.
 

@@ -178,6 +178,21 @@ for tests.
   other way round, schedules created on one side and run by the other, and each accepting the
   other's migrations (`tests/node_interop.rs`, part of `cargo test`)
 
+## Phase 7: toward 1.0
+
+0.7 is the 1.0 candidate. The public root `pg_boss::` stays flat (decided 2026-12-31).
+
+- [x] `FromStr` for `QueueName`, `SchemaName`, `CronExpression` and `EventName`, like the other
+  value types
+- [x] Every Rust snippet of the book compiled as a doctest
+- [x] Examples on docs.rs for the main entry points
+- [x] cargo-semver-checks in CI against the latest release
+- [x] Written MSRV policy: it follows sqlx's and rises only in a minor release
+- [ ] 1.0 once sqlx ships 1.0. sqlx types are part of the public API (`PgPool`,
+  `JobTransaction`, `Error::Database`, `boss.on(&mut tx)`). Wrapping them would lose sharing your
+  own sqlx transaction, and freezing on sqlx 0.x would turn every sqlx upgrade into a major
+  release (decided 2026-12-31)
+
 ## Open questions
 
 - chrono and chrono-tz are flagged unmaintained (RUSTSEC-2026-0543, RUSTSEC-2026-0555, ignored in `deny.toml`). Time is on jiff; they stay on purpose because rrule needs them (a mature engine, kept behind the `RuleEngine` port), and for the opt-in `chrono` interop feature.

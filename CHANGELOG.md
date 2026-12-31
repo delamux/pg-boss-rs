@@ -16,6 +16,17 @@ it is compatible with.
   `"emails".parse::<QueueName>()` works like the other value types; `TryFrom<&str>` stays and
   delegates to it.
 
+### Fixed
+
+- Book examples that did not compile: the quick start missed its `DrainOptions` import, the job
+  progress example moved the client it was still borrowing, and the event stream example did not
+  match every `EventStreamError`.
+
+### Internal
+
+- Every Rust snippet of the book in `docs/src` is compiled by `cargo test` as a doctest, with
+  hidden scaffolding lines, so the guide cannot drift from the API again.
+
 ## [0.6.1] - 2026-12-31
 
 Compatible with pg-boss 12.42.0, schema version 49. Documentation only: no API or database

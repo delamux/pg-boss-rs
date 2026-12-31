@@ -3,7 +3,12 @@
 Workers are the usual way to consume a queue. When you need full control, for example
 processing inside a request or from your own scheduler, fetch and settle jobs yourself:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn deliver(_: &Value) -> Result<(), std::io::Error> { Ok(()) }
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::FetchOptions;
 
 let options = FetchOptions::builder().batch_size(10).build()?;
@@ -15,6 +20,8 @@ for job in &jobs {
         Err(error) => boss.fail("emails", job, json!({ "error": error.to_string() })).await?,
     };
 }
+# Ok(())
+# }
 ```
 
 Fetched jobs are active: settle them before `expire_in`, or they are failed and retried.
@@ -35,12 +42,19 @@ A fetched job that your code forgets, because of a `?` that returns early, a pan
 future, stays active until `expire_in` runs out. `lease` fetches the same jobs, but hands each one
 out in a `JobLease` that fails its job **at once** when it is dropped unsettled:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn deliver(_: &Value) -> Result<(), std::io::Error> { Ok(()) }
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 for lease in boss.lease("emails", FetchOptions::default()).await? {
     let to = lease.job().data()["to"].clone();
     deliver(&to).await?; // an error here drops the lease: the job is failed now, not later
     lease.complete(None).await?;
 }
+# Ok(())
+# }
 ```
 
 - `complete(output)` and `fail(output)` settle the job and end the lease.

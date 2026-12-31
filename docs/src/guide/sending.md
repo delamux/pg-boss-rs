@@ -2,13 +2,19 @@
 
 ## `send`
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::JobId;
 use serde_json::json;
 
 let id: Option<JobId> = boss
     .send("emails", json!({ "to": "ana@example.com" }))
     .await?;
+# Ok(())
+# }
 ```
 
 The payload is any `Payload` (an alias of `serde_json::Value`), or `None` for no data. The result is `None` when the
@@ -23,7 +29,11 @@ For serde types use [`send_typed`](typed.md).
 the queue default for this job only. The same pair exists for `publish` / `publish_with`,
 `schedule` / `schedule_with` and `send_typed` / `send_typed_with`.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use std::time::Duration;
 use pg_boss::{Backoff, JobGroup, SendOptions, StartAfter};
 
@@ -42,6 +52,8 @@ let options = SendOptions::builder()
     .group(JobGroup::with_tier("tenant-7", "free")) // see group concurrency
     .build()?;
 boss.send_with("emails", json!({ "to": "ana@example.com" }), options).await?;
+# Ok(())
+# }
 ```
 
 `id(JobId)` sets the job id yourself, which makes sends idempotent: a second send with the same
@@ -49,7 +61,11 @@ id is refused.
 
 ## Delayed jobs
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use std::time::Duration;
 use pg_boss::Timestamp;
 
@@ -58,13 +74,19 @@ let options = SendOptions::builder()
     .start_after(StartAfter::At(in_an_hour))
     .build()?;
 boss.send_with("reports", None, options).await?;
+# Ok(())
+# }
 ```
 
 `StartAfter::Delay` is measured by the database clock, so hosts with a skewed clock still agree.
 
 ## Throttling and debouncing
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 // At most one job per minute for this key. Extra sends return None.
 let throttled = SendOptions::builder()
     .throttle(Duration::from_secs(60))
@@ -78,6 +100,8 @@ let debounced = SendOptions::builder()
     .singleton_key("acct-1")
     .build()?;
 boss.send_with("sync", None, debounced).await?;
+# Ok(())
+# }
 ```
 
 Without `singleton_key`, the slot is shared by every job of the queue.
@@ -86,9 +110,15 @@ Without `singleton_key`, the slot is shared by every job of the queue.
 
 `insert` sends many jobs in one statement and returns the ids that were created:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 let jobs = (0..1_000).map(|n| (Some(json!({ "n": n })), SendOptions::default()));
 let ids = boss.insert("numbers", jobs).await?;
+# Ok(())
+# }
 ```
 
 ## Sending inside your transaction
@@ -97,13 +127,21 @@ let ids = boss.insert("numbers", jobs).await?;
 transaction. The returned `Scoped` handle runs its statements on that connection, so the job
 exists only if your transaction commits:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let pool = sqlx::PgPool::connect_lazy("postgres://localhost/app")?;
+# let order_id = 7_i64;
 let mut tx = pool.begin().await?;
 sqlx::query("INSERT INTO orders (id) VALUES ($1)").bind(order_id).execute(&mut *tx).await?;
 boss.on(&mut tx)
     .send("emails", json!({ "order": order_id }))
     .await?;
 tx.commit().await?; // the order and its email job land together, or neither does
+# Ok(())
+# }
 ```
 
 `Scoped` offers `send`, `insert`, `publish`, `fetch`, `complete`, `complete_with`, `fail`,

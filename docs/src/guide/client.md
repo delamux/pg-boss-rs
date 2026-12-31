@@ -3,7 +3,11 @@
 `PgBoss` is the entry point. It is cheap to clone (an `Arc` inside): clone it into handlers,
 HTTP routes and tasks.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 let boss = PgBoss::builder()
     .connection_string("postgres://user:pass@host/db")
     .schema("pgboss")          // the default
@@ -11,27 +15,43 @@ let boss = PgBoss::builder()
     .application_name("billing")
     .build()?;
 boss.start().await?;
+# Ok(())
+# }
 ```
 
 ## Bringing your own pool
 
 Share your application's sqlx pool instead of opening another:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let url = String::from("postgres://localhost/app");
 let pool = sqlx::PgPool::connect(&url).await?;
 let boss = PgBoss::builder().pool(pool.clone()).build()?;
+# Ok(())
+# }
 ```
 
 ## Choosing what this process runs
 
 A web server that only sends jobs does not need the background tasks:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let pool = sqlx::PgPool::connect_lazy("postgres://localhost/app")?;
 let sender = PgBoss::builder()
     .pool(pool)
     .supervise(false)   // no maintenance
     .schedule(false)    // no cron
     .build()?;
+# Ok(())
+# }
 ```
 
 Every builder option is listed in the [Configuration reference](../operations/configuration.md).
@@ -58,13 +78,19 @@ The API speaks its own value types, so no third-party date or id type leaks into
 | `TimeZone` | A validated IANA zone such as `Europe/Madrid`; `"Mars/Olympus".parse::<TimeZone>()` is an error. |
 | `Payload` | An alias of `serde_json::Value`: JSON is what pg-boss stores. |
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use std::time::Duration;
 use pg_boss::{JobId, Timestamp};
 
 let id: JobId = "a1b2c3d4-0000-4000-8000-000000000001".parse()?;
 let soon = Timestamp::now().saturating_add(Duration::from_secs(30));
 println!("{id} runs after {soon}"); // ... runs after 2026-12-14T09:00:30.123456Z
+# Ok(())
+# }
 ```
 
 With the `chrono` feature, `Timestamp` converts to `chrono::DateTime<Utc>` with `From` and back

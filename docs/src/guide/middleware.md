@@ -3,7 +3,11 @@
 Middleware wraps handlers with behaviour shared by all of them, such as logging, metrics,
 idempotency checks or tenant context, written once.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::middleware::{Stack, Tracing, from_fn};
 
 let handler = Stack::new()
@@ -20,6 +24,8 @@ let handler = Stack::new()
     });
 
 boss.work("emails", WorkOptions::default(), handler).await?;
+# Ok(())
+# }
 ```
 
 Layers run in the order they are added. A layer may:
@@ -30,7 +36,11 @@ Layers run in the order they are added. A layer may:
 
 For reusable middleware, implement the trait:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::middleware::{BatchFuture, Middleware, Next};
 
 struct Idempotency { /* ... */ }
@@ -43,4 +53,6 @@ impl Middleware for Idempotency {
         })
     }
 }
+# Ok(())
+# }
 ```

@@ -9,7 +9,11 @@ queue. The dead letter queue is an ordinary queue: inspect it, work it, or redri
 
 `redrive` moves failed jobs back into circulation.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use std::time::Duration;
 use pg_boss::{RedriveOptions, Timestamp};
 
@@ -23,6 +27,8 @@ let options = RedriveOptions::builder()
 
 let preview = boss.preview_redrive("emails", options.clone()).await?; // dry run
 let moved = boss.redrive("emails", options).await?;
+# Ok(())
+# }
 ```
 
 `ids(vec![..])` redrives exact jobs.

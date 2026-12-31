@@ -2,7 +2,11 @@
 
 Queues must exist before jobs are sent to them.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use std::time::Duration;
 use pg_boss::{Backoff, QueueOptions, QueuePolicy};
 
@@ -19,6 +23,8 @@ let options = QueueOptions::builder()
     .warning_queue_size(1_000) // warn when more jobs than this are waiting
     .build()?;
 boss.create_queue("emails", options).await?;
+# Ok(())
+# }
 ```
 
 `create_queue` does nothing when the queue already exists. Names may contain ASCII letters and

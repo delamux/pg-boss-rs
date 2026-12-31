@@ -24,10 +24,19 @@ fill `settled` with the ids that actually changed.
 `complete`, `fail`, `cancel`, `delete_job` and `touch` accept anything that converts into
 `JobRefs`: a `JobId`, a `Vec<JobId>` or slice of ids, a `&Job` or slice of jobs, or `JobAttempt`s.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let jobs = boss.fetch("emails", FetchOptions::default()).await?;
+# let job = &jobs[0];
+# let id = job.id();
 boss.complete("emails", id, None).await?;          // by id
 boss.complete("emails", &jobs, None).await?;       // by the jobs you fetched: fenced
 boss.complete("emails", job.attempt(), None).await?;
+# Ok(())
+# }
 ```
 
 ## Why fencing matters
@@ -40,11 +49,18 @@ Given jobs or attempts instead of bare ids, a command only acts on jobs that are
 under the attempt that was fetched** (same id *and* same retry count). The late completion of
 the first worker changes nothing, and `settled` tells it so:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let jobs = boss.fetch("emails", FetchOptions::default()).await?;
 let response = boss.complete("emails", &jobs, None).await?;
 let lost: Vec<_> = jobs.iter()
     .filter(|job| !response.settled.as_ref().is_some_and(|ids| ids.contains(&job.id())))
     .collect();
+# Ok(())
+# }
 ```
 
 Workers always use fenced commands, retry settles when the connection drops (after 250 ms,

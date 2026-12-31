@@ -6,7 +6,11 @@
 gets `EventStreamError::Lagged(missed)` once and carries on, and `EventStreamError::Closed` ends
 the stream:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::{Event, EventStreamError};
 
 let mut events = boss.events();
@@ -16,10 +20,12 @@ tokio::spawn(async move {
             Ok(Event::Error { source, message }) => tracing::error!(source, %message),
             Ok(Event::Warning { kind, message, .. }) => tracing::warn!(%kind, %message),
             Ok(_) | Err(EventStreamError::Lagged(_)) => {}
-            Err(EventStreamError::Closed) => break,
+            Err(_) => break, // the client stopped and closed the stream
         }
     }
 });
+# Ok(())
+# }
 ```
 
 `try_recv()` returns the next buffered event without waiting, `Ok(None)` when there is none.
@@ -43,7 +49,14 @@ tokio::spawn(async move {
 
 With the `opentelemetry` feature:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let url = "postgres://localhost/app";
+# let tracer_provider = opentelemetry_sdk::trace::SdkTracerProvider::builder().build();
+# let meter_provider = opentelemetry_sdk::metrics::SdkMeterProvider::builder().build();
 use pg_boss::TelemetryOptions;
 
 let boss = PgBoss::builder()
@@ -53,6 +66,8 @@ let boss = PgBoss::builder()
         .meter_provider(meter_provider)
         .propagate_context(true))   // carry the trace from send to process
     .build()?;
+# Ok(())
+# }
 ```
 
 Spans follow the OpenTelemetry messaging conventions: `send` (also for scheduled jobs and

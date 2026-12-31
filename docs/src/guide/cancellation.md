@@ -12,7 +12,12 @@ Every job handed to a handler carries a `JobSignal`. It trips when the worker gi
 
 Long handlers should watch it and stop early:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn render_video(_: &Value) -> Result<(), std::io::Error> { Ok(()) }
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 boss.work("render", WorkOptions::default(), |jobs| async move {
     let signal = jobs[0].signal().clone();
     tokio::select! {
@@ -24,6 +29,8 @@ boss.work("render", WorkOptions::default(), |jobs| async move {
     Ok::<Value, HandlerError>(Value::Null)
 })
 .await?;
+# Ok(())
+# }
 ```
 
 `is_cancelled()` checks without waiting. Neither ties a handler to a runtime: the signal exposes
@@ -41,8 +48,15 @@ The touch is fenced: when it finds a job's claim gone, it trips that job's signa
 
 Outside a worker, touch jobs by hand:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let jobs = boss.fetch("render", FetchOptions::default()).await?;
 let response = boss.touch("render", &jobs).await?;
+# Ok(())
+# }
 ```
 
 ## Progress
@@ -51,12 +65,19 @@ A running job can say how far it has come. `progress` stores a fraction from 0 t
 optional message, under the `progress` key of the job's output, and refreshes its heartbeat as
 `touch` does:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# const FRAMES: usize = 24;
+# fn frames(_: &Job) -> std::ops::Range<usize> { 0..FRAMES }
+# async fn render(_: usize) -> Result<(), std::io::Error> { Ok(()) }
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::Progress;
 
-let boss = boss.clone();
+let reporter = boss.clone();
 boss.work("render", WorkOptions::default(), move |jobs| {
-    let boss = boss.clone();
+    let boss = reporter.clone();
     async move {
         for (step, frame) in frames(&jobs[0]).enumerate() {
             render(frame).await?;
@@ -68,6 +89,8 @@ boss.work("render", WorkOptions::default(), move |jobs| {
     }
 })
 .await?;
+# Ok(())
+# }
 ```
 
 Anyone can read it while the job runs, from any process, with `find_job(..).progress()`;

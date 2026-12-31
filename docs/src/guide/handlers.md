@@ -4,18 +4,33 @@
 
 The whole batch shares one outcome: `Ok` completes all jobs, `Err` fails all of them.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn render_all(_: &[JobId]) -> Result<(), std::io::Error> { Ok(()) }
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 boss.work("thumbnails", WorkOptions::builder().batch_size(20).build()?, |jobs| async move {
     let ids: Vec<_> = jobs.iter().map(|job| job.id()).collect();
     render_all(&ids).await?;
     Ok::<Value, HandlerError>(json!({ "rendered": ids.len() }))
 })
 .await?;
+# Ok(())
+# }
 ```
 
 ## One outcome per job: `work_per_job`
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# enum ChargeError { Declined, Other }
+# use ChargeError::Declined;
+# async fn charge(_: &Value) -> Result<String, ChargeError> { Ok(String::new()) }
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let options = WorkOptions::default();
 use pg_boss::JobResult;
 
 boss.work_per_job("payments", options, |jobs| async move {
@@ -30,6 +45,8 @@ boss.work_per_job("payments", options, |jobs| async move {
     Ok::<_, HandlerError>(results)
 })
 .await?;
+# Ok(())
+# }
 ```
 
 - `completed` completes the job with an optional output.

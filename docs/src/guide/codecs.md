@@ -4,7 +4,15 @@ A typed queue can store its payloads compressed, encrypted or both. Set a codec 
 its `send`, `flow_job`, `fetch`, `lease` and `work` encode and decode on their own; the handler
 still receives `&T`.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# #[derive(serde::Serialize, serde::Deserialize)]
+# struct Invoice { customer: String, cents: u64 }
+# fn load_key_from_your_secret_store() -> [u8; 32] { [7; 32] }
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let invoice = Invoice { customer: "acme".into(), cents: 4_200 };
 use pg_boss::{AesGcm, PayloadCodec, Zstd};
 
 let key: [u8; 32] = load_key_from_your_secret_store();
@@ -13,6 +21,8 @@ let invoices = boss
     .with_codec(Zstd::default().then(AesGcm::new("2026-12", &key)?));
 
 invoices.send(&invoice).await?;
+# Ok(())
+# }
 ```
 
 The `data` column stays `jsonb`, so nothing in the schema changes. What it holds is an envelope
@@ -49,9 +59,17 @@ Chain codecs with `then`, compression first: encrypted bytes do not compress.
 Each payload stores the id of the key that encrypted it. To rotate, make the new key current and
 keep the old one until its jobs are gone:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let new_key = [1_u8; 32];
+# let old_key = [2_u8; 32];
 let codec = AesGcm::new("2027-01", &new_key)?
     .with_previous_key("2026-12", &old_key)?;
+# Ok(())
+# }
 ```
 
 A payload under a key the codec does not hold fails with `CodecError::UnknownKey`, which names
@@ -61,15 +79,24 @@ the key.
 
 Implement `PayloadCodec` to use a KMS, another cipher or another compressor:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
 use pg_boss::{CodecError, PayloadCodec};
 
 struct Kms { /* client */ }
 
 impl PayloadCodec for Kms {
     fn name(&self) -> &str { "kms" }
-    fn encode(&self, bytes: &[u8]) -> Result<Vec<u8>, CodecError> { /* ... */ }
-    fn decode(&self, bytes: &[u8]) -> Result<Vec<u8>, CodecError> { /* ... */ }
+    fn encode(&self, bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
+        // ask the KMS to encrypt the bytes
+        # Ok(bytes.to_vec())
+    }
+    fn decode(&self, bytes: &[u8]) -> Result<Vec<u8>, CodecError> {
+        // ask the KMS to decrypt the bytes
+        # Ok(bytes.to_vec())
+    }
 }
 ```
 

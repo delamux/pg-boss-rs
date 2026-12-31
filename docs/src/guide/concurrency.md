@@ -10,15 +10,26 @@ Across processes, the database hands each job to exactly one worker.
 
 Jobs can belong to a group, such as a tenant or a customer:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let data = json!({ "report": 7 });
 use pg_boss::{GroupConcurrency, JobGroup};
 
 boss.send_with("exports", data, SendOptions::builder().group(JobGroup::with_tier("tenant-7", "free")).build()?).await?;
+# Ok(())
+# }
 ```
 
 Workers can then cap how many jobs of one group are active:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use std::collections::BTreeMap;
 
 // Database-wide: at most 2 active jobs per group, 10 for the "pro" tier.
@@ -29,6 +40,8 @@ let options = WorkOptions::builder().group_concurrency(limits).build()?;
 let options = WorkOptions::builder()
     .local_group_concurrency(GroupConcurrency::new(1)?)
     .build()?;
+# Ok(())
+# }
 ```
 
 - `group_concurrency` is enforced by the fetch statement for every worker in the database.
@@ -43,7 +56,11 @@ let options = WorkOptions::builder()
 `rate_limit` caps how many jobs a worker starts per period, for example to respect a third-party
 API quota:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::RateLimit;
 
 let options = WorkOptions::builder()
@@ -51,6 +68,8 @@ let options = WorkOptions::builder()
     .local_concurrency(4)
     .rate_limit(RateLimit::new(100, Duration::from_secs(60))?) // 100 jobs a minute
     .build()?;
+# Ok(())
+# }
 ```
 
 It is a token bucket shared by the loops of one `work` call: it starts full, refills evenly over
@@ -68,15 +87,21 @@ but each job still calls the service when its turn comes: ten thousand waiting e
 thousand calls to a mail provider that is down, and as many writes to the database. A circuit
 breaker stops the worker from fetching instead:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::CircuitBreaker;
 
 let options = WorkOptions::builder()
     .circuit_breaker(CircuitBreaker::new(5, Duration::from_secs(60))?) // 5 in a row, probe every minute
     .build()?;
+# Ok(())
+# }
 ```
 
-```
+```text
   CLOSED    fetches as usual, counting Unavailable batches in a row
      |  5 in a row
      v

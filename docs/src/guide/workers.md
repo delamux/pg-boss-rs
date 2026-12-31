@@ -2,7 +2,12 @@
 
 A worker is a background loop that fetches jobs from a queue and hands them to your handler.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn send_email(_: &Value) -> Result<(), std::io::Error> { Ok(()) }
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::{HandlerError, WorkOptions};
 use serde_json::Value;
 
@@ -14,6 +19,8 @@ let worker_id = boss
         Ok::<Value, HandlerError>(Value::Null)
     })
     .await?;
+# Ok(())
+# }
 ```
 
 - The handler gets a `Vec<Job>` (a batch, of one job by default).
@@ -28,7 +35,25 @@ Some failures will not go away on a retry: a malformed payload, a declined card,
 account. Wrap the error in `Permanent` and the jobs fail for good, skipping the retries they have
 left, and move to their dead letter queue if they have one:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# #[derive(serde::Deserialize)]
+# struct Charge { cents: u64 }
+# #[derive(Debug)]
+# enum GatewayError { Declined(String), Down }
+# impl std::fmt::Display for GatewayError {
+#     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "{self:?}") }
+# }
+# impl std::error::Error for GatewayError {}
+# struct Gateway;
+# impl Gateway {
+#     async fn charge(&self, _: &Charge) -> Result<(), GatewayError> { Ok(()) }
+# }
+# #[allow(non_upper_case_globals)]
+# static gateway: Gateway = Gateway;
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::Permanent;
 
 boss.work("charges", WorkOptions::default(), |jobs| async move {
@@ -40,6 +65,8 @@ boss.work("charges", WorkOptions::default(), |jobs| async move {
     Ok::<_, HandlerError>(Value::Null)
 })
 .await?;
+# Ok(())
+# }
 ```
 
 `Permanent` is found anywhere in the error's `source()` chain, so an error that wraps it stays
@@ -54,7 +81,24 @@ the service answers "too many requests". Retrying will work, once the service is
 spending the job's retries on it only sends good jobs to their dead letter queue. Wrap the error
 in `Unavailable` and the jobs go back to their queue **without spending a retry**:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# #[derive(serde::Deserialize)]
+# struct Email { to: String }
+# struct Status(u16);
+# impl Status { fn as_u16(&self) -> u16 { self.0 } }
+# struct Response;
+# impl Response { fn status(&self) -> Status { Status(200) } }
+# struct Mailer;
+# impl Mailer {
+#     async fn send(&self, _: &Email) -> Result<Response, std::io::Error> { Ok(Response) }
+# }
+# #[allow(non_upper_case_globals)]
+# static mailer: Mailer = Mailer;
+# fn retry_after_header(_: &Response) -> Duration { Duration::from_secs(30) }
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::{Permanent, Unavailable};
 
 boss.work("emails", WorkOptions::default(), |jobs| async move {
@@ -71,6 +115,8 @@ boss.work("emails", WorkOptions::default(), |jobs| async move {
     }
 })
 .await?;
+# Ok(())
+# }
 ```
 
 - The jobs run again after `retry_after`, or the queue's `retry_delay` and backoff when the error
@@ -102,7 +148,13 @@ An async handler that crunches numbers for seconds holds an async worker thread 
 and with it every other task scheduled there. `work_blocking` takes a **synchronous** handler and
 runs each batch on the runtime's blocking pool instead:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# fn render(_: &Value) -> Result<Vec<u8>, std::io::Error> { Ok(Vec::new()) }
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let thumbnails = boss.queue::<Value>("thumbnails")?;
 boss.work_blocking("thumbnails", WorkOptions::default(), |jobs| {
     let image = render(jobs[0].data())?; // plain, blocking code
     Ok::<Value, HandlerError>(json!({ "bytes": image.len() }))
@@ -114,6 +166,8 @@ thumbnails.work_blocking(WorkOptions::default(), |jobs| {
     Ok::<_, HandlerError>(render(jobs[0].data())?.len())
 })
 .await?;
+# Ok(())
+# }
 ```
 
 Results, errors, `Permanent` errors and panics are handled as for async handlers, and
@@ -123,7 +177,11 @@ it returns, so check `job.signal().is_cancelled()` in long loops to stop early.
 
 ## Work options
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 let options = WorkOptions::builder()
     .batch_size(50)                         // jobs per fetch and per handler call
     .local_concurrency(4)                   // parallel loops in this process
@@ -135,6 +193,8 @@ let options = WorkOptions::builder()
     .max_priority(100)
     .heartbeat_refresh(Duration::from_secs(10))
     .build()?;
+# Ok(())
+# }
 ```
 
 | Option | Default | Meaning |

@@ -3,7 +3,11 @@
 `work_transactional` gives the handler a database transaction. The handler's writes and the
 completion of its jobs commit together, or roll back together.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 boss.work_transactional("payments", WorkOptions::default(), |jobs, mut tx| async move {
     let order = jobs[0].data()["order"].as_i64().unwrap_or_default();
     sqlx::query("INSERT INTO payments VALUES ($1) ON CONFLICT DO NOTHING")
@@ -14,6 +18,8 @@ boss.work_transactional("payments", WorkOptions::default(), |jobs, mut tx| async
     Ok((tx, json!({ "paid": order })))
 })
 .await?;
+# Ok(())
+# }
 ```
 
 - Returning `Err`, or dropping the transaction, rolls back the handler's writes and fails the
@@ -28,7 +34,11 @@ boss.work_transactional("payments", WorkOptions::default(), |jobs, mut tx| async
   with SQL of the handler's own, or from another connection, counts as a lost claim and rolls
   the batch back.
 
-  ```rust
+  ```rust,no_run
+  # use std::time::Duration;
+  # use pg_boss::*;
+  # use serde_json::{json, Value};
+  # async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
   boss.work_transactional("payments", WorkOptions::default(), {
       let boss = boss.clone();
       move |jobs, mut tx| {
@@ -40,6 +50,8 @@ boss.work_transactional("payments", WorkOptions::default(), |jobs, mut tx| async
       }
   })
   .await?;
+  # Ok(())
+  # }
   ```
 - The transaction is bounded in time so that a stuck handler cannot hold locks forever: by
   `transaction_timeout` from the work options, or else by the jobs' `expire_in` plus a margin.

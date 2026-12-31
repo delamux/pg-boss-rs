@@ -15,7 +15,11 @@ With `supervise(true)` (the default), one client at a time runs maintenance ever
 
 Run a pass on demand:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::SuperviseOptions;
 
 boss.supervise().await?;                                    // everything, now
@@ -23,6 +27,8 @@ boss.supervise_with(SuperviseOptions::builder()
     .queue("emails")                                        // one queue
     .no_reindex()                                           // detect bloat, do not rebuild
     .build()?).await?;
+# Ok(())
+# }
 ```
 
 ## Warnings

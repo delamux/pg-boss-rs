@@ -1,9 +1,9 @@
 # Quick start
 
-```rust
+```rust,no_run
 use std::time::Duration;
 
-use pg_boss::{HandlerError, PgBoss, QueueOptions, SendOptions, WorkOptions};
+use pg_boss::{DrainOptions, HandlerError, PgBoss, QueueOptions, WorkOptions};
 use serde_json::{Value, json};
 
 #[tokio::main]

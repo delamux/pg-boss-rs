@@ -2,7 +2,11 @@
 
 ## Finding jobs
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::FindJobs;
 
 let filters = FindJobs::builder()
@@ -12,6 +16,8 @@ let filters = FindJobs::builder()
     .limit(100)
     .build()?;
 let jobs = boss.find_jobs("exports", filters).await?;
+# Ok(())
+# }
 ```
 
 `id`, `after` (for paging) and `limit` (1000 by default) are also available.
@@ -20,7 +26,12 @@ let jobs = boss.find_jobs("exports", filters).await?;
 
 `update` edits jobs that have not started yet, in place. Active and finished jobs are left alone.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+# let id: JobId = "a1b2c3d4-0000-4000-8000-000000000001".parse()?;
 use pg_boss::{JobTarget, JobUpdate, KeyMatch};
 
 let changes = JobUpdate::builder()
@@ -32,6 +43,8 @@ let changes = JobUpdate::builder()
 // By id, or by singleton key: the newest, the oldest, or all matching jobs.
 let changed = boss.update("exports", JobTarget::Id(id), changes.clone()).await?;
 let changed = boss.update("exports", JobTarget::Key("user-42".into(), KeyMatch::All), changes).await?;
+# Ok(())
+# }
 ```
 
 Every send option can be changed, and `clear_dead_letter()`, `clear_heartbeat()` and
@@ -44,8 +57,14 @@ woken.
 It runs in one transaction and retries on serialization failures, so concurrent upserts of the
 same key end with one job.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 let result = boss
     .upsert("digest", JobTarget::key("user-42"), JobUpdate::builder().data(json!({ "n": 3 })).build()?)
     .await?;
+# Ok(())
+# }
 ```

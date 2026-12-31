@@ -47,6 +47,8 @@
 mod activity;
 mod adapters;
 pub mod admin;
+#[cfg(doctest)]
+mod book;
 mod client;
 mod clock;
 mod db;

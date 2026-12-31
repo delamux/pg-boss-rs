@@ -3,7 +3,11 @@
 A schedule sends a job to a queue at every occurrence of a cron expression or an iCalendar
 recurrence rule.
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::{MissedPolicy, ScheduleOptions, SchedulePrecision};
 
 // Every weekday at 09:00, Madrid time.
@@ -17,6 +21,8 @@ boss.schedule_with("reports", "0 9 * * 1-5", options).await?;
 
 // RRULE, with optional DTSTART, RDATE and EXDATE lines.
 boss.schedule("billing", "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=6", None).await?;
+# Ok(())
+# }
 ```
 
 Scheduling the same queue and key again replaces the schedule.

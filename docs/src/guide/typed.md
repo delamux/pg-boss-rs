@@ -10,7 +10,16 @@ only a `&T`, so sending the wrong type to a queue is a compile error rather than
 and `fetch` and `work` hand back `TypedJob<T>`. With the `Invoice` and `Charged` types of the
 example under [Per call](#per-call):
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# #[derive(serde::Serialize, serde::Deserialize)]
+# struct Invoice { customer: String, cents: u64 }
+# #[derive(serde::Serialize, serde::Deserialize)]
+# struct Charged { receipt: String }
+# async fn charge(_: &str, _: u64) -> Result<String, std::io::Error> { Ok(String::new()) }
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 let invoices = boss.queue::<Invoice>("invoices")?;
 
 invoices.send(&Invoice { customer: "acme".into(), cents: 4_200 })
@@ -26,6 +35,8 @@ invoices.work(WorkOptions::default(), |jobs| async move {
 for job in invoices.fetch(FetchOptions::default()).await? {
     // job.data() is &Invoice
 }
+# Ok(())
+# }
 ```
 
 `boss.queue` checks the name only; create the queue with `create_queue` as usual. The handle is
@@ -42,7 +53,11 @@ its job at once if it is dropped unsettled.
 `send_typed` serializes one value without binding the queue to a type, for a queue that takes
 several payload shapes or a sender that does not own the queue's type:
 
-```rust
+```rust,no_run
+# use std::time::Duration;
+# use pg_boss::*;
+# use serde_json::{json, Value};
+# async fn example(boss: PgBoss) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 use pg_boss::{HandlerError, TypedJob, WorkOptions};
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +68,8 @@ struct Invoice { customer: String, cents: u64 }
 struct Charged { receipt: String }
 
 boss.send_typed("invoices", &Invoice { customer: "acme".into(), cents: 4_200 }).await?;
+# Ok(())
+# }
 ```
 
 `send_typed` sends plain JSON: it does not know a typed queue's [codec](codecs.md), so a worker

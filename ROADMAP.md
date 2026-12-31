@@ -84,6 +84,7 @@ Telemetry and tests:
   postpone
 - [x] 0.6.0: API cleanup ahead of 1.0: `MigrationOutcome`, three-parameter `_with` methods,
   `OffWorkOptions` setters, and typed workers only through `TypedQueue`
+- [x] 0.6.1: docs.rs documents every feature
 
 ## Phase 4: optional
 

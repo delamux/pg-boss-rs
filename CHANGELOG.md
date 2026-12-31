@@ -10,6 +10,18 @@ it is compatible with.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-31
+
+Compatible with pg-boss 12.42.0, schema version 49. Documentation only: no API or database
+change.
+
+### Fixed
+
+- docs.rs builds the documentation with every feature, so the payload codecs (`AesGcm`, `Zstd`)
+  and the `chrono`, `opentelemetry` and `metrics` integrations show on the crate's pages.
+- The README no longer says schema names must be lower-case bare identifiers: since 0.3.0 a bare
+  name folds to lower case and a quoted name is used as written, as in pg-boss.
+
 ## [0.6.0] - 2026-12-24
 
 Compatible with pg-boss 12.42.0, schema version 49. An API cleanup ahead of 1.0: no

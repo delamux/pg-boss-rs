@@ -97,7 +97,6 @@ See [CHANGELOG.md](CHANGELOG.md). Before 1.0 a minor version may break the API; 
 
 - Only PostgreSQL is supported. The adapters (Drizzle, Knex, Prisma, PGlite, Bun), the CockroachDB, YugabyteDB and Citus backends, the dashboard and the proxy packages are not ported.
 - An injectable `Clock` (`PgBossBuilder::clock`) drives the client-side checks; job times still come from the database's `job_now()`.
-- Schema names must be lower-case bare identifiers.
 
 ## License
 

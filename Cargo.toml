@@ -16,6 +16,10 @@ exclude = ["docker-compose.yaml", "benches/node", "docs", "fuzz"]
 [lib]
 name = "pg_boss"
 
+# docs.rs documents every feature, so the codecs and the integrations show on the crate's pages.
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 # Only for the opt-in `chrono` feature; rrule still pulls chrono and chrono-tz on its own.
 chrono = { version = "0.4.46", optional = true, default-features = false, features = ["std"] }

@@ -10,6 +10,12 @@ it is compatible with.
 
 ## [Unreleased]
 
+### Internal
+
+- The scheduler test that checks only the claim holder sends second-precision schedules waits
+  for five sends instead of counting them in a fixed 4.5 s window, so a slow start under load no
+  longer fails it; it still fails when two clients send.
+
 ## [0.7.0] - 2027-01-01
 
 Compatible with pg-boss 12.42.0, schema version 49. The 1.0 candidate: no breaking change and no

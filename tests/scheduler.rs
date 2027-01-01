@@ -223,21 +223,41 @@ async fn only_the_claim_holder_sends_every_second() {
         .unwrap();
     let first = common::another_boss("sch_lease", configure).await;
     let second = common::another_boss("sch_lease", configure).await;
-
-    tokio::time::sleep(Duration::from_millis(4500)).await;
+    // Waits for sends in five distinct seconds instead of a fixed window, so a slow start under
+    // load delays the check rather than failing it.
+    let reached = common::eventually(Duration::from_secs(30), || async {
+        let (_, distinct, _) = lease_sends(&setup).await;
+        distinct >= 5
+    })
+    .await;
     second.stop().await.unwrap();
     first.stop().await.unwrap();
-    let schema = setup.schema();
-    let (sent, distinct): (i64, i64) = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT count(*), count(DISTINCT date_trunc('second', created_on)) FROM {schema}.job WHERE name = 'q'"
-    )))
-    .fetch_one(setup.pool())
-    .await
-    .unwrap();
+    let (sent, distinct, span) = lease_sends(&setup).await;
     setup.stop().await.unwrap();
-    assert!(sent >= 3, "sent {sent}");
-    assert!(sent <= 6, "sent {sent}");
-    assert!(distinct >= 3, "distinct {distinct}");
+    assert!(
+        reached,
+        "sent {sent} in {distinct} distinct seconds"
+    );
+    // One sender sends once per second, plus one catch-up send; two senders would double it.
+    let most = span.round() as i64 + 2;
+    assert!(
+        sent <= most,
+        "sent {sent} over {span}s, at most {most}"
+    );
+}
+
+/// The jobs the schedule sent to `q`: how many, in how many distinct seconds, and the seconds
+/// between the first and the last.
+async fn lease_sends(boss: &PgBoss) -> (i64, i64, f64) {
+    let schema = boss.schema();
+    sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT count(*), count(DISTINCT date_trunc('second', created_on)), \
+         coalesce(extract(epoch FROM max(created_on) - min(created_on))::float8, 0) \
+         FROM {schema}.job WHERE name = 'q'"
+    )))
+    .fetch_one(boss.pool())
+    .await
+    .unwrap()
 }
 
 /// A clock frozen at one instant.

@@ -87,6 +87,7 @@ Telemetry and tests:
 - [x] 0.6.1: docs.rs documents every feature
 - [x] 0.7.0: the 1.0 candidate: `FromStr` on the value types, a compiled book, docs.rs
   examples, cargo-semver-checks in CI and a written MSRV policy
+- [x] 0.7.1: two timing tests that failed under load wait for the outcome instead
 
 ## Phase 4: optional
 

@@ -10,6 +10,10 @@ it is compatible with.
 
 ## [Unreleased]
 
+## [0.7.1] - 2027-01-01
+
+Compatible with pg-boss 12.42.0, schema version 49. Tests only: no API or database change.
+
 ### Internal
 
 - The scheduler test that checks only the claim holder sends second-precision schedules waits

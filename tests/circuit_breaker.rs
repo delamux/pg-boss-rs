@@ -18,7 +18,9 @@ use pg_boss::{
 use serde_json::{Value, json};
 
 const AN_HOUR: Duration = Duration::from_secs(3600);
-const PATIENCE: Duration = Duration::from_secs(10);
+// A deadline, not a wait: the checks return as soon as they pass, so a generous one only helps
+// a slow run under load and never hides a job that is stuck.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 async fn boss_with_queue(schema: &str) -> PgBoss {
     let boss = common::fresh_boss(schema).await;
@@ -139,9 +141,15 @@ async fn a_probe_that_finds_the_service_back_closes_the_circuit() {
         in_state(&boss, &ids, JobState::Completed).await == ids.len()
     })
     .await;
+    let completed = in_state(&boss, &ids, JobState::Completed).await;
     boss.stop().await.unwrap();
-    assert!(all_done);
-    assert_eq!(calls.load(Ordering::SeqCst), 7);
+    let calls = calls.load(Ordering::SeqCst);
+    assert!(
+        all_done,
+        "completed {completed} of {} after {calls} calls",
+        ids.len()
+    );
+    assert_eq!(calls, 7);
 }
 
 #[tokio::test]

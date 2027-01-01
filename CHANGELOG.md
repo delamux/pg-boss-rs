@@ -15,6 +15,9 @@ it is compatible with.
 - The scheduler test that checks only the claim holder sends second-precision schedules waits
   for five sends instead of counting them in a fixed 4.5 s window, so a slow start under load no
   longer fails it; it still fails when two clients send.
+- The circuit breaker test that waits for every job to complete after the circuit closes gives
+  them 30 s instead of 10 s, a deadline it leaves as soon as they are done, and says how many
+  completed when it fails.
 
 ## [0.7.0] - 2027-01-01
 

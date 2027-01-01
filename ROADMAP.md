@@ -85,6 +85,8 @@ Telemetry and tests:
 - [x] 0.6.0: API cleanup ahead of 1.0: `MigrationOutcome`, three-parameter `_with` methods,
   `OffWorkOptions` setters, and typed workers only through `TypedQueue`
 - [x] 0.6.1: docs.rs documents every feature
+- [x] 0.7.0: the 1.0 candidate: `FromStr` on the value types, a compiled book, docs.rs
+  examples, cargo-semver-checks in CI and a written MSRV policy
 
 ## Phase 4: optional
 

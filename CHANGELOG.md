@@ -10,6 +10,11 @@ it is compatible with.
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-01
+
+Compatible with pg-boss 12.42.0, schema version 49. The 1.0 candidate: no breaking change and no
+database change, so 0.6 and 0.7 clients, and pg-boss on Node.js, can share a schema.
+
 ### Added
 
 - `FromStr` for `QueueName`, `SchemaName`, `CronExpression` and `EventName`, so
